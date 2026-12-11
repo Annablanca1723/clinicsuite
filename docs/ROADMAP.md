@@ -18,7 +18,11 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
   transacción todo-o-nada, recorrido e2e en navegador y comprobación de salud (ver docs/ARQUITECTURA.md).
 
 ## Fase 1b — Listo para datos reales (antes del piloto)
-- Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.
+- ✅ Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.
+- Cumplimiento legal: cerrar los pendientes de [CUMPLIMIENTO.md](CUMPLIMIENTO.md) (DSFA, contratos,
+  textos para pacientes, conservación por cantón, procedimiento de incidentes).
+- Cada paso que pueda comprometer seguridad, datos, cumplimiento o estabilidad pasa por una revisión
+  de especialista antes de integrarse.
 - Alojamiento en Suiza (p. ej. Exoscale o Infomaniak), base de datos cifrada, copias en otro centro suizo,
   clave clínica en gestor de claves.
 - Fotos clínicas (antes/después) en almacenamiento cifrado, visibles solo para personal médico.

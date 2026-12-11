@@ -27,9 +27,11 @@ la fase 1b (doble factor, alojamiento en Suiza, revisión de protección de dato
   firma o factura queda registrada; un trigger de PostgreSQL impide modificarlo o borrarlo.
 - **Notas médicas firmadas bloqueadas** también a nivel de base de datos.
 - **Aislamiento entre clínicas**: toda consulta filtra por clínica (probado).
+- **Doble factor obligatorio** (app de códigos) y gestión de usuarios por dirección.
 - **Sesiones en servidor** revocables, contraseñas con bcrypt, bloqueo tras 5 intentos,
   cabeceras de seguridad (CSP, HSTS, sin iframes).
 - **Exportación de datos del paciente** (derecho de acceso de la nLPD).
+- Requisitos legales y cómo se cubren: [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md).
 
 ## Arrancar en local
 
@@ -42,7 +44,8 @@ npm run db:seed                 # clínica de demostración «Clínica Lumen»
 npm run dev                     # http://localhost:3000
 ```
 
-Usuarios de demostración (contraseña `Lumen-demo-2026!`): `direccion@lumen.demo`,
+Usuarios de demostración (contraseña `Lumen-demo-2026!`; doble factor: añade la clave
+`JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP` en Google o Microsoft Authenticator): `direccion@lumen.demo`,
 `medico@lumen.demo`, `enfermeria@lumen.demo`, `estetica@lumen.demo`, `recepcion@lumen.demo`.
 
 Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`; recorrido en navegador: `npm run test:e2e`.

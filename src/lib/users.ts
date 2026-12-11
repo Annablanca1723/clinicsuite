@@ -1,0 +1,145 @@
+// Gestión de usuarios de la clínica (solo dirección) y de la propia cuenta.
+import bcrypt from "bcryptjs";
+import { z } from "zod";
+import { db } from "./db";
+import { audit } from "./audit";
+import { assertCan } from "./rbac";
+import { BusinessError, NotFoundError } from "./errors";
+import { hashPassword, newActivation } from "./auth";
+import { clearAttempts, reserveAttempt, throttleKey } from "./throttle";
+import type { Ctx } from "./context";
+
+const roleSchema = z.enum(["OWNER", "DOCTOR", "NURSE", "THERAPIST", "RECEPTION"]);
+
+export async function listUsers(ctx: Ctx) {
+  assertCan(ctx.role, "settings.edit");
+  return db.user.findMany({
+    where: { clinicId: ctx.clinicId },
+    select: { id: true, name: true, email: true, role: true, gln: true, active: true, totpSecret: true, activationExpiresAt: true, createdAt: true },
+    orderBy: [{ active: "desc" }, { name: "asc" }],
+  }).then((rows) => rows.map(({ totpSecret, ...u }) => ({ ...u, mfaConfigured: !!totpSecret })));
+}
+
+export const newUserInput = z.object({
+  name: z.string().trim().min(2),
+  email: z.string().trim().toLowerCase().email(),
+  role: roleSchema,
+  gln: z.string().trim().regex(/^\d{13}$/, "El GLN tiene 13 dígitos").optional().nullable().or(z.literal("").transform(() => null)),
+  initialPassword: z.string(),
+});
+
+/**
+ * Alta de usuario. Devuelve el CÓDIGO DE ACTIVACIÓN (se muestra una vez a dirección y se entrega
+ * en persona). Contraseña inicial y código caducan a las 72 h. Sin el código no se puede registrar
+ * un móvil, aunque se conozca la contraseña.
+ */
+export async function createUser(ctx: Ctx, input: z.input<typeof newUserInput>) {
+  assertCan(ctx.role, "settings.edit");
+  const d = newUserInput.parse(input);
+  // El email es el identificador de acceso en toda la plataforma: mensaje neutro, sin decir de qué clínica es.
+  if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email no se puede usar. Usa otro.");
+  const passwordHash = await hashPassword(d.initialPassword, [d.email, d.name]);
+  const act = newActivation();
+  const u = await db.user.create({
+    data: {
+      clinicId: ctx.clinicId, name: d.name, email: d.email, role: d.role, gln: d.gln ?? null,
+      passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
+      activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
+    },
+  });
+  await audit(ctx, "user.create", "User", u.id, { role: d.role });
+  return { user: u, activationCode: act.code };
+}
+
+async function clinicUser(ctx: Ctx, userId: string) {
+  const u = await db.user.findFirst({ where: { id: userId, clinicId: ctx.clinicId } });
+  if (!u) throw new NotFoundError("Usuario");
+  return u;
+}
+
+/** Dar de baja no borra (el historial y la auditoría siguen apuntando a la persona): desactiva y cierra sus sesiones. */
+export async function setUserActive(ctx: Ctx, userId: string, active: boolean) {
+  assertCan(ctx.role, "settings.edit");
+  if (userId === ctx.userId) throw new BusinessError("No puedes desactivarte a ti misma/o");
+  const u = await clinicUser(ctx, userId);
+  if (!active && u.role === "OWNER") {
+    const owners = await db.user.count({ where: { clinicId: ctx.clinicId, role: "OWNER", active: true } });
+    if (owners <= 1) throw new BusinessError("Tiene que quedar al menos una persona de dirección activa");
+  }
+  await db.$transaction([
+    db.user.update({ where: { id: userId }, data: { active } }),
+    ...(active ? [] : [db.session.deleteMany({ where: { userId } })]),
+  ]);
+  await audit(ctx, active ? "user.activate" : "user.deactivate", "User", userId);
+}
+
+export async function setUserRole(ctx: Ctx, userId: string, role: string) {
+  assertCan(ctx.role, "settings.edit");
+  const parsed = roleSchema.safeParse(role);
+  if (!parsed.success) throw new BusinessError("Rol no válido");
+  if (userId === ctx.userId) throw new BusinessError("No puedes cambiar tu propio rol");
+  const u = await clinicUser(ctx, userId);
+  if (u.role === "OWNER" && parsed.data !== "OWNER") {
+    const owners = await db.user.count({ where: { clinicId: ctx.clinicId, role: "OWNER", active: true } });
+    if (owners <= 1) throw new BusinessError("Tiene que quedar al menos una persona de dirección activa");
+  }
+  await db.$transaction([
+    db.user.update({ where: { id: userId }, data: { role: parsed.data } }),
+    db.session.deleteMany({ where: { userId } }), // los permisos nuevos se aplican al volver a entrar
+  ]);
+  await audit(ctx, "user.role", "User", userId, { from: u.role, to: parsed.data });
+}
+
+/**
+ * Móvil perdido: borra su doble factor y sus códigos de recuperación, y exige contraseña inicial
+ * NUEVA + código de activación nuevo (ambos entregados en persona y con caducidad de 72 h).
+ */
+export async function resetUserMfa(ctx: Ctx, userId: string, newInitialPassword: string) {
+  assertCan(ctx.role, "settings.edit");
+  const u = await clinicUser(ctx, userId);
+  if (userId === ctx.userId) throw new BusinessError("Otra persona de dirección tiene que restablecer tu doble factor");
+  const passwordHash = await hashPassword(newInitialPassword, [u.email, u.name]);
+  const act = newActivation();
+  await db.$transaction([
+    db.user.update({
+      where: { id: userId },
+      data: {
+        totpSecret: null, totpLastStep: null, passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
+        activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
+      },
+    }),
+    db.recoveryCode.deleteMany({ where: { userId } }),
+    db.session.deleteMany({ where: { userId } }),
+  ]);
+  await audit(ctx, "user.mfa_reset", "User", userId);
+  return { activationCode: act.code };
+}
+
+/** Contraseña olvidada: contraseña inicial nueva (72 h). El doble factor se mantiene. */
+export async function resetUserPassword(ctx: Ctx, userId: string, newPassword: string) {
+  assertCan(ctx.role, "settings.edit");
+  const u = await clinicUser(ctx, userId);
+  await db.$transaction([
+    db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(newPassword, [u.email, u.name]), mustChangePassword: true, passwordSetAt: new Date() } }),
+    db.session.deleteMany({ where: { userId } }),
+  ]);
+  await audit(ctx, "user.password_reset", "User", userId);
+}
+
+/** Cambio de la propia contraseña (con límite de intentos); cierra las demás sesiones. */
+export async function changeOwnPassword(ctx: Ctx, current: string, next: string, keepSessionId?: string) {
+  const u = await clinicUser(ctx, ctx.userId);
+  const key = throttleKey("pwchange", u.id);
+  if (!(await reserveAttempt(key))) throw new BusinessError("Demasiados intentos. Prueba dentro de 15 minutos.");
+  if (!(await bcrypt.compare(current, u.passwordHash))) {
+    await audit(ctx, "user.password_change_failed", "User", u.id);
+    throw new BusinessError("La contraseña actual no es correcta");
+  }
+  await clearAttempts(key);
+  if (current === next) throw new BusinessError("La nueva contraseña tiene que ser distinta");
+  await db.$transaction([
+    db.user.update({ where: { id: u.id }, data: { passwordHash: await hashPassword(next, [u.email, u.name]), mustChangePassword: false, passwordSetAt: new Date() } }),
+    db.session.deleteMany({ where: { userId: u.id, ...(keepSessionId && { id: { not: keepSessionId } }) } }),
+  ]);
+  await audit(ctx, "user.password_change", "User", u.id);
+}

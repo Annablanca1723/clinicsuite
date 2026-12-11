@@ -7,7 +7,7 @@ export default defineConfig({
     environment: "node",
     include: ["tests/**/*.test.ts"],
     globalSetup: ["./tests/global-setup.ts"],
-    setupFiles: ["./tests/env.ts"],
+    setupFiles: ["./tests/env.ts", "./tests/wiring.ts"],
     fileParallelism: false,
     testTimeout: 20000,
   },

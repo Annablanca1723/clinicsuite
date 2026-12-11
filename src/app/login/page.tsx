@@ -1,38 +1,29 @@
 import { redirect } from "next/navigation";
-import { cookies } from "next/headers";
-import { login, LoginError, SESSION_HOURS } from "@/lib/auth";
-import { COOKIE, clientIp, currentSession } from "@/lib/session";
+import { login, LoginError } from "@/lib/auth";
+import { clientIp, currentSession, setSessionCookie } from "@/lib/session";
 import { str } from "@/lib/actions";
+import { AuthCard } from "@/components/auth-card";
 
 async function doLogin(form: FormData) {
   "use server";
-  let token: string;
+  let next: string;
   try {
-    token = await login(str(form, "email"), str(form, "password"), await clientIp());
+    const r = await login(str(form, "email"), str(form, "password"), await clientIp());
+    await setSessionCookie(r.token);
+    next = r.needsEnrollment ? "/login/configurar" : "/login/codigo";
   } catch (e) {
     redirect(`/login?error=${encodeURIComponent(e instanceof LoginError ? e.message : "Error al iniciar sesión")}`);
   }
-  (await cookies()).set(COOKIE, token, {
-    httpOnly: true,
-    secure: process.env.NODE_ENV === "production",
-    sameSite: "strict",
-    path: "/",
-    maxAge: SESSION_HOURS * 3600,
-  });
-  redirect("/");
+  redirect(next);
 }
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
-  if (await currentSession()) redirect("/");
+  const s = await currentSession();
+  if (s?.mfaVerified) redirect("/");
   const { error } = await searchParams;
   return (
-    <main className="flex min-h-screen items-center justify-center bg-brand-50 p-4">
-      <form action={doLogin} className="card w-full max-w-sm space-y-4">
-        <div>
-          <div className="text-xl font-semibold text-brand-900">ClinicSuite</div>
-          <p className="text-sm text-stone-500">Accede a tu clínica</p>
-        </div>
-        {error && <div className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</div>}
+    <AuthCard title="Accede a tu clínica" error={error}>
+      <form action={doLogin} className="space-y-4">
         <div>
           <label className="label" htmlFor="email">Email</label>
           <input className="input" id="email" name="email" type="email" autoComplete="username" required />
@@ -41,9 +32,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
           <label className="label" htmlFor="password">Contraseña</label>
           <input className="input" id="password" name="password" type="password" autoComplete="current-password" required />
         </div>
-        <button className="btn w-full">Entrar</button>
+        <button className="btn w-full">Continuar</button>
         <p className="text-xs text-stone-400">Datos alojados en Suiza. Todos los accesos quedan registrados.</p>
       </form>
-    </main>
+    </AuthCard>
   );
 }
