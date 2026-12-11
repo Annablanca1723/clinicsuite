@@ -52,6 +52,10 @@ model User {
   totpSecret   String?  // enc; secreto del doble factor (TOTP). Null = aún no configurado
   totpLastStep Int?     // último intervalo TOTP aceptado: impide reutilizar un código
   mustChangePassword Boolean @default(false) // contraseña inicial puesta por dirección
+  passwordSetAt DateTime @default(now()) // la contraseña inicial caduca a las 72 h
+  activationCodeHash String? // código de activación de un solo uso para registrar el móvil (lo entrega dirección en persona)
+  activationExpiresAt DateTime?
+  recoveryCodes RecoveryCode[]
   createdAt    DateTime @default(now())
 
   sessions     Session[]
@@ -70,6 +74,27 @@ model Session {
   ip        String?
   mfaVerified Boolean @default(false) // la sesión solo da acceso cuando se ha pasado el doble factor
   pendingTotpSecret String? // enc; secreto propuesto mientras el usuario configura su app de códigos
+  lastSeenAt  DateTime @default(now()) // cierre automático tras un rato sin actividad
+  pendingRecoveryCodes String? // enc; códigos recién generados, se muestran una sola vez
+  pendingNotice String? // enc; dato que se muestra una sola vez (p. ej. código de activación para dirección)
+}
+
+// Códigos de recuperación del doble factor (si se pierde el móvil). Guardados con hash; un solo uso.
+model RecoveryCode {
+  id       String    @id @default(cuid())
+  userId   String
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeHash String
+  usedAt   DateTime?
+  @@index([userId])
+}
+
+// Contador atómico de intentos (contraseña, código, recuperación). La clave es un hash del
+// email o del usuario, exista o no la cuenta, para no revelar qué cuentas existen.
+model AuthThrottle {
+  key         String   @id
+  attempts    Int
+  windowStart DateTime
 }
 
 // ---------- Pacientes ----------

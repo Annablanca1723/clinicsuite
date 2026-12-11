@@ -68,19 +68,39 @@ test("alta de usuario: contraseña inicial, doble factor y cambio de contraseña
   await loginDemo(page, "direccion@lumen.demo");
   await page.goto("/ajustes/usuarios");
   const email = `nueva-${Date.now()}@lumen.demo`;
-  await page.fill("input[name=name]", "Nueva Enfermera");
-  await page.fill("input[name=email]", email);
-  await page.selectOption("form:has(input[name=initialPassword]) select[name=role]", "NURSE");
-  await page.fill("input[name=initialPassword]", "Inicial-provisional-1");
+  const form = page.locator("form:has(input[name=initialPassword])");
+  await form.locator("input[name=name]").fill("Nueva Enfermera");
+  await form.locator("input[name=email]").fill(email);
+  await form.locator("select[name=role]").selectOption("NURSE");
+  await form.locator("input[name=initialPassword]").fill("Inicial-provisional-1");
   await submit(page, "Crear usuario");
   await expect(page.locator("td", { hasText: email })).toBeVisible();
+  // El código de activación se muestra una sola vez a dirección.
+  const activation = (await page.getByTestId("activation-code").textContent())!.trim();
+  expect(activation).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  await page.click("button:has-text('Ya lo he anotado')");
+  await expect(page.getByTestId("activation-code")).toHaveCount(0);
   await page.click("button:has-text('Cerrar sesión')");
 
   await login(page, email, "Inicial-provisional-1");
   await expect(page).toHaveURL(/\/login\/configurar/);
   await page.click("summary");
   const secret = (await page.getByTestId("totp-secret").textContent())!.trim();
+  // Sin el código de activación, la contraseña sola no registra el móvil.
+  await page.fill("input[name=activation]", "AAAA-BBBB-CCCC");
+  await page.fill("input[name=code]", codeAt(secret, currentStep()));
+  await Promise.all([page.waitForURL(/error=/), page.click("button:has-text('Activar y entrar')")]);
+  await expect(page.getByText(/activación incorrecto/)).toBeVisible();
+  await page.goto("/login/configurar");
+  await page.fill("input[name=activation]", activation);
   await enterCode(page, secret, "Activar y entrar");
+  // Códigos de recuperación: se ven una vez.
+  await expect(page).toHaveURL(/\/cuenta\/recuperacion/);
+  await expect(page.getByTestId("recovery-codes").locator("li")).toHaveCount(10);
+  await page.click("button:has-text('Los he guardado')");
+  await expect(page).toHaveURL(/\/cuenta/);
+  await page.goto("/cuenta/recuperacion");
+  await expect(page.getByTestId("recovery-codes")).toHaveCount(0);
   // Con contraseña inicial, cualquier página lleva a cambiarla.
   await page.goto("/pacientes");
   await expect(page).toHaveURL(/\/cuenta/);

@@ -21,7 +21,7 @@ const ALLOWED_DEPS: Record<string, string[]> = {
 
 /** Cada tabla tiene un único dueño. Solo su dueño la consulta o modifica directamente. */
 const OWNED_MODELS: Record<string, string[]> = {
-  platform: ["clinic", "user", "session", "auditLog"], // src/lib
+  platform: ["clinic", "user", "session", "auditLog", "recoveryCode", "authThrottle"], // src/lib
   patients: ["patient", "anamnesis"],
   scheduling: ["appointment", "service", "room"],
   clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord"],
@@ -109,6 +109,24 @@ describe("arquitectura modular", () => {
 
   it("las pantallas no importan la base de datos directamente", () => {
     const bad = all.filter((f) => rel(f).startsWith("app/") && imports(f).includes("@/lib/db")).map(rel);
+    expect(bad).toEqual([]);
+  });
+
+  it("toda pantalla y ruta interna exige sesión completa (requireCtx)", () => {
+    // Las páginas de login usan la sesión pendiente; la comprobación de salud es pública.
+    const PUBLIC = ["app/api/health/route.ts"];
+    const bad = all
+      .filter((f) => /^app\/\(app\)\/.*\/?(page\.tsx|route\.ts)$|^app\/api\/.*route\.ts$/.test(rel(f)))
+      .filter((f) => !PUBLIC.includes(rel(f)) && !/\brequireCtx\(/.test(readFileSync(f, "utf8")))
+      .map(rel);
+    expect(bad).toEqual([]);
+  });
+
+  it("la sesión pendiente (currentSession) solo se usa en las páginas de inicio de sesión", () => {
+    const bad = all
+      .filter((f) => /\bcurrentSession\b/.test(readFileSync(f, "utf8")))
+      .map(rel)
+      .filter((r) => r !== "lib/session.ts" && !r.startsWith("app/login/"));
     expect(bad).toEqual([]);
   });
 

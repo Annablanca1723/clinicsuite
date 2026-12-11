@@ -1,13 +1,13 @@
 import { redirect } from "next/navigation";
 import { LoginError, verifyMfa } from "@/lib/auth";
-import { clientIp, currentSession, sessionToken } from "@/lib/session";
+import { clientIp, currentSession, sessionToken, setSessionCookie } from "@/lib/session";
 import { str } from "@/lib/actions";
 import { AuthCard } from "@/components/auth-card";
 
 async function check(form: FormData) {
   "use server";
   try {
-    await verifyMfa((await sessionToken()) ?? "", str(form, "code"), await clientIp());
+    await setSessionCookie(await verifyMfa((await sessionToken()) ?? "", str(form, "code"), await clientIp()));
   } catch (e) {
     const msg = e instanceof LoginError ? e.message : "Error al comprobar el código";
     redirect(msg.includes("Vuelve a iniciar") ? `/login?error=${encodeURIComponent(msg)}` : `/login/codigo?error=${encodeURIComponent(msg)}`);
@@ -24,9 +24,9 @@ export default async function CodePage({ searchParams }: { searchParams: Promise
   return (
     <AuthCard title="Código de verificación" subtitle="Abre tu app de códigos (Google o Microsoft Authenticator) y escribe los 6 dígitos de ClinicSuite." error={error}>
       <form action={check} className="space-y-4">
-        <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} autoFocus required className="input text-center text-2xl tracking-[0.4em]" aria-label="Código" />
+        <input name="code" autoComplete="one-time-code" maxLength={16} autoFocus required className="input text-center text-2xl tracking-[0.3em]" aria-label="Código" />
         <button className="btn w-full">Entrar</button>
-        <p className="text-xs text-stone-500">¿Has perdido el móvil? Pide a dirección que restablezca tu doble factor.</p>
+        <p className="text-xs text-stone-500">¿Sin el móvil? Escribe uno de tus códigos de recuperación (XXXX-XXXX-XXXX). Si no los tienes, pide a dirección que restablezca tu doble factor.</p>
       </form>
     </AuthCard>
   );
