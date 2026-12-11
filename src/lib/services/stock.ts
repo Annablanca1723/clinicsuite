@@ -1,0 +1,116 @@
+import { Prisma, type ProductUnit } from "@prisma/client";
+import { db } from "../db";
+import { audit } from "../audit";
+import { assertCan } from "../rbac";
+import { BusinessError, NotFoundError } from "../errors";
+import type { Ctx } from "../context";
+
+export const EXPIRY_WARNING_DAYS = 60;
+
+export async function listStock(ctx: Ctx) {
+  assertCan(ctx.role, "stock.view");
+  const products = await db.product.findMany({
+    where: { clinicId: ctx.clinicId },
+    include: { lots: { where: { quantity: { gt: 0 } }, orderBy: { expiresAt: "asc" } } },
+    orderBy: { name: "asc" },
+  });
+  const soon = new Date(Date.now() + EXPIRY_WARNING_DAYS * 86400_000);
+  const now = new Date();
+  return products.map((p) => {
+    const total = p.lots.reduce((s, l) => s.plus(l.quantity), new Prisma.Decimal(0));
+    return {
+      ...p,
+      total,
+      low: total.lessThan(p.minStock),
+      lots: p.lots.map((l) => ({ ...l, expired: l.expiresAt < now, expiringSoon: l.expiresAt >= now && l.expiresAt < soon })),
+    };
+  });
+}
+
+/** Lotes utilizables para inyectar: con existencias y sin caducar, primero los que caducan antes. */
+export async function usableLots(ctx: Ctx) {
+  assertCan(ctx.role, "stock.view");
+  return db.lot.findMany({
+    where: { product: { clinicId: ctx.clinicId, isInjectable: true }, quantity: { gt: 0 }, expiresAt: { gt: new Date() } },
+    include: { product: true },
+    orderBy: [{ product: { name: "asc" } }, { expiresAt: "asc" }],
+  });
+}
+
+export async function createProduct(
+  ctx: Ctx,
+  input: { name: string; brand?: string | null; unit: ProductUnit; isInjectable: boolean; minStock?: number; salePriceRappen?: number | null },
+) {
+  assertCan(ctx.role, "stock.edit");
+  if (!input.name.trim()) throw new BusinessError("Falta el nombre");
+  const p = await db.product.create({
+    data: { ...input, name: input.name.trim(), minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
+  });
+  await audit(ctx, "product.create", "Product", p.id);
+  return p;
+}
+
+/** Entrada de mercancía. Si el lote ya existe, suma. */
+export async function receiveLot(
+  ctx: Ctx,
+  input: { productId: string; lotNumber: string; expiresAt: Date; quantity: number; supplier?: string | null },
+) {
+  assertCan(ctx.role, "stock.edit");
+  if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
+  const lotNumber = input.lotNumber.trim();
+  if (!lotNumber) throw new BusinessError("Falta el número de lote");
+  const product = await db.product.findFirst({ where: { id: input.productId, clinicId: ctx.clinicId } });
+  if (!product) throw new NotFoundError("Producto");
+  const qty = new Prisma.Decimal(input.quantity);
+
+  return db.$transaction(async (tx) => {
+    const lot = await tx.lot.upsert({
+      where: { productId_lotNumber: { productId: product.id, lotNumber } },
+      create: { productId: product.id, lotNumber, expiresAt: input.expiresAt, quantity: qty, supplier: input.supplier },
+      update: { quantity: { increment: qty } },
+    });
+    await tx.stockMovement.create({ data: { lotId: lot.id, type: "RECEIPT", quantity: qty, userId: ctx.userId, reason: input.supplier } });
+    await audit(ctx, "stock.receive", "Lot", lot.id, { product: product.name, lotNumber, quantity: input.quantity }, tx);
+    return lot;
+  });
+}
+
+/** Ajuste de inventario (rotura, caducado, recuento). delta negativo resta. */
+export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: string) {
+  assertCan(ctx.role, "stock.edit");
+  if (!reason.trim()) throw new BusinessError("Indica el motivo del ajuste");
+  const lot = await db.lot.findFirst({ where: { id: lotId, product: { clinicId: ctx.clinicId } } });
+  if (!lot) throw new NotFoundError("Lote");
+  const d = new Prisma.Decimal(delta);
+  if (lot.quantity.plus(d).isNegative()) throw new BusinessError("El ajuste dejaría el lote en negativo");
+  await db.$transaction(async (tx) => {
+    await tx.lot.update({ where: { id: lotId }, data: { quantity: { increment: d } } });
+    await tx.stockMovement.create({ data: { lotId, type: "ADJUSTMENT", quantity: d, reason, userId: ctx.userId } });
+    await audit(ctx, "stock.adjust", "Lot", lotId, { delta, reason }, tx);
+  });
+}
+
+/**
+ * Retirada de lote: qué pacientes recibieron producto de este lote.
+ * Es lo que pide Swissmedic o el fabricante ante una alerta.
+ */
+export async function lotRecall(ctx: Ctx, lotId: string) {
+  assertCan(ctx.role, "clinical.view");
+  const lot = await db.lot.findFirst({
+    where: { id: lotId, product: { clinicId: ctx.clinicId } },
+    include: {
+      product: true,
+      movements: { orderBy: { createdAt: "asc" } },
+      injections: {
+        include: {
+          patient: { select: { id: true, firstName: true, lastName: true, phone: true, email: true } },
+          practitioner: { select: { name: true } },
+        },
+        orderBy: { createdAt: "asc" },
+      },
+    },
+  });
+  if (!lot) throw new NotFoundError("Lote");
+  await audit(ctx, "lot.recall_view", "Lot", lotId, { patients: lot.injections.length });
+  return lot;
+}

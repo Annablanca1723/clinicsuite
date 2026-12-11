@@ -1,0 +1,389 @@
+// ClinicSuite: modelo de datos del MVP.
+// Convenciones:
+//  - Todo pertenece a una clínica (clinicId) -> aislamiento entre clientes.
+//  - Importes en céntimos (Rappen) como enteros, nunca decimales flotantes.
+//  - Campos marcados "enc" se guardan cifrados (AES-256-GCM) con la clave clínica.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER       // dirección: todo
+  DOCTOR      // médico: clínico completo, firma notas, inyecta
+  NURSE       // enfermería: clínico, inyecta bajo delegación
+  THERAPIST   // esteticista: agenda y tratamientos no médicos, sin historia médica
+  RECEPTION   // recepción: agenda, pacientes (datos admin), caja
+}
+
+model Clinic {
+  id        String   @id @default(cuid())
+  name      String
+  canton    String   @default("ZH")
+  vatNumber String?  // CHE-xxx.xxx.xxx MWST
+  createdAt DateTime @default(now())
+
+  users        User[]
+  patients     Patient[]
+  rooms        Room[]
+  services     Service[]
+  appointments Appointment[]
+  products     Product[]
+  invoices     Invoice[]
+  consentTemplates ConsentTemplate[]
+  auditLogs    AuditLog[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  clinicId     String
+  clinic       Clinic   @relation(fields: [clinicId], references: [id])
+  email        String   @unique
+  name         String
+  role         Role
+  passwordHash String
+  gln          String?  // GLN del profesional (necesario para TARDOC)
+  active       Boolean  @default(true)
+  totpSecret   String?  // enc; doble factor (fase 1b)
+  createdAt    DateTime @default(now())
+
+  sessions     Session[]
+  appointments Appointment[] @relation("Practitioner")
+  notes        ClinicalNote[]
+  injections   InjectionRecord[]
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  tokenHash String   @unique // sha256 del token; el token en claro solo vive en la cookie
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  ip        String?
+}
+
+// ---------- Pacientes ----------
+
+model Patient {
+  id         String   @id @default(cuid())
+  clinicId   String
+  clinic     Clinic   @relation(fields: [clinicId], references: [id])
+  firstName  String
+  lastName   String
+  birthDate  DateTime?
+  sex        String?
+  phone      String?
+  email      String?
+  address    String?
+  insurer    String?  // caja de seguro básico (para TARDOC)
+  insuranceNumber String? // enc
+  ahvNumber  String?  // enc; número AVS
+  alerts     String?  // enc; alergias, anticoagulantes, embarazo...
+  marketingConsent Boolean @default(false)
+  photoConsent     Boolean @default(false)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  anamneses    Anamnesis[]
+  appointments Appointment[]
+  consents     Consent[]
+  notes        ClinicalNote[]
+  injections   InjectionRecord[]
+  invoices     Invoice[]
+
+  @@index([clinicId, lastName])
+}
+
+// La anamnesis no se sobrescribe: cada cambio es una versión nueva con fecha.
+model Anamnesis {
+  id        String   @id @default(cuid())
+  patientId String
+  patient   Patient  @relation(fields: [patientId], references: [id])
+  version   Int
+  data      String   // enc; JSON con las respuestas
+  createdById String
+  createdAt DateTime @default(now())
+
+  @@unique([patientId, version])
+}
+
+model ConsentTemplate {
+  id        String   @id @default(cuid())
+  clinicId  String
+  clinic    Clinic   @relation(fields: [clinicId], references: [id])
+  title     String
+  body      String
+  version   Int      @default(1)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now())
+  consents  Consent[]
+}
+
+// Consentimiento firmado: guarda una copia del texto y su huella (sha256),
+// así se puede demostrar qué texto exacto firmó la paciente.
+model Consent {
+  id            String   @id @default(cuid())
+  patientId     String
+  patient       Patient  @relation(fields: [patientId], references: [id])
+  templateId    String
+  template      ConsentTemplate @relation(fields: [templateId], references: [id])
+  textSnapshot  String
+  textSha256    String
+  signedByName  String
+  signatureData String?  // enc; trazo de la firma (data URL) desde la tablet
+  signedAt      DateTime @default(now())
+  witnessUserId String
+  revokedAt     DateTime?
+}
+
+// ---------- Agenda ----------
+
+model Room {
+  id       String  @id @default(cuid())
+  clinicId String
+  clinic   Clinic  @relation(fields: [clinicId], references: [id])
+  name     String
+  appointments Appointment[]
+}
+
+enum BillingType {
+  PRIVATE // factura privada (con o sin IVA)
+  TARDOC  // a la caja de seguro mediante servicio externo
+}
+
+model Service {
+  id            String  @id @default(cuid())
+  clinicId      String
+  clinic        Clinic  @relation(fields: [clinicId], references: [id])
+  name          String
+  durationMin   Int
+  priceRappen   Int
+  vatRateBp     Int     @default(810) // puntos básicos: 810 = 8,1 %; 0 = exento (acto médico)
+  billingType   BillingType @default(PRIVATE)
+  tardocCode    String?
+  requiresDoctor Boolean @default(false)
+  active        Boolean @default(true)
+  appointments  Appointment[]
+}
+
+enum AppointmentStatus {
+  BOOKED
+  CONFIRMED
+  ARRIVED
+  DONE
+  CANCELLED
+  NO_SHOW
+}
+
+model Appointment {
+  id             String   @id @default(cuid())
+  clinicId       String
+  clinic         Clinic   @relation(fields: [clinicId], references: [id])
+  patientId      String
+  patient        Patient  @relation(fields: [patientId], references: [id])
+  practitionerId String
+  practitioner   User     @relation("Practitioner", fields: [practitionerId], references: [id])
+  roomId         String?
+  room           Room?    @relation(fields: [roomId], references: [id])
+  serviceId      String
+  service        Service  @relation(fields: [serviceId], references: [id])
+  startsAt       DateTime
+  endsAt         DateTime
+  status         AppointmentStatus @default(BOOKED)
+  notes          String?
+  createdAt      DateTime @default(now())
+
+  injections InjectionRecord[]
+  clinicalNotes ClinicalNote[]
+  invoice    Invoice?
+
+  @@index([clinicId, startsAt])
+}
+
+// ---------- Clínico ----------
+
+// Nota médica: mientras no está firmada se puede editar; firmada queda bloqueada.
+model ClinicalNote {
+  id            String   @id @default(cuid())
+  patientId     String
+  patient       Patient  @relation(fields: [patientId], references: [id])
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  authorId      String
+  author        User     @relation(fields: [authorId], references: [id])
+  body          String   // enc
+  signedAt      DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+}
+
+// Punto de inyección: producto, lote, zona y dosis. Descuenta stock del lote.
+model InjectionRecord {
+  id            String   @id @default(cuid())
+  patientId     String
+  patient       Patient  @relation(fields: [patientId], references: [id])
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  practitionerId String
+  practitioner  User     @relation(fields: [practitionerId], references: [id])
+  lotId         String
+  lot           Lot      @relation(fields: [lotId], references: [id])
+  zone          String   // p. ej. "glabela", "labio superior"
+  quantity      Decimal  @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
+  createdAt     DateTime @default(now())
+
+  stockMovement StockMovement?
+}
+
+// ---------- Stock y trazabilidad ----------
+
+enum ProductUnit {
+  UNIT  // unidades (toxina botulínica)
+  ML
+  PIECE
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  clinicId    String
+  clinic      Clinic   @relation(fields: [clinicId], references: [id])
+  name        String
+  brand       String?
+  unit        ProductUnit
+  isInjectable Boolean @default(false)
+  minStock    Decimal  @default(0) @db.Decimal(10, 2)
+  salePriceRappen Int? // si se vende en caja
+  vatRateBp   Int      @default(810)
+  lots        Lot[]
+}
+
+model Lot {
+  id         String   @id @default(cuid())
+  productId  String
+  product    Product  @relation(fields: [productId], references: [id])
+  lotNumber  String
+  expiresAt  DateTime
+  quantity   Decimal  @db.Decimal(10, 2) // existencias actuales (se mantiene con los movimientos)
+  supplier   String?
+  receivedAt DateTime @default(now())
+
+  movements  StockMovement[]
+  injections InjectionRecord[]
+
+  @@unique([productId, lotNumber])
+}
+
+enum MovementType {
+  RECEIPT    // entrada de proveedor
+  INJECTION  // consumo en paciente
+  SALE       // venta en caja
+  ADJUSTMENT // inventario, rotura, caducado
+}
+
+model StockMovement {
+  id          String   @id @default(cuid())
+  lotId       String
+  lot         Lot      @relation(fields: [lotId], references: [id])
+  type        MovementType
+  quantity    Decimal  @db.Decimal(10, 2) // positivo entra, negativo sale
+  reason      String?
+  userId      String
+  injectionId String?  @unique
+  injection   InjectionRecord? @relation(fields: [injectionId], references: [id])
+  createdAt   DateTime @default(now())
+}
+
+// ---------- Caja y facturas ----------
+
+enum InvoiceStatus {
+  DRAFT
+  ISSUED
+  PAID
+  CANCELLED
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TWINT
+  TRANSFER
+}
+
+model Invoice {
+  id            String   @id @default(cuid())
+  clinicId      String
+  clinic        Clinic   @relation(fields: [clinicId], references: [id])
+  number        String?  // se asigna al emitir: AAAA-00001
+  patientId     String
+  patient       Patient  @relation(fields: [patientId], references: [id])
+  appointmentId String?  @unique
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  billingType   BillingType @default(PRIVATE)
+  status        InvoiceStatus @default(DRAFT)
+  subtotalRappen Int     @default(0)
+  vatRappen     Int      @default(0)
+  totalRappen   Int      @default(0)
+  issuedAt      DateTime?
+  externalRef   String?  // id en el servicio TARDOC externo
+  createdAt     DateTime @default(now())
+
+  lines    InvoiceLine[]
+  payments Payment[]
+
+  @@unique([clinicId, number])
+}
+
+model InvoiceLine {
+  id          String  @id @default(cuid())
+  invoiceId   String
+  invoice     Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  description String
+  quantity    Decimal @db.Decimal(10, 2)
+  unitPriceRappen Int
+  vatRateBp   Int
+  tardocCode  String?
+  lineTotalRappen Int // sin IVA
+}
+
+model Payment {
+  id        String   @id @default(cuid())
+  invoiceId String
+  invoice   Invoice  @relation(fields: [invoiceId], references: [id])
+  method    PaymentMethod
+  amountRappen Int
+  receivedAt DateTime @default(now())
+  userId    String
+}
+
+model InvoiceCounter {
+  clinicId String
+  year     Int
+  last     Int @default(0)
+  @@id([clinicId, year])
+}
+
+// ---------- Auditoría ----------
+// Solo inserción. Un trigger en la base de datos impide UPDATE y DELETE
+// (ver prisma/migrations/*_audit_immutable).
+
+model AuditLog {
+  id         BigInt   @id @default(autoincrement())
+  clinicId   String
+  clinic     Clinic   @relation(fields: [clinicId], references: [id])
+  userId     String?
+  action     String   // p. ej. patient.view, note.sign, injection.create
+  entity     String
+  entityId   String?
+  detail     Json?
+  ip         String?
+  createdAt  DateTime @default(now())
+
+  @@index([clinicId, createdAt])
+  @@index([clinicId, entity, entityId])
+}

@@ -1,0 +1,50 @@
+import Link from "next/link";
+import { cookies } from "next/headers";
+import { redirect } from "next/navigation";
+import { requireCtx, COOKIE } from "@/lib/session";
+import { logout } from "@/lib/auth";
+import { can, ROLE_LABEL, type Permission } from "@/lib/rbac";
+
+const NAV: { href: string; label: string; perm: Permission }[] = [
+  { href: "/", label: "Hoy", perm: "agenda.view" },
+  { href: "/agenda", label: "Agenda", perm: "agenda.view" },
+  { href: "/pacientes", label: "Pacientes", perm: "patient.view" },
+  { href: "/stock", label: "Stock y lotes", perm: "stock.view" },
+  { href: "/caja", label: "Caja y facturas", perm: "billing.view" },
+  { href: "/auditoria", label: "Registro de accesos", perm: "audit.view" },
+];
+
+async function doLogout() {
+  "use server";
+  const jar = await cookies();
+  const t = jar.get(COOKIE)?.value;
+  if (t) await logout(t);
+  jar.delete(COOKIE);
+  redirect("/login");
+}
+
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const { user } = await requireCtx();
+  return (
+    <div className="flex min-h-screen">
+      <aside className="no-print flex w-56 shrink-0 flex-col border-r border-stone-200 bg-white">
+        <div className="px-5 py-5 text-lg font-semibold text-brand-900">ClinicSuite</div>
+        <nav className="flex-1 space-y-0.5 px-2">
+          {NAV.filter((n) => can(user.role, n.perm)).map((n) => (
+            <Link key={n.href} href={n.href} className="block rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-brand-50 hover:text-brand-900">
+              {n.label}
+            </Link>
+          ))}
+        </nav>
+        <div className="border-t border-stone-200 p-4 text-sm">
+          <div className="font-medium">{user.name}</div>
+          <div className="text-xs text-stone-500">{ROLE_LABEL[user.role]}</div>
+          <form action={doLogout} className="mt-2">
+            <button className="text-xs text-stone-500 underline hover:text-stone-800">Cerrar sesión</button>
+          </form>
+        </div>
+      </aside>
+      <main className="flex-1 overflow-x-auto p-8">{children}</main>
+    </div>
+  );
+}

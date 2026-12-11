@@ -1,0 +1,43 @@
+import type { Role } from "@prisma/client";
+import { db } from "@/lib/db";
+import type { Ctx } from "@/lib/context";
+
+let n = 0;
+
+/** Crea una clínica aislada con un usuario por rol, una sala, servicios y un inyectable con lote. */
+export async function makeClinic() {
+  n++;
+  const tag = `${Date.now()}-${n}`;
+  const clinic = await db.clinic.create({ data: { name: `Clínica test ${tag}` } });
+  const roles: Role[] = ["OWNER", "DOCTOR", "NURSE", "THERAPIST", "RECEPTION"];
+  const ctx = {} as Record<Role, Ctx>;
+  const users = {} as Record<Role, { id: string }>;
+  for (const role of roles) {
+    const u = await db.user.create({
+      data: {
+        clinicId: clinic.id, role, name: role, email: `${role.toLowerCase()}-${tag}@test.ch`,
+        passwordHash: "x", gln: role === "DOCTOR" ? "7601000000000" : null,
+      },
+    });
+    users[role] = u;
+    ctx[role] = { userId: u.id, clinicId: clinic.id, role };
+  }
+  const room = await db.room.create({ data: { clinicId: clinic.id, name: "Sala 1" } });
+  const botox = await db.service.create({
+    data: { clinicId: clinic.id, name: "Toxina botulínica 3 zonas", durationMin: 30, priceRappen: 45000, vatRateBp: 810, requiresDoctor: true },
+  });
+  const facial = await db.service.create({
+    data: { clinicId: clinic.id, name: "Limpieza facial", durationMin: 60, priceRappen: 15000, vatRateBp: 810 },
+  });
+  const consult = await db.service.create({
+    data: { clinicId: clinic.id, name: "Consulta dermatológica", durationMin: 20, priceRappen: 9000, vatRateBp: 0, billingType: "TARDOC", tardocCode: "AA.00.0010", requiresDoctor: true },
+  });
+  const product = await db.product.create({
+    data: { clinicId: clinic.id, name: "Toxina botulínica A 100U", unit: "UNIT", isInjectable: true, minStock: 100 },
+  });
+  const lot = await db.lot.create({
+    data: { productId: product.id, lotNumber: `L-${tag}`, expiresAt: new Date(Date.now() + 200 * 86400_000), quantity: 100 },
+  });
+  const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Laura", lastName: "Meier" } });
+  return { clinic, ctx, users, room, services: { botox, facial, consult }, product, lot, patient };
+}

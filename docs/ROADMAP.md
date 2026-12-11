@@ -1,0 +1,45 @@
+# ClinicSuite: plan de fases
+
+Objetivo: piloto en la clínica estética (con médicos) de un conocido, que factura también por
+TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni procesamiento de pagos.
+
+## Fase 1a — Base del MVP (hecha)
+- Agenda por profesional y sala, con control de solapes y servicios que exigen médico.
+- Pacientes: ficha, alertas médicas, anamnesis con versiones, consentimientos con firma en tablet
+  (copia del texto y huella sha256), notas clínicas con firma que bloquea.
+- Inyectables: punto de inyección con producto, lote, zona y dosis; descuenta el lote; impide
+  lotes caducados o sin existencias; lista de pacientes por lote para retiradas.
+- Stock: productos, lotes con caducidad, entradas, ajustes con motivo, avisos de mínimo y caducidad.
+- Caja: cerrar cita genera factura en borrador; líneas con IVA 8,1 % / 2,6 % / exento; numeración
+  correlativa; cobros por método (efectivo, tarjeta, TWINT, transferencia); anulación sin borrar;
+  cierre de caja del día. Facturas TARDOC validadas y preparadas para envío.
+- Seguridad: roles, cifrado de campos clínicos, registro de accesos inalterable, exportación nLPD.
+
+## Fase 1b — Listo para datos reales (antes del piloto)
+- Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.
+- Alojamiento en Suiza (p. ej. Exoscale o Infomaniak), base de datos cifrada, copias en otro centro suizo,
+  clave clínica en gestor de claves.
+- Fotos clínicas (antes/después) en almacenamiento cifrado, visibles solo para personal médico.
+- Factura privada con **QR-factura suiza** y envío por email.
+- Importación de pacientes desde el programa actual de la clínica.
+- Revisión con especialistas: nLPD, secreto médico, conservación por cantón, contrato de tratamiento
+  de datos, y consulta Swissmedic sobre producto sanitario.
+
+## Fase 2 — Piloto en marcha
+- Conector TARDOC real con el servicio que use la clínica (Ärztekasse, MediData u otro).
+- Recordatorios por WhatsApp Business API y email; SMS solo como reserva. Solo con consentimiento.
+- Reserva online en la web de la clínica y en Google.
+- Bonos, suscripciones, tarjetas regalo y presupuestos.
+- Envío de anamnesis y consentimiento al paciente antes de la cita.
+
+## Fase 3 — El diferencial
+- Fichaje, ausencias y comisiones a partir de citas cerradas.
+- **Nóminas Swissdec** (certificación ELM).
+- **Contabilidad suiza**: asientos automáticos desde caja, nómina y stock; conciliación bancaria
+  ISO 20022 (camt.053); declaración de IVA.
+
+## Fase 4 — Crecimiento
+- App para pacientes (iOS/Android) con la marca de cada clínica.
+- Web de la clínica generada desde el programa, reseñas de Google, campañas y automatizaciones.
+- Informes y cuadro de mando; varias sedes.
+- Perfiles para institutos de estética sin médico y, más adelante, dental.

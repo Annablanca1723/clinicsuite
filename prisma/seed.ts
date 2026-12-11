@@ -1,0 +1,101 @@
+// Datos de demostración: «Clínica Lumen» (ficticia). Solo para desarrollo.
+import { PrismaClient } from "@prisma/client";
+import bcrypt from "bcryptjs";
+import { encrypt } from "../src/lib/crypto";
+
+const db = new PrismaClient();
+const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
+
+async function main() {
+  if (process.env.NODE_ENV === "production") throw new Error("No sembrar datos de demo en producción");
+  if (await db.clinic.findFirst({ where: { name: "Clínica Lumen" } })) {
+    console.log("La demo ya existe.");
+    return;
+  }
+  const clinic = await db.clinic.create({ data: { name: "Clínica Lumen", canton: "ZH", vatNumber: "CHE-123.456.789 MWST" } });
+  const hash = await bcrypt.hash(PASSWORD, 12);
+  const mk = (name: string, email: string, role: "OWNER" | "DOCTOR" | "NURSE" | "THERAPIST" | "RECEPTION", gln?: string) =>
+    db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, gln } });
+
+  const owner = await mk("Dra. Elena Brunner", "direccion@lumen.demo", "OWNER", "7601000000001");
+  const doctor = await mk("Dr. Marc Weber", "medico@lumen.demo", "DOCTOR", "7601000000002");
+  const nurse = await mk("Sara Huber", "enfermeria@lumen.demo", "NURSE");
+  const therapist = await mk("Nina Rossi", "estetica@lumen.demo", "THERAPIST");
+  await mk("Lea Frei", "recepcion@lumen.demo", "RECEPTION");
+
+  const [sala1, sala2] = await Promise.all([
+    db.room.create({ data: { clinicId: clinic.id, name: "Consulta 1" } }),
+    db.room.create({ data: { clinicId: clinic.id, name: "Cabina láser" } }),
+  ]);
+
+  const svc = (name: string, durationMin: number, chf: number, extra: object = {}) =>
+    db.service.create({ data: { clinicId: clinic.id, name, durationMin, priceRappen: chf * 100, ...extra } });
+  const botox = await svc("Toxina botulínica (3 zonas)", 30, 450, { requiresDoctor: true });
+  const filler = await svc("Ácido hialurónico labios (1 ml)", 45, 550, { requiresDoctor: true });
+  const facial = await svc("HydraFacial", 60, 220);
+  await svc("Depilación láser piernas", 60, 290);
+  const consult = await svc("Consulta dermatológica (seguro básico)", 20, 90, {
+    requiresDoctor: true, vatRateBp: 0, billingType: "TARDOC", tardocCode: "AA.00.0010",
+  });
+
+  const tox = await db.product.create({ data: { clinicId: clinic.id, name: "Toxina botulínica A 100U", brand: "Ejemplo", unit: "UNIT", isInjectable: true, minStock: 200 } });
+  const ha = await db.product.create({ data: { clinicId: clinic.id, name: "Ácido hialurónico 1 ml", brand: "Ejemplo", unit: "ML", isInjectable: true, minStock: 5 } });
+  await db.product.create({ data: { clinicId: clinic.id, name: "Crema reparadora post-láser", unit: "PIECE", minStock: 10, salePriceRappen: 3900 } });
+  const day = 86400_000;
+  const lotA = await db.lot.create({ data: { productId: tox.id, lotNumber: "C4521A", expiresAt: new Date(Date.now() + 40 * day), quantity: 100, supplier: "Distribuidor X" } });
+  await db.lot.create({ data: { productId: tox.id, lotNumber: "C4610B", expiresAt: new Date(Date.now() + 300 * day), quantity: 200, supplier: "Distribuidor X" } });
+  await db.lot.create({ data: { productId: ha.id, lotNumber: "HA-88231", expiresAt: new Date(Date.now() + 400 * day), quantity: 4, supplier: "Distribuidor Y" } });
+  for (const l of await db.lot.findMany({ where: { product: { clinicId: clinic.id } } })) {
+    await db.stockMovement.create({ data: { lotId: l.id, type: "RECEIPT", quantity: l.quantity, userId: nurse.id, reason: l.supplier } });
+  }
+
+  await db.consentTemplate.createMany({
+    data: [
+      { clinicId: clinic.id, title: "Tratamiento con toxina botulínica", body: "He sido informada de la naturaleza del tratamiento, sus alternativas, efectos esperados y riesgos (hematomas, asimetría, ptosis palpebral transitoria, cefalea). He podido hacer preguntas. Texto de ejemplo: revisar con asesoría legal." },
+      { clinicId: clinic.id, title: "Relleno con ácido hialurónico", body: "He sido informada de los riesgos (inflamación, hematomas, nódulos, oclusión vascular muy infrecuente) y de los cuidados posteriores. Texto de ejemplo: revisar con asesoría legal." },
+      { clinicId: clinic.id, title: "Uso de fotografías clínicas", body: "Autorizo la toma de fotografías para mi historia clínica. Su uso con otros fines requiere un consentimiento aparte." },
+    ],
+  });
+
+  const people = [
+    ["Laura", "Meier", "+41 79 111 22 33", "Alergia a la lidocaína"],
+    ["Sofia", "Keller", "+41 78 222 33 44", null],
+    ["Mia", "Schmid", "+41 76 333 44 55", null],
+    ["Julia", "Fischer", "+41 79 444 55 66", "Anticoagulantes (Xarelto)"],
+    ["Andrea", "Baumann", "+41 77 555 66 77", null],
+  ] as const;
+  const patients: { id: string }[] = [];
+  for (const [firstName, lastName, phone, alerts] of people) {
+    patients.push(await db.patient.create({
+      data: {
+        clinicId: clinic.id, firstName, lastName, phone, email: `${firstName.toLowerCase()}@ejemplo.ch`,
+        birthDate: new Date(1985 + patients.length * 3, patients.length, 10), alerts: alerts ? encrypt(alerts) : null,
+        insurer: "CSS", marketingConsent: true,
+      },
+    }));
+  }
+
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const at = (h: number, m = 0) => new Date(today.getTime() + (h * 60 + m) * 60_000);
+  const appt = (i: number, who: string, s: { id: string; durationMin: number }, h: number, m = 0, roomId?: string) =>
+    db.appointment.create({
+      data: { clinicId: clinic.id, patientId: patients[i].id, practitionerId: who, serviceId: s.id, roomId, startsAt: at(h, m), endsAt: new Date(at(h, m).getTime() + s.durationMin * 60_000), status: "CONFIRMED" },
+    });
+  await appt(0, doctor.id, botox, 9, 0, sala1.id);
+  await appt(1, doctor.id, filler, 10, 0, sala1.id);
+  await appt(2, therapist.id, facial, 9, 30, sala2.id);
+  await appt(3, owner.id, consult, 11, 0);
+  await appt(4, doctor.id, botox, 14, 0, sala1.id);
+
+  // Historial: una inyección de hace un mes con el lote que caduca pronto.
+  const past = await db.injectionRecord.create({
+    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: "glabela", quantity: 20, createdAt: new Date(Date.now() - 30 * day) },
+  });
+  await db.lot.update({ where: { id: lotA.id }, data: { quantity: { decrement: 20 } } });
+  await db.stockMovement.create({ data: { lotId: lotA.id, type: "INJECTION", quantity: -20, userId: doctor.id, injectionId: past.id } });
+
+  console.log(`Demo creada. Usuarios (contraseña: ${PASSWORD}):`);
+  for (const u of await db.user.findMany({ where: { clinicId: clinic.id } })) console.log(`  ${u.role.padEnd(10)} ${u.email}`);
+}
+
+main().finally(() => db.$disconnect());

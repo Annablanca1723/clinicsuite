@@ -1,36 +1,59 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# ClinicSuite
 
-## Getting Started
+Software todo-en-uno para clínicas estéticas en Suiza: agenda, pacientes con historia clínica
+y consentimientos, inyectables con trazabilidad por lote, stock, caja y facturas (privadas con IVA
+y TARDOC mediante un servicio externo). Nóminas Swissdec y contabilidad suiza llegan en fases
+posteriores (ver [docs/ROADMAP.md](docs/ROADMAP.md)).
 
-First, run the development server:
+Estado: **base del MVP para el piloto**. No usar con datos reales de pacientes hasta completar
+la fase 1b (doble factor, alojamiento en Suiza, revisión de protección de datos).
+
+## Pila tecnológica y por qué
+
+| Pieza | Elección | Motivo |
+|---|---|---|
+| Aplicación web | Next.js 15 (React, TypeScript) | Una sola base de código para pantallas y servidor; funciona en ordenador y tablet; muy fácil encontrar desarrolladores. |
+| Base de datos | PostgreSQL 16 | Fiable, gratuita, disponible en proveedores suizos (Exoscale, Infomaniak, Swisscom); triggers para reglas que nadie puede saltarse. |
+| Acceso a datos | Prisma | Esquema legible en un solo fichero ([prisma/schema.prisma](prisma/schema.prisma)) y migraciones versionadas. |
+| Pruebas | Vitest contra una base de datos real | Las reglas importantes (stock, IVA, permisos, auditoría) se prueban de verdad, no con simulaciones. |
+
+## Seguridad desde el diseño
+
+- **Datos clínicos cifrados** (AES-256-GCM) con una clave separada: alertas médicas, nº AVS,
+  nº de asegurado, anamnesis, notas médicas y firmas. Ver [src/lib/crypto.ts](src/lib/crypto.ts).
+- **Permisos por rol** (dirección, médico, enfermería, esteticista, recepción). Recepción no ve
+  la historia médica; esteticista no ve la caja. Ver [src/lib/rbac.ts](src/lib/rbac.ts).
+- **Registro de accesos inalterable**: cada vista de ficha, historia, exportación, inyección,
+  firma o factura queda registrada; un trigger de PostgreSQL impide modificarlo o borrarlo.
+- **Notas médicas firmadas bloqueadas** también a nivel de base de datos.
+- **Aislamiento entre clínicas**: toda consulta filtra por clínica (probado).
+- **Sesiones en servidor** revocables, contraseñas con bcrypt, bloqueo tras 5 intentos,
+  cabeceras de seguridad (CSP, HSTS, sin iframes).
+- **Exportación de datos del paciente** (derecho de acceso de la nLPD).
+
+## Arrancar en local
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cp .env.example .env            # y rellena CLINICAL_DATA_KEY con: openssl rand -base64 32
+docker compose up -d            # PostgreSQL local
+npm install
+npm run db:migrate
+npm run db:seed                 # clínica de demostración «Clínica Lumen»
+npm run dev                     # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Usuarios de demostración (contraseña `Lumen-demo-2026!`): `direccion@lumen.demo`,
+`medico@lumen.demo`, `enfermeria@lumen.demo`, `estetica@lumen.demo`, `recepcion@lumen.demo`.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`.
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Estructura
 
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+prisma/schema.prisma           modelo de datos
+prisma/migrations/             migraciones (incluye triggers de auditoría y bloqueo de notas)
+src/lib/services/              reglas de negocio (pacientes, agenda, clínico, stock, facturas)
+src/lib/integrations/tardoc.ts conector TARDOC (de momento: preparación para envío manual)
+src/app/(app)/                 pantallas
+tests/                         pruebas
+```

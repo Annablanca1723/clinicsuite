@@ -1,0 +1,310 @@
+import Link from "next/link";
+import { db } from "@/lib/db";
+import { requireCtx } from "@/lib/session";
+import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/lib/services/patients";
+import { collectConsent, createNote, getClinicalRecord, recordInjection, revokeConsent, signNote } from "@/lib/services/clinical";
+import { usableLots } from "@/lib/services/stock";
+import { can } from "@/lib/rbac";
+import { run, str, optStr } from "@/lib/actions";
+import { chf } from "@/lib/money";
+import { fDate, fDateTime, isoDay, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
+import { Flash } from "@/components/flash";
+import { SignaturePad } from "@/components/signature-pad";
+
+const ANAMNESIS_QUESTIONS: { key: string; label: string }[] = [
+  { key: "alergias", label: "Alergias (medicamentos, lidocaína, látex…)" },
+  { key: "medicacion", label: "Medicación actual" },
+  { key: "anticoagulantes", label: "Anticoagulantes o aspirina" },
+  { key: "embarazo", label: "Embarazo o lactancia" },
+  { key: "autoinmunes", label: "Enfermedades autoinmunes o neuromusculares" },
+  { key: "herpes", label: "Herpes labial recurrente" },
+  { key: "previos", label: "Tratamientos estéticos previos (producto, fecha)" },
+  { key: "observaciones", label: "Observaciones" },
+];
+
+const back = (id: string) => `/pacientes/${id}`;
+
+async function saveData(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("patient.edit");
+  const id = str(form, "id");
+  await run(back(id), () =>
+    updatePatient(ctx, id, {
+      firstName: str(form, "firstName"), lastName: str(form, "lastName"), birthDate: optStr(form, "birthDate"),
+      sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), address: optStr(form, "address"),
+      insurer: optStr(form, "insurer"), insuranceNumber: optStr(form, "insuranceNumber"), ahvNumber: optStr(form, "ahvNumber"),
+      alerts: optStr(form, "alerts"),
+      marketingConsent: form.get("marketingConsent") === "on", photoConsent: form.get("photoConsent") === "on",
+    }),
+  );
+}
+
+async function saveAnamnesis(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("clinical.edit");
+  const id = str(form, "id");
+  const answers = Object.fromEntries(ANAMNESIS_QUESTIONS.map((q) => [q.key, str(form, q.key)]));
+  await run(back(id), () => addAnamnesis(ctx, id, answers));
+}
+
+async function addNote(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("clinical.edit");
+  const id = str(form, "id");
+  await run(back(id), () => createNote(ctx, id, str(form, "body"), optStr(form, "appointmentId")));
+}
+
+async function sign(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("clinical.sign");
+  await run(back(str(form, "id")), () => signNote(ctx, str(form, "noteId")));
+}
+
+async function inject(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("injection.create");
+  const id = str(form, "id");
+  await run(back(id), () =>
+    recordInjection(ctx, {
+      patientId: id, lotId: str(form, "lotId"), zone: str(form, "zone"),
+      quantity: Number(str(form, "quantity").replace(",", ".")), appointmentId: optStr(form, "appointmentId"),
+    }),
+  );
+}
+
+async function consent(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("consent.collect");
+  const id = str(form, "id");
+  await run(back(id), () =>
+    collectConsent(ctx, { patientId: id, templateId: str(form, "templateId"), signedByName: str(form, "signedByName"), signatureData: optStr(form, "signature") }),
+  );
+}
+
+async function revoke(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("consent.collect");
+  await run(back(str(form, "id")), () => revokeConsent(ctx, str(form, "consentId")));
+}
+
+export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
+  const { ctx, user } = await requireCtx("patient.view");
+  const { id } = await params;
+  const sp = await searchParams;
+  const p = await getPatient(ctx, id);
+  const clinical = can(ctx.role, "clinical.view");
+  const [record, anamneses, lots, templates, appts, invoices] = await Promise.all([
+    clinical ? getClinicalRecord(ctx, id) : null,
+    clinical ? listAnamneses(ctx, id) : [],
+    can(ctx.role, "injection.create") ? usableLots(ctx) : [],
+    db.consentTemplate.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { title: "asc" } }),
+    db.appointment.findMany({ where: { patientId: id, clinicId: ctx.clinicId }, include: { service: true, practitioner: true }, orderBy: { startsAt: "desc" } }),
+    can(ctx.role, "billing.view") ? db.invoice.findMany({ where: { patientId: id, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } }) : [],
+  ]);
+  const todayAppts = appts.filter((a) => isoDay(a.startsAt) === isoDay(new Date()));
+  const last = anamneses[0];
+
+  return (
+    <div className="space-y-6">
+      <Flash sp={sp} />
+      <div className="flex items-start justify-between">
+        <div>
+          <h1 className="h1">{p.firstName} {p.lastName}</h1>
+          <p className="text-sm text-stone-500">
+            {p.birthDate ? `Nacimiento ${fDate(p.birthDate)} · ` : ""}{p.phone ?? "sin teléfono"} · {p.email ?? "sin email"}
+          </p>
+        </div>
+        {clinical && <a className="btn-secondary" href={`/pacientes/${id}/export`}>Exportar datos (nLPD)</a>}
+      </div>
+
+      {p.alerts && <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"><b>Alertas médicas:</b> {p.alerts}</div>}
+      {!clinical && p.hasAlerts && <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900">Esta paciente tiene alertas médicas. Consulta con el personal clínico.</div>}
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        {/* Inyectables */}
+        {record && (
+          <section className="card">
+            <h2 className="h2">Inyectables y trazabilidad</h2>
+            <table className="table">
+              <thead><tr><th>Fecha</th><th>Producto · lote</th><th>Zona</th><th>Dosis</th><th>Por</th></tr></thead>
+              <tbody>
+                {record.injections.map((i) => (
+                  <tr key={i.id}>
+                    <td>{fDate(i.createdAt)}</td>
+                    <td>{i.lot.product.name}<div className="text-xs text-stone-500">Lote <Link className="underline" href={`/stock/lote/${i.lot.id}`}>{i.lot.lotNumber}</Link> · cad. {fDate(i.lot.expiresAt)}</div></td>
+                    <td>{i.zone}</td>
+                    <td>{i.quantity.toString()} {UNIT_LABEL[i.lot.product.unit]}</td>
+                    <td className="text-stone-500">{i.practitioner.name}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {record.injections.length === 0 && <p className="text-sm text-stone-500">Sin registros.</p>}
+            {can(ctx.role, "injection.create") && (
+              <form action={inject} className="mt-4 grid gap-2 md:grid-cols-5">
+                <input type="hidden" name="id" value={id} />
+                <select name="lotId" className="input md:col-span-2" required>
+                  <option value="">Producto y lote…</option>
+                  {lots.map((l) => <option key={l.id} value={l.id}>{l.product.name} · {l.lotNumber} (quedan {l.quantity.toString()}, cad. {fDate(l.expiresAt)})</option>)}
+                </select>
+                <input name="zone" placeholder="Zona" className="input" required />
+                <input name="quantity" placeholder="Dosis" inputMode="decimal" className="input" required />
+                <select name="appointmentId" className="input">
+                  <option value="">Sin cita</option>
+                  {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
+                </select>
+                <button className="btn md:col-span-5">Registrar punto de inyección</button>
+              </form>
+            )}
+          </section>
+        )}
+
+        {/* Notas médicas */}
+        {record && (
+          <section className="card">
+            <h2 className="h2">Notas clínicas</h2>
+            <div className="space-y-3">
+              {record.notes.map((n) => (
+                <div key={n.id} className="rounded-lg border border-stone-200 p-3 text-sm">
+                  <div className="mb-1 flex justify-between text-xs text-stone-500">
+                    <span>{fDateTime(n.createdAt)} · {n.author.name}</span>
+                    {n.signedAt ? <span className="text-emerald-700">Firmada {fDateTime(n.signedAt)}</span> : <span className="text-amber-700">Sin firmar</span>}
+                  </div>
+                  <p className="whitespace-pre-wrap">{n.body}</p>
+                  {!n.signedAt && n.authorId === user.id && can(ctx.role, "clinical.sign") && (
+                    <form action={sign} className="mt-2">
+                      <input type="hidden" name="id" value={id} /><input type="hidden" name="noteId" value={n.id} />
+                      <button className="btn-secondary text-xs">Firmar y bloquear</button>
+                    </form>
+                  )}
+                </div>
+              ))}
+            </div>
+            {can(ctx.role, "clinical.edit") && (
+              <form action={addNote} className="mt-4 space-y-2">
+                <input type="hidden" name="id" value={id} />
+                <textarea name="body" rows={3} className="input" placeholder="Nueva nota clínica…" required />
+                <div className="flex gap-2">
+                  <select name="appointmentId" className="input">
+                    <option value="">Sin cita</option>
+                    {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
+                  </select>
+                  <button className="btn">Guardar nota</button>
+                </div>
+              </form>
+            )}
+          </section>
+        )}
+
+        {/* Consentimientos */}
+        <section className="card">
+          <h2 className="h2">Consentimientos</h2>
+          {record ? (
+            <ul className="space-y-2 text-sm">
+              {record.consents.map((c) => (
+                <li key={c.id} className="flex items-center justify-between rounded-lg border border-stone-200 px-3 py-2">
+                  <span>
+                    {c.template.title} <span className="text-xs text-stone-500">firmado por {c.signedByName}, {fDateTime(c.signedAt)}{c.hasSignature ? " · con firma" : ""}</span>
+                    {c.revokedAt && <span className="badge ml-2 bg-red-100 text-red-800">Revocado</span>}
+                  </span>
+                  {!c.revokedAt && (
+                    <form action={revoke}><input type="hidden" name="id" value={id} /><input type="hidden" name="consentId" value={c.id} /><button className="text-xs text-stone-500 underline">Revocar</button></form>
+                  )}
+                </li>
+              ))}
+              {record.consents.length === 0 && <li className="text-stone-500">Ninguno firmado.</li>}
+            </ul>
+          ) : <p className="text-sm text-stone-500">El detalle de consentimientos lo ve el personal clínico.</p>}
+          {can(ctx.role, "consent.collect") && templates.length > 0 && (
+            <form action={consent} className="mt-4 space-y-2">
+              <input type="hidden" name="id" value={id} />
+              <select name="templateId" className="input" required>
+                {templates.map((t) => <option key={t.id} value={t.id}>{t.title} (v{t.version})</option>)}
+              </select>
+              <details className="text-sm text-stone-600"><summary className="cursor-pointer">Ver textos</summary>
+                {templates.map((t) => <div key={t.id} className="mt-2 whitespace-pre-wrap rounded bg-stone-50 p-2"><b>{t.title}</b>{"\n"}{t.body}</div>)}
+              </details>
+              <input name="signedByName" placeholder="Nombre de quien firma" defaultValue={`${p.firstName} ${p.lastName}`} className="input" required />
+              <SignaturePad name="signature" />
+              <button className="btn">Registrar consentimiento firmado</button>
+            </form>
+          )}
+        </section>
+
+        {/* Anamnesis */}
+        {clinical && (
+          <section className="card">
+            <h2 className="h2">Anamnesis {last && <span className="text-xs font-normal text-stone-500">versión {last.version}, {fDate(last.createdAt)}</span>}</h2>
+            <form action={saveAnamnesis} className="space-y-2">
+              <input type="hidden" name="id" value={id} />
+              {ANAMNESIS_QUESTIONS.map((q) => (
+                <div key={q.key}>
+                  <label className="label">{q.label}</label>
+                  <input name={q.key} defaultValue={String(last?.data[q.key] ?? "")} className="input" disabled={!can(ctx.role, "clinical.edit")} />
+                </div>
+              ))}
+              {can(ctx.role, "clinical.edit") && <button className="btn">Guardar como nueva versión</button>}
+            </form>
+            {anamneses.length > 1 && <p className="mt-2 text-xs text-stone-500">{anamneses.length - 1} versiones anteriores guardadas.</p>}
+          </section>
+        )}
+
+        {/* Datos */}
+        <section className="card">
+          <h2 className="h2">Datos personales y seguro</h2>
+          <form action={saveData} className="grid gap-2 md:grid-cols-2">
+            <input type="hidden" name="id" value={id} />
+            <Field label="Nombre" name="firstName" v={p.firstName} />
+            <Field label="Apellidos" name="lastName" v={p.lastName} />
+            <Field label="Nacimiento" name="birthDate" type="date" v={p.birthDate ? isoDay(p.birthDate) : ""} />
+            <Field label="Sexo" name="sex" v={p.sex} />
+            <Field label="Móvil" name="phone" v={p.phone} />
+            <Field label="Email" name="email" v={p.email} />
+            <div className="md:col-span-2"><Field label="Dirección" name="address" v={p.address} /></div>
+            <Field label="Caja de seguro" name="insurer" v={p.insurer} />
+            <Field label="Nº de asegurado" name="insuranceNumber" v={p.insuranceNumber} />
+            <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
+            {can(ctx.role, "clinical.edit") && <div className="md:col-span-2"><Field label="Alertas médicas" name="alerts" v={p.alerts} /></div>}
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="marketingConsent" defaultChecked={p.marketingConsent} /> Acepta comunicaciones</label>
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="photoConsent" defaultChecked={p.photoConsent} /> Acepta uso de fotos</label>
+            {can(ctx.role, "patient.edit") && <button className="btn md:col-span-2">Guardar datos</button>}
+          </form>
+        </section>
+
+        {/* Citas y facturas */}
+        <section className="card">
+          <h2 className="h2">Citas</h2>
+          <table className="table">
+            <tbody>
+              {appts.map((a) => (
+                <tr key={a.id}><td>{fDateTime(a.startsAt)}</td><td>{a.service.name}</td><td className="text-stone-500">{a.practitioner.name}</td><td>{STATUS_LABEL[a.status]}</td></tr>
+              ))}
+            </tbody>
+          </table>
+          {appts.length === 0 && <p className="text-sm text-stone-500">Sin citas.</p>}
+          {invoices.length > 0 && (
+            <>
+              <h2 className="h2 mt-6">Facturas</h2>
+              <table className="table">
+                <tbody>
+                  {invoices.map((i) => (
+                    <tr key={i.id}><td><Link className="text-brand-700 underline" href={`/caja/${i.id}`}>{i.number ?? "Borrador"}</Link></td><td>{fDate(i.issuedAt ?? i.createdAt)}</td><td>{chf(i.totalRappen)}</td><td>{STATUS_LABEL[i.status] ?? i.status}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, name, v, type = "text" }: { label: string; name: string; v?: string | null; type?: string }) {
+  return (
+    <div>
+      <label className="label">{label}</label>
+      <input name={name} type={type} defaultValue={v ?? ""} className="input" />
+    </div>
+  );
+}

@@ -1,0 +1,159 @@
+import Link from "next/link";
+import type { PaymentMethod } from "@prisma/client";
+import { requireCtx } from "@/lib/session";
+import { addLine, cancelInvoice, getInvoice, issueInvoice, registerPayment, removeLine } from "@/lib/services/invoices";
+import { can } from "@/lib/rbac";
+import { run, str, optStr } from "@/lib/actions";
+import { chf, parseChf, vatLabel } from "@/lib/money";
+import { fDate, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
+import { Flash } from "@/components/flash";
+import { PrintButton } from "@/components/print-button";
+
+const back = (id: string) => `/caja/${id}`;
+
+async function add(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  const id = str(form, "id");
+  await run(back(id), () =>
+    addLine(ctx, id, {
+      description: str(form, "description"), quantity: Number(str(form, "quantity").replace(",", ".") || 1),
+      unitPriceRappen: parseChf(str(form, "price")), vatRateBp: Number(str(form, "vat")), tardocCode: optStr(form, "tardocCode"),
+    }),
+  );
+}
+async function remove(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  await run(back(str(form, "id")), () => removeLine(ctx, str(form, "id"), str(form, "lineId")));
+}
+async function issue(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  await run(back(str(form, "id")), () => issueInvoice(ctx, str(form, "id")));
+}
+async function pay(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  await run(back(str(form, "id")), () => registerPayment(ctx, str(form, "id"), str(form, "method") as PaymentMethod, parseChf(str(form, "amount"))));
+}
+async function cancel(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  await run(back(str(form, "id")), () => cancelInvoice(ctx, str(form, "id"), str(form, "reason")));
+}
+
+export default async function InvoicePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
+  const { ctx } = await requireCtx("billing.view");
+  const { id } = await params;
+  const sp = await searchParams;
+  const inv = await getInvoice(ctx, id);
+  const edit = can(ctx.role, "billing.edit");
+  const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
+  const due = inv.totalRappen - paid;
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-6">
+      <div className="no-print"><Flash sp={sp} /></div>
+      <div className="no-print flex items-center justify-between">
+        <Link href="/caja" className="text-sm text-stone-500 underline">← Caja</Link>
+        <div className="flex gap-2">
+          <span className="badge bg-stone-100 text-stone-700">{STATUS_LABEL[inv.status]}</span>
+          {inv.status !== "DRAFT" && <PrintButton />}
+        </div>
+      </div>
+
+      <section className="card space-y-6">
+        <div className="flex justify-between">
+          <div>
+            <div className="text-lg font-semibold">{inv.clinic.name}</div>
+            {inv.clinic.vatNumber && <div className="text-xs text-stone-500">{inv.clinic.vatNumber}</div>}
+          </div>
+          <div className="text-right text-sm">
+            <div className="text-lg font-semibold">{inv.billingType === "TARDOC" ? "Factura TARDOC" : "Factura"} {inv.number ?? "(borrador)"}</div>
+            <div>{fDate(inv.issuedAt ?? inv.createdAt)}</div>
+            {inv.externalRef && <div className="text-xs text-stone-500">Ref. envío: {inv.externalRef}</div>}
+          </div>
+        </div>
+        <div className="text-sm">
+          <div className="font-medium">{inv.patient.firstName} {inv.patient.lastName}</div>
+          <div className="text-stone-600">{inv.patient.address}</div>
+          {inv.billingType === "TARDOC" && <div className="text-stone-600">Caja: {inv.patient.insurer ?? "falta"}</div>}
+          {inv.appointment && <div className="text-stone-500">Tratamiento del {fDate(inv.appointment.startsAt)} con {inv.appointment.practitioner.name}</div>}
+        </div>
+        <table className="table">
+          <thead><tr><th>Concepto</th><th>Cant.</th><th>Precio</th><th>IVA</th><th className="text-right">Importe</th>{inv.status === "DRAFT" && edit && <th className="no-print" />}</tr></thead>
+          <tbody>
+            {inv.lines.map((l) => (
+              <tr key={l.id}>
+                <td>{l.description}{l.tardocCode && <div className="text-xs text-stone-500">TARDOC {l.tardocCode}</div>}</td>
+                <td>{l.quantity.toString()}</td>
+                <td>{chf(l.unitPriceRappen)}</td>
+                <td>{vatLabel(l.vatRateBp)}</td>
+                <td className="text-right">{chf(l.lineTotalRappen)}</td>
+                {inv.status === "DRAFT" && edit && (
+                  <td className="no-print"><form action={remove}><input type="hidden" name="id" value={id} /><input type="hidden" name="lineId" value={l.id} /><button className="text-xs text-red-700 underline">Quitar</button></form></td>
+                )}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <div className="ml-auto w-64 space-y-1 text-sm">
+          <Row k="Subtotal" v={chf(inv.subtotalRappen)} />
+          {inv.totals.vatBreakdown.filter((b) => b.rateBp > 0).map((b) => <Row key={b.rateBp} k={`IVA ${vatLabel(b.rateBp)} s/ ${chf(b.netRappen)}`} v={chf(b.vatRappen)} />)}
+          <Row k="Total (redondeado a 5 cts.)" v={chf(inv.totalRappen)} bold />
+          {paid > 0 && <Row k="Cobrado" v={chf(paid)} />}
+          {inv.status === "ISSUED" && <Row k="Pendiente" v={chf(due)} bold />}
+        </div>
+        {inv.payments.length > 0 && (
+          <div className="text-xs text-stone-500">Cobros: {inv.payments.map((p) => `${METHOD_LABEL[p.method]} ${chf(p.amountRappen)} (${fDate(p.receivedAt)})`).join(" · ")}</div>
+        )}
+      </section>
+
+      {edit && inv.status === "DRAFT" && (
+        <div className="no-print space-y-4">
+          <form action={add} className="card grid gap-2 md:grid-cols-6">
+            <h2 className="h2 md:col-span-6">Añadir línea</h2>
+            <input type="hidden" name="id" value={id} />
+            <input name="description" placeholder="Concepto (tratamiento, producto…)" className="input md:col-span-3" required />
+            <input name="quantity" placeholder="Cant." defaultValue="1" className="input" />
+            <input name="price" placeholder="Precio CHF" className="input" required />
+            <select name="vat" className="input" defaultValue={inv.billingType === "TARDOC" ? "0" : "810"}>
+              <option value="810">IVA 8,1 %</option><option value="260">IVA 2,6 %</option><option value="0">Exento (acto médico)</option>
+            </select>
+            {inv.billingType === "TARDOC" && <input name="tardocCode" placeholder="Código TARDOC" className="input md:col-span-2" />}
+            <button className="btn md:col-span-6">Añadir</button>
+          </form>
+          <form action={issue}><input type="hidden" name="id" value={id} /><button className="btn w-full py-3 text-base">{inv.billingType === "TARDOC" ? "Emitir y preparar envío a la caja" : "Emitir factura"}</button></form>
+        </div>
+      )}
+
+      {edit && inv.status === "ISSUED" && (
+        <div className="no-print grid gap-4 md:grid-cols-2">
+          <form action={pay} className="card space-y-2">
+            <h2 className="h2">Registrar cobro</h2>
+            <input type="hidden" name="id" value={id} />
+            <select name="method" className="input">
+              {Object.entries(METHOD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+            <input name="amount" defaultValue={(due / 100).toFixed(2)} className="input" required />
+            <button className="btn w-full">Cobrado</button>
+          </form>
+          {inv.payments.length === 0 && (
+            <form action={cancel} className="card space-y-2">
+              <h2 className="h2">Anular factura</h2>
+              <input type="hidden" name="id" value={id} />
+              <input name="reason" placeholder="Motivo" className="input" required />
+              <button className="btn-danger w-full">Anular</button>
+              <p className="text-xs text-stone-500">La factura no se borra: queda anulada con su número.</p>
+            </form>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
+  return <div className={`flex justify-between ${bold ? "font-semibold" : ""}`}><span>{k}</span><span>{v}</span></div>;
+}

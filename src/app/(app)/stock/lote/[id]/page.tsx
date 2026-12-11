@@ -1,0 +1,49 @@
+import Link from "next/link";
+import { requireCtx } from "@/lib/session";
+import { lotRecall } from "@/lib/services/stock";
+import { fDate, fDateTime, UNIT_LABEL } from "@/lib/format";
+
+const MOVE_LABEL: Record<string, string> = { RECEIPT: "Entrada", INJECTION: "Inyección", SALE: "Venta", ADJUSTMENT: "Ajuste" };
+
+export default async function LotPage({ params }: { params: Promise<{ id: string }> }) {
+  const { ctx } = await requireCtx("clinical.view");
+  const { id } = await params;
+  const lot = await lotRecall(ctx, id);
+  const u = UNIT_LABEL[lot.product.unit];
+  const patients = new Map(lot.injections.map((i) => [i.patient.id, i.patient]));
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="h1">Lote {lot.lotNumber}</h1>
+        <p className="text-sm text-stone-500">{lot.product.name} · caduca {fDate(lot.expiresAt)} · quedan {lot.quantity.toString()} {u}{lot.supplier ? ` · ${lot.supplier}` : ""}</p>
+      </div>
+      <section className="card">
+        <h2 className="h2">Pacientes tratados con este lote ({patients.size})</h2>
+        <p className="mb-3 text-sm text-stone-500">Lista para una retirada o alerta de Swissmedic o del fabricante.</p>
+        <table className="table">
+          <thead><tr><th>Fecha</th><th>Paciente</th><th>Contacto</th><th>Zona</th><th>Dosis</th><th>Profesional</th></tr></thead>
+          <tbody>
+            {lot.injections.map((i) => (
+              <tr key={i.id}>
+                <td>{fDateTime(i.createdAt)}</td>
+                <td><Link className="text-brand-700 underline" href={`/pacientes/${i.patient.id}`}>{i.patient.lastName}, {i.patient.firstName}</Link></td>
+                <td className="text-stone-600">{i.patient.phone}<div>{i.patient.email}</div></td>
+                <td>{i.zone}</td><td>{i.quantity.toString()} {u}</td><td>{i.practitioner.name}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+      <section className="card">
+        <h2 className="h2">Movimientos</h2>
+        <table className="table">
+          <tbody>
+            {lot.movements.map((m) => (
+              <tr key={m.id}><td>{fDateTime(m.createdAt)}</td><td>{MOVE_LABEL[m.type]}</td><td>{m.quantity.toString()} {u}</td><td className="text-stone-500">{m.reason}</td></tr>
+            ))}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  );
+}
