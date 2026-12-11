@@ -66,6 +66,21 @@ da de alta al resto del equipo en *Ajustes › Usuarios*. Si nadie de dirección
 códigos de recuperación perdidos), `--reemitir email --operador "…"` genera credenciales nuevas.
 Ambas acciones quedan en el registro de accesos de la clínica con el nombre del operador.
 
+**Antes de reemitir el acceso de dirección (procedimiento obligatorio):**
+1. Solo se atiende una petición que llegue por un canal ya conocido (teléfono de la clínica que
+   figura en el contrato, no el que diga quien llama).
+2. Se verifica la identidad: devolver la llamada al número del contrato **y** comprobar un documento
+   de identidad en persona o por videollamada con la persona que firmó el contrato.
+3. Si es posible, un segundo operador confirma antes de ejecutar el script (cuatro ojos).
+4. Las credenciales nuevas se entregan en persona o por dos canales distintos (contraseña por uno,
+   código de activación por otro); nunca juntas por email.
+5. Se informa por escrito a la clínica (email a la dirección del contrato) de que se ha reemitido el
+   acceso, con fecha y operador. *(Cuando exista el módulo de mensajes, el aviso será automático.)*
+6. Se anota la petición y la verificación en el registro interno de soporte.
+
+`--reemitir` solo funciona con cuentas de dirección y solo si no queda otra persona de dirección activa;
+cualquier otro caso se resuelve desde la aplicación.
+
 ## Estructura
 
 ```

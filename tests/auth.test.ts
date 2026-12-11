@@ -280,8 +280,11 @@ describe("alta de la primera persona de dirección (script de operaciones)", () 
     const secret = generateSecret();
     const u = await userWithMfa(c.clinic.id, secret, { role: "OWNER" });
     await expect(reissueAccess(u.email, "Operador Test")).rejects.toThrow(/otra persona de dirección/);
+    // Nunca para cuentas que no son de dirección, haya o no dirección activa.
+    await expect(reissueAccess((await db.user.findUniqueOrThrow({ where: { id: c.users.NURSE.id } })).email, "Operador Test")).rejects.toThrow(/Solo se reemite/);
     await db.user.update({ where: { id: c.users.OWNER.id }, data: { active: false } });
     const full = await fullLogin(u.email, secret);
+    await expect(reissueAccess((await db.user.findUniqueOrThrow({ where: { id: c.users.NURSE.id } })).email, "Operador Test")).rejects.toThrow(/Solo se reemite/);
     const r = await reissueAccess(u.email, "Operador Test");
     expect(await sessionFromToken(full)).toBeNull();
     await expect(login(u.email, PW)).rejects.toThrow(/incorrectos/);

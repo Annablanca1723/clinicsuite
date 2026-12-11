@@ -51,8 +51,11 @@ export async function reissueAccess(email: string, operator: string) {
   const op = operatorSchema.parse(operator);
   const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() } });
   if (!user || !user.active) throw new BusinessError("No hay ninguna cuenta activa con ese email");
+  // Solo para dirección, y solo si no queda NADIE más de dirección activo: en cualquier otro caso
+  // se restablece desde la aplicación (Ajustes › Usuarios), con sus propios controles.
+  if (user.role !== "OWNER") throw new BusinessError("Solo se reemite el acceso de dirección. El resto lo restablece dirección desde Ajustes › Usuarios");
   const otherOwners = await db.user.count({ where: { clinicId: user.clinicId, role: "OWNER", active: true, id: { not: user.id } } });
-  if (otherOwners > 0 && user.totpSecret) {
+  if (otherOwners > 0) {
     throw new BusinessError("Hay otra persona de dirección activa: que lo restablezca desde Ajustes › Usuarios");
   }
   const password = initialPassword();
