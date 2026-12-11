@@ -9,9 +9,19 @@ async function login(page: Page, email: string) {
   await Promise.all([page.waitForURL("/"), page.click("button:has-text('Entrar')")]);
 }
 
+/** Pulsa un botón de formulario y espera al resultado nuevo (Guardado o error). Falla si es un error. */
+async function submitResult(page: Page, button: string) {
+  // Cada acción deja un aviso con marca de tiempo propia; se espera a uno distinto del anterior.
+  const any = page.locator('[data-testid="flash-ok"], [data-testid="flash-error"]');
+  const before = (await any.count()) ? await any.first().getAttribute("data-ts") : null;
+  await page.click(`button:has-text('${button}')`);
+  const flash = before ? any.and(page.locator(`:not([data-ts="${before}"])`)) : any;
+  await expect(flash).toHaveCount(1, { timeout: 15_000 });
+  return (await flash.getAttribute("data-testid")) === "flash-ok" ? null : await flash.textContent();
+}
+
 async function submit(page: Page, button: string) {
-  await Promise.all([page.waitForNavigation(), page.click(`button:has-text('${button}')`)]);
-  await expect(page.getByTestId("flash-error")).toHaveCount(0);
+  expect(await submitResult(page, button)).toBeNull();
 }
 
 test("la comprobación de salud responde", async ({ request }) => {
@@ -39,7 +49,9 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await submit(page, "Guardar datos");
   await expect(page.locator("text=Alertas médicas:")).toBeVisible();
 
-  await page.selectOption("select[name=lotId]", { index: 1 });
+  // El lote de toxina que más tarde caduca tiene existencias de sobra para la prueba.
+  const lotOption = page.locator("select[name=lotId] option", { hasText: "C4610B" });
+  await page.selectOption("select[name=lotId]", (await lotOption.getAttribute("value"))!);
   await page.fill("input[name=zone]", "glabela");
   await page.fill("input[name=quantity]", "20");
   await submit(page, "Registrar punto de inyección");
@@ -69,8 +81,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
     await page.selectOption("select[name=serviceId]", { label: "HydraFacial (60 min)" });
     await page.selectOption("select[name=practitionerId]", { label: "Nina Rossi" });
     await page.fill("input[name=time]", `${String(h).padStart(2, "0")}:00`);
-    await Promise.all([page.waitForNavigation(), page.click("button:has-text('Reservar')")]);
-    booked = (await page.getByTestId("flash-error").count()) === 0;
+    booked = (await submitResult(page, "Reservar")) === null;
   }
   expect(booked).toBe(true);
 
