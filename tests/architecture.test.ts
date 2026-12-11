@@ -24,7 +24,7 @@ const OWNED_MODELS: Record<string, string[]> = {
   platform: ["clinic", "user", "session", "auditLog"], // src/lib
   patients: ["patient", "anamnesis"],
   scheduling: ["appointment", "service", "room"],
-  clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord"],
+  clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord", "clinicalPhoto"],
   inventory: ["product", "lot", "stockMovement"],
   billing: ["invoice", "invoiceLine", "payment", "invoiceCounter"],
   privacy: [],
@@ -114,5 +114,13 @@ describe("arquitectura modular", () => {
 
   it("los eventos obligatorios tienen quien los escuche", () => {
     expect(subscribers("appointment.completed")).toContain("billing");
+  });
+});
+
+describe("entorno de pruebas", () => {
+  it("las pruebas usan la base de datos de pruebas, nunca la de desarrollo", async () => {
+    const { db } = await import("@/lib/db");
+    const [{ current_database }] = await db.$queryRaw<{ current_database: string }[]>`SELECT current_database()`;
+    expect(current_database).toMatch(/test/);
   });
 });

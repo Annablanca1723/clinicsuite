@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "sharp";
 
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
 
@@ -18,6 +19,17 @@ async function submitResult(page: Page, button: string) {
   const flash = before ? any.and(page.locator(`:not([data-ts="${before}"])`)) : any;
   await expect(flash).toHaveCount(1, { timeout: 15_000 });
   return (await flash.getAttribute("data-testid")) === "flash-ok" ? null : await flash.textContent();
+}
+
+/** Firma con el dedo en la tablet (trazo sobre el lienzo). */
+async function signOnCanvas(page: Page) {
+  const canvas = page.locator("canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + 30, box.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + 40, { steps: 10 });
+  await page.mouse.up();
 }
 
 async function submit(page: Page, button: string) {
@@ -49,23 +61,42 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await submit(page, "Guardar datos");
   await expect(page.locator("text=Alertas médicas:")).toBeVisible();
 
+  // Sin consentimiento de fotos firmado no se pueden subir fotos.
+  await expect(page.getByTestId("photo-consent-missing")).toBeVisible();
+  await expect(page.locator("input[name=photo]")).toHaveCount(0);
+  await page.selectOption("select[name=templateId]", { label: "Uso de fotografías clínicas (v1)" });
+  await signOnCanvas(page);
+  await submit(page, "Registrar consentimiento firmado");
+  await expect(page.getByTestId("photo-consent-missing")).toHaveCount(0);
+
+  // Foto clínica de «antes»: se sube, se ve en la galería y se sirve descifrada solo con sesión.
+  const jpeg = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 210, g: 160, b: 140 } } }).jpeg().toBuffer();
+  await page.setInputFiles("input[name=photo]", { name: "antes.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await page.fill("form:has(input[name=photo]) input[name=zone]", "labios");
+  await submit(page, "Guardar foto");
+  const img = page.locator("figure img").first();
+  await expect(img).toBeVisible();
+  const src = (await img.getAttribute("src"))!;
+  const photoRes = await page.request.get(src);
+  expect(photoRes.status()).toBe(200);
+  expect(photoRes.headers()["cache-control"]).toContain("no-store");
+  const anon = await page.context().browser()!.newContext();
+  const anonRes = await anon.request.get(new URL(src, page.url()).toString(), { maxRedirects: 0 });
+  expect(anonRes.status()).not.toBe(200);
+  await anon.close();
+
   // El lote de toxina que más tarde caduca tiene existencias de sobra para la prueba.
   const lotOption = page.locator("select[name=lotId] option", { hasText: "C4610B" });
   await page.selectOption("select[name=lotId]", (await lotOption.getAttribute("value"))!);
-  await page.fill("input[name=zone]", "glabela");
+  await page.fill("form:has(select[name=lotId]) input[name=zone]", "glabela");
   await page.fill("input[name=quantity]", "20");
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();
 
-  const canvas = page.locator("canvas");
-  await canvas.scrollIntoViewIfNeeded();
-  const box = (await canvas.boundingBox())!;
-  await page.mouse.move(box.x + 30, box.y + 80);
-  await page.mouse.down();
-  await page.mouse.move(box.x + 200, box.y + 40, { steps: 10 });
-  await page.mouse.up();
+  await page.selectOption("select[name=templateId]", { label: "Tratamiento con toxina botulínica (v1)" });
+  await signOnCanvas(page);
   await submit(page, "Registrar consentimiento firmado");
-  await expect(page.locator("text=con firma")).toBeVisible();
+  await expect(page.locator("li", { hasText: "Tratamiento con toxina botulínica" }).locator("text=con firma")).toBeVisible();
 
   await page.fill("textarea[name=body]", "Sin incidencias.");
   await submit(page, "Guardar nota");

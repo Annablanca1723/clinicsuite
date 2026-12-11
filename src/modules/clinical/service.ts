@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { decrypt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
+import { decrypt, decryptOpt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
@@ -88,6 +88,10 @@ export async function collectConsent(
   const t = await db.consentTemplate.findFirst({ where: { id: input.templateId, clinicId: ctx.clinicId, active: true } });
   if (!t) throw new NotFoundError("Plantilla de consentimiento");
   if (!input.signedByName.trim()) throw new BusinessError("Falta el nombre de quien firma");
+  // Las fotos clínicas necesitan prueba de la firma: trazo en la tablet (o, más adelante, el papel escaneado).
+  if (t.kind === "PHOTOS" && !input.signatureData?.startsWith("data:image/")) {
+    throw new BusinessError("El consentimiento de fotos necesita la firma de la paciente en la tablet");
+  }
   const text = `${t.title} (v${t.version})\n\n${t.body}`;
   const c = await db.consent.create({
     data: {
@@ -156,12 +160,15 @@ export async function recordInjection(
 export async function exportClinical(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
-  const [consents, notes, injections] = await Promise.all([
+  const [consents, notes, injections, photos] = await Promise.all([
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
     db.clinicalNote.findMany({ where: { patientId } }),
     db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
+    db.clinicalPhoto.findMany({ where: { patientId } }),
   ]);
   return {
+    // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
+    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt })),
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({

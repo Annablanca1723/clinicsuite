@@ -21,7 +21,8 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
 - Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.
 - Alojamiento en Suiza (p. ej. Exoscale o Infomaniak), base de datos cifrada, copias en otro centro suizo,
   clave clínica en gestor de claves.
-- Fotos clínicas (antes/después) en almacenamiento cifrado, visibles solo para personal médico.
+- ✅ Fotos clínicas (antes/después) cifradas antes de guardarse, sin metadatos, visibles solo para personal clínico
+  y con cada visualización registrada. Falta el almacén de objetos en Suiza para producción.
 - Factura privada con **QR-factura suiza** y envío por email.
 - Importación de pacientes desde el programa actual de la clínica.
 - **Estabilidad (requisito de anna: el sistema no puede caerse).** Objetivo 99,9 % o más de disponibilidad:
