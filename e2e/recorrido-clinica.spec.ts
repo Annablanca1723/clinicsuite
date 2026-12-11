@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import sharp from "sharp";
 
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
 
@@ -46,13 +47,30 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   const fichaUrl = page.url().split("?")[0];
 
   await page.fill("input[name=alerts]", "Alergia a la lidocaína");
+  await page.check("input[name=photoConsent]");
   await submit(page, "Guardar datos");
   await expect(page.locator("text=Alertas médicas:")).toBeVisible();
+
+  // Foto clínica de «antes»: se sube, se ve en la galería y se sirve descifrada solo con sesión.
+  const jpeg = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 210, g: 160, b: 140 } } }).jpeg().toBuffer();
+  await page.setInputFiles("input[name=photo]", { name: "antes.jpg", mimeType: "image/jpeg", buffer: jpeg });
+  await page.fill("form:has(input[name=photo]) input[name=zone]", "labios");
+  await submit(page, "Guardar foto");
+  const img = page.locator("figure img").first();
+  await expect(img).toBeVisible();
+  const src = (await img.getAttribute("src"))!;
+  const photoRes = await page.request.get(src);
+  expect(photoRes.status()).toBe(200);
+  expect(photoRes.headers()["cache-control"]).toContain("no-store");
+  const anon = await page.context().browser()!.newContext();
+  const anonRes = await anon.request.get(new URL(src, page.url()).toString(), { maxRedirects: 0 });
+  expect(anonRes.status()).not.toBe(200);
+  await anon.close();
 
   // El lote de toxina que más tarde caduca tiene existencias de sobra para la prueba.
   const lotOption = page.locator("select[name=lotId] option", { hasText: "C4610B" });
   await page.selectOption("select[name=lotId]", (await lotOption.getAttribute("value"))!);
-  await page.fill("input[name=zone]", "glabela");
+  await page.fill("form:has(select[name=lotId]) input[name=zone]", "glabela");
   await page.fill("input[name=quantity]", "20");
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();

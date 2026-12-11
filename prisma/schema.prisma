@@ -86,7 +86,7 @@ model Patient {
   ahvNumber  String?  // enc; número AVS
   alerts     String?  // enc; alergias, anticoagulantes, embarazo...
   marketingConsent Boolean @default(false)
-  photoConsent     Boolean @default(false)
+  photoConsent     Boolean @default(false) // fotos clínicas para la historia (no publicidad)
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -96,6 +96,7 @@ model Patient {
   notes        ClinicalNote[]
   injections   InjectionRecord[]
   invoices     Invoice[]
+  photos       ClinicalPhoto[]
 
   @@index([clinicId, lastName])
 }
@@ -201,6 +202,7 @@ model Appointment {
 
   injections InjectionRecord[]
   clinicalNotes ClinicalNote[]
+  photos     ClinicalPhoto[]
   invoice    Invoice?
 
   @@index([clinicId, startsAt])
@@ -239,6 +241,36 @@ model InjectionRecord {
   createdAt     DateTime @default(now())
 
   stockMovement StockMovement?
+}
+
+enum PhotoKind {
+  BEFORE
+  AFTER
+  FOLLOW_UP
+}
+
+// Foto clínica. El fichero está cifrado en el almacén (nunca en la base de datos ni en claro);
+// solo personal clínico la ve y cada visualización queda registrada.
+model ClinicalPhoto {
+  id            String   @id @default(cuid())
+  patientId     String
+  patient       Patient  @relation(fields: [patientId], references: [id])
+  appointmentId String?
+  appointment   Appointment? @relation(fields: [appointmentId], references: [id])
+  kind          PhotoKind
+  zone          String?
+  note          String?  // enc
+  storageKey    String   @unique
+  mime          String
+  bytes         Int
+  width         Int
+  height        Int
+  sha256        String   // huella del fichero en claro: prueba de integridad
+  uploadedById  String
+  takenAt       DateTime @default(now())
+  deletedAt     DateTime? // retirada lógica (p. ej. foto equivocada); el fichero se conserva hasta fin de conservación
+
+  @@index([patientId, takenAt])
 }
 
 // ---------- Stock y trazabilidad ----------

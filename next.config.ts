@@ -25,7 +25,11 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
-  serverExternalPackages: ["@prisma/client", "bcryptjs"],
+  serverExternalPackages: ["@prisma/client", "bcryptjs", "sharp"],
+  experimental: {
+    // Fotos clínicas desde la tablet (el servidor las reduce y cifra).
+    serverActions: { bodySizeLimit: "16mb" },
+  },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];
   },

@@ -156,12 +156,15 @@ export async function recordInjection(
 export async function exportClinical(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
-  const [consents, notes, injections] = await Promise.all([
+  const [consents, notes, injections, photos] = await Promise.all([
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
     db.clinicalNote.findMany({ where: { patientId } }),
     db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
+    db.clinicalPhoto.findMany({ where: { patientId } }),
   ]);
   return {
+    // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
+    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: p.zone, sha256: p.sha256, retractedAt: p.deletedAt })),
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
