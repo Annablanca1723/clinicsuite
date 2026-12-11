@@ -1,12 +1,31 @@
 import { expect, test, type Page } from "@playwright/test";
+import { codeAt, currentStep } from "../src/lib/totp";
 
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
+const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"; // ver prisma/seed.ts
 
-async function login(page: Page, email: string) {
+/** Escribe un código de la app; si el del intervalo actual ya se usó (otra prueba), usa el siguiente. */
+async function enterCode(page: Page, secret: string, button: string) {
+  for (const offset of [0, 1]) {
+    await page.fill("input[name=code]", codeAt(secret, currentStep() + offset));
+    await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login") || u.search.includes("error")), page.click(`button:has-text('${button}')`)]);
+    if (!page.url().includes("/login")) return;
+  }
+  throw new Error("No se aceptó el código del doble factor");
+}
+
+async function login(page: Page, email: string, password = PASSWORD) {
   await page.goto("/login");
   await page.fill("#email", email);
-  await page.fill("#password", PASSWORD);
-  await Promise.all([page.waitForURL("/"), page.click("button:has-text('Entrar')")]);
+  await page.fill("#password", password);
+  await Promise.all([page.waitForURL(/\/login\/(codigo|configurar)/), page.click("button:has-text('Continuar')")]);
+}
+
+async function loginDemo(page: Page, email: string) {
+  await login(page, email);
+  await expect(page).toHaveURL(/\/login\/codigo/);
+  await enterCode(page, DEMO_TOTP_SECRET, "Entrar");
+  await expect(page).toHaveURL("/");
 }
 
 /** Pulsa un botón de formulario y espera al resultado nuevo (Guardado o error). Falla si es un error. */
@@ -35,9 +54,47 @@ test("sin sesión no se ve nada", async ({ page }) => {
   await expect(page).toHaveURL(/\/login/);
 });
 
+test("la contraseña sola no da acceso: falta el código", async ({ page }) => {
+  // Usuario que no se usa en otras pruebas: los códigos incorrectos cuentan para el bloqueo.
+  await login(page, "estetica@lumen.demo");
+  await page.goto("/pacientes");
+  await expect(page).toHaveURL(/\/login\/codigo/);
+  await page.fill("input[name=code]", "000000");
+  await page.click("button:has-text('Entrar')");
+  await expect(page.getByTestId("flash-error")).toContainText("Código incorrecto");
+});
+
+test("alta de usuario: contraseña inicial, doble factor y cambio de contraseña", async ({ page }) => {
+  await loginDemo(page, "direccion@lumen.demo");
+  await page.goto("/ajustes/usuarios");
+  const email = `nueva-${Date.now()}@lumen.demo`;
+  await page.fill("input[name=name]", "Nueva Enfermera");
+  await page.fill("input[name=email]", email);
+  await page.selectOption("form:has(input[name=initialPassword]) select[name=role]", "NURSE");
+  await page.fill("input[name=initialPassword]", "Inicial-provisional-1");
+  await submit(page, "Crear usuario");
+  await expect(page.locator("td", { hasText: email })).toBeVisible();
+  await page.click("button:has-text('Cerrar sesión')");
+
+  await login(page, email, "Inicial-provisional-1");
+  await expect(page).toHaveURL(/\/login\/configurar/);
+  await page.click("summary");
+  const secret = (await page.getByTestId("totp-secret").textContent())!.trim();
+  await enterCode(page, secret, "Activar y entrar");
+  // Con contraseña inicial, cualquier página lleva a cambiarla.
+  await page.goto("/pacientes");
+  await expect(page).toHaveURL(/\/cuenta/);
+  await page.fill("input[name=current]", "Inicial-provisional-1");
+  await page.fill("input[name=next]", "Mi-contraseña-definitiva");
+  await page.fill("input[name=repeat]", "Mi-contraseña-definitiva");
+  await submit(page, "Cambiar contraseña");
+  await page.goto("/pacientes");
+  await expect(page).toHaveURL(/\/pacientes/);
+});
+
 test("recorrido completo: médico trata, recepción factura y cobra", async ({ page }) => {
   // Médico: crea paciente, inyecta con lote, consentimiento firmado, nota firmada.
-  await login(page, "medico@lumen.demo");
+  await loginDemo(page, "medico@lumen.demo");
   const apellido = `Prueba${Date.now()}`;
   await page.goto("/pacientes");
   await page.fill("input[name=firstName]", "Eva");
@@ -87,7 +144,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
 
   // Recepción: no ve las alertas médicas, cierra la cita, factura y cobra.
   await page.click("button:has-text('Cerrar sesión')");
-  await login(page, "recepcion@lumen.demo");
+  await loginDemo(page, "recepcion@lumen.demo");
   await page.goto(fichaUrl);
   await expect(page.locator("text=lidocaína")).toHaveCount(0);
   await expect(page.locator("text=tiene alertas médicas")).toBeVisible();

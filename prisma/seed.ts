@@ -5,6 +5,9 @@ import { encrypt } from "../src/lib/crypto";
 
 const db = new PrismaClient();
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
+// Secreto de doble factor COMPARTIDO por los usuarios de la demo, para poder probar y para las
+// pruebas automáticas. Añádelo a tu app de códigos como clave manual. Nunca en producción.
+export const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 
 async function main() {
   if (process.env.NODE_ENV === "production") throw new Error("No sembrar datos de demo en producción");
@@ -15,7 +18,7 @@ async function main() {
   const clinic = await db.clinic.create({ data: { name: "Clínica Lumen", canton: "ZH", vatNumber: "CHE-123.456.789 MWST" } });
   const hash = await bcrypt.hash(PASSWORD, 12);
   const mk = (name: string, email: string, role: "OWNER" | "DOCTOR" | "NURSE" | "THERAPIST" | "RECEPTION", gln?: string) =>
-    db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, gln } });
+    db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, gln, totpSecret: encrypt(DEMO_TOTP_SECRET) } });
 
   const owner = await mk("Dra. Elena Brunner", "direccion@lumen.demo", "OWNER", "7601000000001");
   const doctor = await mk("Dr. Marc Weber", "medico@lumen.demo", "DOCTOR", "7601000000002");
@@ -94,7 +97,7 @@ async function main() {
   await db.lot.update({ where: { id: lotA.id }, data: { quantity: { decrement: 20 } } });
   await db.stockMovement.create({ data: { lotId: lotA.id, type: "INJECTION", quantity: -20, userId: doctor.id, injectionId: past.id } });
 
-  console.log(`Demo creada. Usuarios (contraseña: ${PASSWORD}):`);
+  console.log(`Demo creada. Usuarios (contraseña: ${PASSWORD}; doble factor: clave ${DEMO_TOTP_SECRET} en tu app de códigos):`);
   for (const u of await db.user.findMany({ where: { clinicId: clinic.id } })) console.log(`  ${u.role.padEnd(10)} ${u.email}`);
 }
 

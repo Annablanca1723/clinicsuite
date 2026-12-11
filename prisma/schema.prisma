@@ -49,7 +49,9 @@ model User {
   passwordHash String
   gln          String?  // GLN del profesional (necesario para TARDOC)
   active       Boolean  @default(true)
-  totpSecret   String?  // enc; doble factor (fase 1b)
+  totpSecret   String?  // enc; secreto del doble factor (TOTP). Null = aún no configurado
+  totpLastStep Int?     // último intervalo TOTP aceptado: impide reutilizar un código
+  mustChangePassword Boolean @default(false) // contraseña inicial puesta por dirección
   createdAt    DateTime @default(now())
 
   sessions     Session[]
@@ -66,6 +68,8 @@ model Session {
   expiresAt DateTime
   createdAt DateTime @default(now())
   ip        String?
+  mfaVerified Boolean @default(false) // la sesión solo da acceso cuando se ha pasado el doble factor
+  pendingTotpSecret String? // enc; secreto propuesto mientras el usuario configura su app de códigos
 }
 
 // ---------- Pacientes ----------
