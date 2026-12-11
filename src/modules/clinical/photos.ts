@@ -22,7 +22,7 @@ sharp.concurrency(1); // una imagen cada vez por proceso: memoria acotada aunque
  */
 export async function hasPhotoConsent(ctx: Ctx, patientId: string) {
   await assertPatient(ctx, patientId);
-  const n = await db.consent.count({ where: { patientId, revokedAt: null, template: { kind: "PHOTOS", clinicId: ctx.clinicId } } });
+  const n = await db.consent.count({ where: { patientId, revokedAt: null, signatureData: { not: null }, template: { kind: "PHOTOS", clinicId: ctx.clinicId } } });
   return n > 0;
 }
 

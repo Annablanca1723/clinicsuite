@@ -88,6 +88,10 @@ export async function collectConsent(
   const t = await db.consentTemplate.findFirst({ where: { id: input.templateId, clinicId: ctx.clinicId, active: true } });
   if (!t) throw new NotFoundError("Plantilla de consentimiento");
   if (!input.signedByName.trim()) throw new BusinessError("Falta el nombre de quien firma");
+  // Las fotos clínicas necesitan prueba de la firma: trazo en la tablet (o, más adelante, el papel escaneado).
+  if (t.kind === "PHOTOS" && !input.signatureData?.startsWith("data:image/")) {
+    throw new BusinessError("El consentimiento de fotos necesita la firma de la paciente en la tablet");
+  }
   const text = `${t.title} (v${t.version})\n\n${t.body}`;
   const c = await db.consent.create({
     data: {

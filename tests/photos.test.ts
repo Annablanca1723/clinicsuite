@@ -50,6 +50,11 @@ describe("fotos clínicas", () => {
     await collectConsent(c.ctx.RECEPTION, { patientId: c.patient.id, templateId: tr.id, signedByName: "Paciente Prueba" });
     await expect(uploadPhoto(c.ctx.NURSE, { patientId: c.patient.id, kind: "BEFORE", file })).rejects.toThrow(/consentimiento/);
 
+    // Solo con el nombre, sin firma en la tablet, no se acepta.
+    const ph0 = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, kind: "PHOTOS", title: "Fotos", body: "Texto" } });
+    await expect(collectConsent(c.ctx.RECEPTION, { patientId: c.patient.id, templateId: ph0.id, signedByName: "Paciente Prueba" })).rejects.toThrow(/firma/);
+    expect(await hasPhotoConsent(c.ctx.DOCTOR, c.patient.id)).toBe(false);
+
     // Firmado: queda constancia de quién, cuándo y qué texto; ya se pueden tomar fotos.
     const consent = await signPhotoConsent(c, c.ctx.RECEPTION);
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "consent.sign", entityId: consent.id } });
