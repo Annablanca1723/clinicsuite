@@ -1,9 +1,10 @@
+import "@/modules/wiring";
 import Link from "next/link";
 import type { AppointmentStatus } from "@prisma/client";
-import { db } from "@/lib/db";
 import { requireCtx } from "@/lib/session";
-import { completeAppointment, createAppointment, listAppointments, setAppointmentStatus } from "@/lib/services/appointments";
-import { listPatients } from "@/lib/services/patients";
+import { completeAppointment, createAppointment, listAppointments, listResources, setAppointmentStatus } from "@/modules/scheduling";
+import { invoiceForAppointment } from "@/modules/billing";
+import { listPatients } from "@/modules/patients";
 import { can } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { fDate, fTime, isoDay, STATUS_LABEL } from "@/lib/format";
@@ -35,9 +36,11 @@ async function complete(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("agenda.edit");
   const day = str(form, "day");
-  await run(`/agenda?dia=${day}`, () => completeAppointment(ctx, str(form, "id")), (inv) =>
-    can(ctx.role, "billing.view") ? `/caja/${inv.id}` : `/agenda?dia=${day}&ok=1`,
-  );
+  const id = str(form, "id");
+  await run(`/agenda?dia=${day}`, async () => {
+    await completeAppointment(ctx, id);
+    return can(ctx.role, "billing.view") ? invoiceForAppointment(ctx, id) : null;
+  }, (inv) => (inv ? `/caja/${inv.id}` : `/agenda?dia=${day}&ok=1`));
 }
 
 export default async function Agenda({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -48,11 +51,9 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
   const to = new Date(from); to.setDate(to.getDate() + 1);
   const prev = new Date(from); prev.setDate(prev.getDate() - 1);
 
-  const [appts, practitioners, services, rooms, patients] = await Promise.all([
+  const [appts, { practitioners, services, rooms }, patients] = await Promise.all([
     listAppointments(ctx, from, to),
-    db.user.findMany({ where: { clinicId: ctx.clinicId, active: true, role: { in: ["DOCTOR", "NURSE", "THERAPIST", "OWNER"] } }, orderBy: { name: "asc" } }),
-    db.service.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { name: "asc" } }),
-    db.room.findMany({ where: { clinicId: ctx.clinicId }, orderBy: { name: "asc" } }),
+    listResources(ctx),
     listPatients(ctx),
   ]);
   const edit = can(ctx.role, "agenda.edit");

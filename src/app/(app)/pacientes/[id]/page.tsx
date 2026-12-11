@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { db } from "@/lib/db";
 import { requireCtx } from "@/lib/session";
-import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/lib/services/patients";
-import { collectConsent, createNote, getClinicalRecord, recordInjection, revokeConsent, signNote } from "@/lib/services/clinical";
-import { usableLots } from "@/lib/services/stock";
+import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
+import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, recordInjection, revokeConsent, signNote } from "@/modules/clinical";
+import { listPatientAppointments } from "@/modules/scheduling";
+import { listPatientInvoices } from "@/modules/billing";
+import { usableLots } from "@/modules/inventory";
 import { can } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { chf } from "@/lib/money";
@@ -97,9 +98,9 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     clinical ? getClinicalRecord(ctx, id) : null,
     clinical ? listAnamneses(ctx, id) : [],
     can(ctx.role, "injection.create") ? usableLots(ctx) : [],
-    db.consentTemplate.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { title: "asc" } }),
-    db.appointment.findMany({ where: { patientId: id, clinicId: ctx.clinicId }, include: { service: true, practitioner: true }, orderBy: { startsAt: "desc" } }),
-    can(ctx.role, "billing.view") ? db.invoice.findMany({ where: { patientId: id, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } }) : [],
+    can(ctx.role, "consent.collect") ? listConsentTemplates(ctx) : [],
+    listPatientAppointments(ctx, id),
+    can(ctx.role, "billing.view") ? listPatientInvoices(ctx, id) : [],
   ]);
   const todayAppts = appts.filter((a) => isoDay(a.startsAt) === isoDay(new Date()));
   const last = anamneses[0];

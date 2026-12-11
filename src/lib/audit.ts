@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
 import type { Ctx } from "./context";
+import { assertCan } from "./rbac";
 
 type Tx = Prisma.TransactionClient;
 
@@ -15,4 +16,17 @@ export async function audit(
   await tx.auditLog.create({
     data: { clinicId: ctx.clinicId, userId: ctx.userId, action, entity, entityId, detail, ip: ctx.ip ?? null },
   });
+}
+
+export async function listAudit(ctx: Ctx, actionPrefix?: string) {
+  assertCan(ctx.role, "audit.view");
+  const [logs, users] = await Promise.all([
+    db.auditLog.findMany({
+      where: { clinicId: ctx.clinicId, ...(actionPrefix && { action: { startsWith: actionPrefix } }) },
+      orderBy: { createdAt: "desc" },
+      take: 300,
+    }),
+    db.user.findMany({ where: { clinicId: ctx.clinicId }, select: { id: true, name: true } }),
+  ]);
+  return { logs, users: new Map(users.map((u) => [u.id, u.name])) };
 }

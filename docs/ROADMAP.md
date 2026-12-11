@@ -14,6 +14,8 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
   correlativa; cobros por método (efectivo, tarjeta, TWINT, transferencia); anulación sin borrar;
   cierre de caja del día. Facturas TARDOC validadas y preparadas para envío.
 - Seguridad: roles, cifrado de campos clínicos, registro de accesos inalterable, exportación nLPD.
+- Base estable: módulos separados con fronteras vigiladas por pruebas, avisos por eventos con
+  transacción todo-o-nada, recorrido e2e en navegador y comprobación de salud (ver docs/ARQUITECTURA.md).
 
 ## Fase 1b — Listo para datos reales (antes del piloto)
 - Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.

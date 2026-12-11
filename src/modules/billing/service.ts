@@ -1,12 +1,13 @@
 import type { BillingType, PaymentMethod, Prisma } from "@prisma/client";
-import { db } from "../db";
-import { audit } from "../audit";
-import { assertCan } from "../rbac";
-import { BusinessError, NotFoundError } from "../errors";
-import { invoiceTotals, lineNet } from "../money";
-import type { Ctx } from "../context";
-import { getPatientRow } from "./patients";
-import { tardocConnector, validateTardoc } from "../integrations/tardoc";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { assertCan } from "@/lib/rbac";
+import { BusinessError, NotFoundError } from "@/lib/errors";
+import { invoiceTotals, lineNet } from "@/lib/money";
+import type { DomainEvents } from "@/lib/events";
+import type { Ctx } from "@/lib/context";
+import { assertPatient } from "@/modules/patients";
+import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
 
@@ -30,9 +31,56 @@ export async function getInvoice(ctx: Ctx, id: string) {
   return { ...inv, totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
 }
 
+export async function listPatientInvoices(ctx: Ctx, patientId: string) {
+  assertCan(ctx.role, "billing.view");
+  return db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } });
+}
+
+export async function invoiceForAppointment(ctx: Ctx, appointmentId: string) {
+  assertCan(ctx.role, "billing.view");
+  return db.invoice.findFirst({ where: { appointmentId, clinicId: ctx.clinicId } });
+}
+
+/**
+ * Reacción a «appointment.completed»: crea la factura en borrador con el servicio.
+ * Corre dentro de la transacción de la agenda. Es idempotente: si ya hay factura, no duplica.
+ */
+export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["appointment.completed"]) {
+  const existing = await tx.invoice.findUnique({ where: { appointmentId: e.appointmentId } });
+  if (existing) return;
+  const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp: e.service.vatRateBp }]);
+  const inv = await tx.invoice.create({
+    data: {
+      clinicId: ctx.clinicId,
+      patientId: e.patientId,
+      appointmentId: e.appointmentId,
+      billingType: e.service.billingType,
+      subtotalRappen: t.subtotal,
+      vatRappen: t.vat,
+      totalRappen: t.total,
+      lines: {
+        create: {
+          description: e.service.name,
+          quantity: 1,
+          unitPriceRappen: e.service.priceRappen,
+          vatRateBp: e.service.vatRateBp,
+          tardocCode: e.service.tardocCode,
+          lineTotalRappen: e.service.priceRappen,
+        },
+      },
+    },
+  });
+  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed" }, tx);
+}
+
+export async function exportBilling(ctx: Ctx, patientId: string) {
+  assertCan(ctx.role, "billing.view");
+  return db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
+}
+
 export async function createInvoice(ctx: Ctx, patientId: string, billingType: BillingType = "PRIVATE") {
   assertCan(ctx.role, "billing.edit");
-  await getPatientRow(ctx, patientId);
+  await assertPatient(ctx, patientId);
   const inv = await db.invoice.create({ data: { clinicId: ctx.clinicId, patientId, billingType } });
   await audit(ctx, "invoice.create", "Invoice", inv.id);
   return inv;

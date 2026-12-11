@@ -1,17 +1,20 @@
 import { Prisma } from "@prisma/client";
-import { db } from "../db";
-import { audit } from "../audit";
-import { decrypt, encrypt, encryptOpt, sha256 } from "../crypto";
-import { assertCan } from "../rbac";
-import { BusinessError, NotFoundError } from "../errors";
-import type { Ctx } from "../context";
-import { getPatientRow } from "./patients";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { decrypt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
+import { assertCan } from "@/lib/rbac";
+import { BusinessError, NotFoundError } from "@/lib/errors";
+import { publish } from "@/lib/events";
+import type { Ctx } from "@/lib/context";
+import { assertPatient } from "@/modules/patients";
+import { assertAppointment } from "@/modules/scheduling";
+import { consumeForInjection } from "@/modules/inventory";
 
 // ---------- Historia clínica ----------
 
 export async function getClinicalRecord(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
-  await getPatientRow(ctx, patientId);
+  await assertPatient(ctx, patientId);
   const [notes, injections, consents] = await Promise.all([
     db.clinicalNote.findMany({
       where: { patientId },
@@ -35,7 +38,7 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
 
 export async function createNote(ctx: Ctx, patientId: string, body: string, appointmentId?: string | null) {
   assertCan(ctx.role, "clinical.edit");
-  await getPatientRow(ctx, patientId);
+  await assertPatient(ctx, patientId);
   if (!body.trim()) throw new BusinessError("La nota está vacía");
   if (appointmentId) await assertAppointment(ctx, appointmentId, patientId);
   const n = await db.clinicalNote.create({
@@ -71,12 +74,17 @@ export async function signNote(ctx: Ctx, noteId: string) {
 
 // ---------- Consentimientos ----------
 
+export async function listConsentTemplates(ctx: Ctx) {
+  assertCan(ctx.role, "consent.collect");
+  return db.consentTemplate.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { title: "asc" } });
+}
+
 export async function collectConsent(
   ctx: Ctx,
   input: { patientId: string; templateId: string; signedByName: string; signatureData?: string | null },
 ) {
   assertCan(ctx.role, "consent.collect");
-  await getPatientRow(ctx, input.patientId);
+  await assertPatient(ctx, input.patientId);
   const t = await db.consentTemplate.findFirst({ where: { id: input.templateId, clinicId: ctx.clinicId, active: true } });
   if (!t) throw new NotFoundError("Plantilla de consentimiento");
   if (!input.signedByName.trim()) throw new BusinessError("Falta el nombre de quien firma");
@@ -111,49 +119,53 @@ export async function recordInjection(
   input: { patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null },
 ) {
   assertCan(ctx.role, "injection.create");
-  await getPatientRow(ctx, input.patientId);
+  await assertPatient(ctx, input.patientId);
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);
+  const qty = new Prisma.Decimal(input.quantity);
 
   return db.$transaction(async (tx) => {
-    const lot = await tx.lot.findFirst({
-      where: { id: input.lotId, product: { clinicId: ctx.clinicId } },
-      include: { product: true },
-    });
-    if (!lot) throw new NotFoundError("Lote");
-    if (!lot.product.isInjectable) throw new BusinessError("El producto no está marcado como inyectable");
-    if (lot.expiresAt < new Date()) throw new BusinessError(`El lote ${lot.lotNumber} está caducado`);
-
-    const qty = new Prisma.Decimal(input.quantity);
-    // Descuento atómico: solo resta si hay existencias suficientes.
-    const { count } = await tx.lot.updateMany({
-      where: { id: lot.id, quantity: { gte: qty } },
-      data: { quantity: { decrement: qty } },
-    });
-    if (count === 0) throw new BusinessError(`No queda suficiente en el lote ${lot.lotNumber}`);
-
     const inj = await tx.injectionRecord.create({
       data: {
         patientId: input.patientId,
         appointmentId: input.appointmentId || null,
         practitionerId: ctx.userId,
-        lotId: lot.id,
+        lotId: input.lotId,
         zone: input.zone.trim(),
         quantity: qty,
       },
     });
-    await tx.stockMovement.create({
-      data: { lotId: lot.id, type: "INJECTION", quantity: qty.negated(), userId: ctx.userId, injectionId: inj.id },
+    // El stock lo gestiona su módulo; si no hay existencias o está caducado, se deshace todo.
+    const lot = await consumeForInjection(tx, ctx, { lotId: input.lotId, quantity: qty, injectionId: inj.id });
+    await publish(tx, ctx, "injection.recorded", {
+      injectionId: inj.id, patientId: input.patientId, lotId: input.lotId, quantity: qty.toString(),
     });
     await audit(ctx, "injection.create", "InjectionRecord", inj.id, {
-      patientId: input.patientId, lot: lot.lotNumber, product: lot.product.name, quantity: input.quantity,
+      patientId: input.patientId, lot: lot.lotNumber, product: lot.productName, quantity: input.quantity,
     }, tx);
     return inj;
+  }).catch((e) => {
+    // Lote inexistente u otra clínica: la FK falla antes de llegar a stock.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") throw new NotFoundError("Lote");
+    throw e;
   });
 }
 
-async function assertAppointment(ctx: Ctx, appointmentId: string, patientId: string) {
-  const a = await db.appointment.findFirst({ where: { id: appointmentId, clinicId: ctx.clinicId, patientId } });
-  if (!a) throw new NotFoundError("Cita");
+/** Datos clínicos de un paciente para la exportación nLPD. */
+export async function exportClinical(ctx: Ctx, patientId: string) {
+  assertCan(ctx.role, "clinical.view");
+  await assertPatient(ctx, patientId);
+  const [consents, notes, injections] = await Promise.all([
+    db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
+    db.clinicalNote.findMany({ where: { patientId } }),
+    db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
+  ]);
+  return {
+    consents,
+    notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
+    injections: injections.map((i) => ({
+      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: i.zone, quantity: i.quantity.toString(),
+    })),
+  };
 }

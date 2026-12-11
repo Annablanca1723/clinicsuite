@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCtx } from "@/lib/session";
-import { exportPatientData } from "@/lib/services/patients";
+import { exportPatientData } from "@/modules/privacy";
 
 // Exportación completa de los datos de un paciente (derecho de acceso, nLPD).
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {

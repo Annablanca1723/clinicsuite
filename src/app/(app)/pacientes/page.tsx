@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
-import { createPatient, listPatients } from "@/lib/services/patients";
+import { createPatient, listPatients } from "@/modules/patients";
 import { can } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { fDate } from "@/lib/format";

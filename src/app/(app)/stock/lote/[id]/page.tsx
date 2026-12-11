@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
-import { lotRecall } from "@/lib/services/stock";
+import { lotRecall } from "@/modules/inventory";
 import { fDate, fDateTime, UNIT_LABEL } from "@/lib/format";
 
 const MOVE_LABEL: Record<string, string> = { RECEIPT: "Entrada", INJECTION: "Inyección", SALE: "Venta", ADJUSTMENT: "Ajuste" };

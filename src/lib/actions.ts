@@ -14,14 +14,16 @@ export async function run<T>(back: string, fn: () => Promise<T>, done?: string |
     const known = e instanceof BusinessError || e instanceof NotFoundError || e instanceof ForbiddenError;
     const msg = known ? (e as Error).message : e instanceof Error && e.name === "ZodError" ? "Revisa los datos del formulario" : "Error inesperado";
     if (!known) console.error(e);
-    redirect(withParam(back, "error", msg));
+    redirect(withParam(withParam(back, "error", msg), "t", String(Date.now())));
   }
-  redirect(typeof done === "function" ? done(result) : (done ?? withParam(back, "ok", "1")));
+  redirect(typeof done === "function" ? done(result) : (done ?? withParam(withParam(back, "ok", "1"), "t", String(Date.now()))));
 }
 
 export function withParam(url: string, key: string, value: string) {
   const [path, qs] = url.split("?");
   const p = new URLSearchParams(qs);
+  if (key === "ok") p.delete("error");
+  if (key === "error") p.delete("ok");
   p.set(key, value);
   return `${path}?${p.toString()}`;
 }

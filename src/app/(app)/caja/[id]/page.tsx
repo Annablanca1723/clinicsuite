@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { PaymentMethod } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
-import { addLine, cancelInvoice, getInvoice, issueInvoice, registerPayment, removeLine } from "@/lib/services/invoices";
+import { addLine, cancelInvoice, getInvoice, issueInvoice, registerPayment, removeLine } from "@/modules/billing";
 import { can } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { chf, parseChf, vatLabel } from "@/lib/money";

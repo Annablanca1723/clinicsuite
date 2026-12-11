@@ -1,12 +1,12 @@
 import { z } from "zod";
 import type { AppointmentStatus } from "@prisma/client";
-import { db } from "../db";
-import { audit } from "../audit";
-import { assertCan } from "../rbac";
-import { BusinessError, NotFoundError } from "../errors";
-import type { Ctx } from "../context";
-import { getPatientRow } from "./patients";
-import { invoiceTotals } from "../money";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { assertCan } from "@/lib/rbac";
+import { BusinessError, NotFoundError } from "@/lib/errors";
+import { publish } from "@/lib/events";
+import type { Ctx } from "@/lib/context";
+import { assertPatient } from "@/modules/patients";
 
 export const appointmentInput = z.object({
   patientId: z.string().min(1),
@@ -34,10 +34,41 @@ export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
   });
 }
 
+export async function listPatientAppointments(ctx: Ctx, patientId: string) {
+  assertCan(ctx.role, "agenda.view");
+  await assertPatient(ctx, patientId);
+  return db.appointment.findMany({
+    where: { patientId, clinicId: ctx.clinicId },
+    include: { service: { select: { name: true } }, practitioner: { select: { name: true } } },
+    orderBy: { startsAt: "desc" },
+  });
+}
+
+/** Profesionales, servicios y salas activos para el formulario de la agenda. */
+export async function listResources(ctx: Ctx) {
+  assertCan(ctx.role, "agenda.view");
+  const [practitioners, services, rooms] = await Promise.all([
+    db.user.findMany({
+      where: { clinicId: ctx.clinicId, active: true, role: { in: ["DOCTOR", "NURSE", "THERAPIST", "OWNER"] } },
+      select: { id: true, name: true, role: true, gln: true },
+      orderBy: { name: "asc" },
+    }),
+    db.service.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { name: "asc" } }),
+    db.room.findMany({ where: { clinicId: ctx.clinicId }, orderBy: { name: "asc" } }),
+  ]);
+  return { practitioners, services, rooms };
+}
+
+/** Comprueba que la cita existe, es de esta clínica y de este paciente. Lo usan otros módulos. */
+export async function assertAppointment(ctx: Ctx, appointmentId: string, patientId: string) {
+  const a = await db.appointment.findFirst({ where: { id: appointmentId, clinicId: ctx.clinicId, patientId } });
+  if (!a) throw new NotFoundError("Cita");
+}
+
 export async function createAppointment(ctx: Ctx, input: z.input<typeof appointmentInput>) {
   assertCan(ctx.role, "agenda.edit");
   const d = appointmentInput.parse(input);
-  await getPatientRow(ctx, d.patientId);
+  await assertPatient(ctx, d.patientId);
 
   const [service, practitioner, room] = await Promise.all([
     db.service.findFirst({ where: { id: d.serviceId, clinicId: ctx.clinicId, active: true } }),
@@ -56,14 +87,14 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
 
   const startsAt = d.startsAt;
   const endsAt = new Date(startsAt.getTime() + service.durationMin * 60_000);
-  const overlap = {
-    clinicId: ctx.clinicId,
-    status: { in: ACTIVE },
-    startsAt: { lt: endsAt },
-    endsAt: { gt: startsAt },
-  };
   const clash = await db.appointment.findFirst({
-    where: { ...overlap, OR: [{ practitionerId: d.practitionerId }, ...(d.roomId ? [{ roomId: d.roomId }] : [])] },
+    where: {
+      clinicId: ctx.clinicId,
+      status: { in: ACTIVE },
+      startsAt: { lt: endsAt },
+      endsAt: { gt: startsAt },
+      OR: [{ practitionerId: d.practitionerId }, ...(d.roomId ? [{ roomId: d.roomId }] : [])],
+    },
   });
   if (clash) {
     throw new BusinessError(
@@ -80,56 +111,42 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
 
 export async function setAppointmentStatus(ctx: Ctx, id: string, status: AppointmentStatus) {
   assertCan(ctx.role, "agenda.edit");
+  if (status === "DONE") throw new BusinessError("Para cerrar una cita usa «Cerrar y facturar»");
   const a = await db.appointment.findFirst({ where: { id, clinicId: ctx.clinicId } });
   if (!a) throw new NotFoundError("Cita");
-  if (a.status === "DONE" && status !== "DONE") throw new BusinessError("Una cita cerrada no se puede reabrir");
+  if (a.status === "DONE") throw new BusinessError("Una cita cerrada no se puede reabrir");
   const updated = await db.appointment.update({ where: { id }, data: { status } });
   await audit(ctx, "appointment.status", "Appointment", id, { from: a.status, to: status });
   return updated;
 }
 
 /**
- * Cerrar la cita: la marca como hecha y prepara la factura en borrador
- * con el servicio. El stock de inyectables ya se descontó al registrarlos.
+ * Cerrar la cita. La agenda NO sabe de facturas: publica «appointment.completed»
+ * y la caja (u otros módulos en el futuro, como nóminas) reaccionan.
+ * Todo ocurre en una transacción: si la caja falla, la cita no queda cerrada.
  */
 export async function completeAppointment(ctx: Ctx, id: string) {
   assertCan(ctx.role, "agenda.edit");
-  const a = await db.appointment.findFirst({
-    where: { id, clinicId: ctx.clinicId },
-    include: { service: true, invoice: true },
-  });
+  const a = await db.appointment.findFirst({ where: { id, clinicId: ctx.clinicId }, include: { service: true } });
   if (!a) throw new NotFoundError("Cita");
   if (a.status === "CANCELLED" || a.status === "NO_SHOW") throw new BusinessError("La cita está anulada");
+  if (a.status === "DONE") return a;
 
   return db.$transaction(async (tx) => {
-    await tx.appointment.update({ where: { id }, data: { status: "DONE" } });
-    let invoice = a.invoice;
-    if (!invoice) {
-      const net = a.service.priceRappen;
-      const t = invoiceTotals([{ quantity: 1, unitPriceRappen: net, vatRateBp: a.service.vatRateBp }]);
-      invoice = await tx.invoice.create({
-        data: {
-          clinicId: ctx.clinicId,
-          patientId: a.patientId,
-          appointmentId: a.id,
-          billingType: a.service.billingType,
-          subtotalRappen: t.subtotal,
-          vatRappen: t.vat,
-          totalRappen: t.total,
-          lines: {
-            create: {
-              description: a.service.name,
-              quantity: 1,
-              unitPriceRappen: net,
-              vatRateBp: a.service.vatRateBp,
-              tardocCode: a.service.tardocCode,
-              lineTotalRappen: net,
-            },
-          },
-        },
-      });
-    }
-    await audit(ctx, "appointment.complete", "Appointment", id, { invoiceId: invoice.id }, tx);
-    return invoice;
+    const done = await tx.appointment.update({ where: { id }, data: { status: "DONE" } });
+    await publish(tx, ctx, "appointment.completed", {
+      appointmentId: a.id,
+      patientId: a.patientId,
+      practitionerId: a.practitionerId,
+      service: {
+        name: a.service.name,
+        priceRappen: a.service.priceRappen,
+        vatRateBp: a.service.vatRateBp,
+        billingType: a.service.billingType,
+        tardocCode: a.service.tardocCode,
+      },
+    });
+    await audit(ctx, "appointment.complete", "Appointment", id, undefined, tx);
+    return done;
   });
 }

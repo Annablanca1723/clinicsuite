@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
-import { listAppointments } from "@/lib/services/appointments";
-import { listStock } from "@/lib/services/stock";
-import { listInvoices, dailyCash } from "@/lib/services/invoices";
+import { listAppointments } from "@/modules/scheduling";
+import { listStock } from "@/modules/inventory";
+import { listInvoices, dailyCash } from "@/modules/billing";
 import { can } from "@/lib/rbac";
 import { chf } from "@/lib/money";
 import { fDate, fTime, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";

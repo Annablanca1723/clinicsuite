@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ProductUnit } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
-import { adjustLot, createProduct, listStock, receiveLot } from "@/lib/services/stock";
+import { adjustLot, createProduct, listStock, receiveLot } from "@/modules/inventory";
 import { can } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { fDate, UNIT_LABEL } from "@/lib/format";
