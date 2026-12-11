@@ -1,9 +1,11 @@
 import { Prisma, type ProductUnit } from "@prisma/client";
-import { db } from "../db";
-import { audit } from "../audit";
-import { assertCan } from "../rbac";
-import { BusinessError, NotFoundError } from "../errors";
-import type { Ctx } from "../context";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { assertCan } from "@/lib/rbac";
+import { BusinessError, NotFoundError } from "@/lib/errors";
+import type { Ctx } from "@/lib/context";
+
+type Tx = Prisma.TransactionClient;
 
 export const EXPIRY_WARNING_DAYS = 60;
 
@@ -88,6 +90,36 @@ export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: 
     await tx.stockMovement.create({ data: { lotId, type: "ADJUSTMENT", quantity: d, reason, userId: ctx.userId } });
     await audit(ctx, "stock.adjust", "Lot", lotId, { delta, reason }, tx);
   });
+}
+
+/**
+ * Consumo de un lote inyectable en un paciente. Es la ÚNICA forma de que otro módulo
+ * reste stock: comprueba que el producto es inyectable, que el lote no ha caducado y que
+ * hay existencias, y deja el movimiento enlazado al registro de inyección.
+ * Se llama dentro de la transacción de quien registra la inyección.
+ */
+export async function consumeForInjection(
+  tx: Tx,
+  ctx: Ctx,
+  input: { lotId: string; quantity: Prisma.Decimal; injectionId: string },
+) {
+  const lot = await tx.lot.findFirst({
+    where: { id: input.lotId, product: { clinicId: ctx.clinicId } },
+    include: { product: true },
+  });
+  if (!lot) throw new NotFoundError("Lote");
+  if (!lot.product.isInjectable) throw new BusinessError("El producto no está marcado como inyectable");
+  if (lot.expiresAt < new Date()) throw new BusinessError(`El lote ${lot.lotNumber} está caducado`);
+  // Descuento atómico: solo resta si hay existencias suficientes.
+  const { count } = await tx.lot.updateMany({
+    where: { id: lot.id, quantity: { gte: input.quantity } },
+    data: { quantity: { decrement: input.quantity } },
+  });
+  if (count === 0) throw new BusinessError(`No queda suficiente en el lote ${lot.lotNumber}`);
+  await tx.stockMovement.create({
+    data: { lotId: lot.id, type: "INJECTION", quantity: input.quantity.negated(), userId: ctx.userId, injectionId: input.injectionId },
+  });
+  return { lotNumber: lot.lotNumber, productName: lot.product.name };
 }
 
 /**

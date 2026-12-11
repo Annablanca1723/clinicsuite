@@ -1,8 +1,8 @@
 import Link from "next/link";
 import type { BillingType } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
-import { createInvoice, dailyCash, listInvoices } from "@/lib/services/invoices";
-import { listPatients } from "@/lib/services/patients";
+import { createInvoice, dailyCash, listInvoices } from "@/modules/billing";
+import { listPatients } from "@/modules/patients";
 import { can } from "@/lib/rbac";
 import { run, str } from "@/lib/actions";
 import { chf } from "@/lib/money";

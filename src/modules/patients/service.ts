@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { db } from "../db";
-import { audit } from "../audit";
-import { decrypt, decryptOpt, encrypt, encryptOpt } from "../crypto";
-import { assertCan, can } from "../rbac";
-import { NotFoundError } from "../errors";
-import type { Ctx } from "../context";
+import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { decrypt, decryptOpt, encrypt, encryptOpt } from "@/lib/crypto";
+import { assertCan, can } from "@/lib/rbac";
+import { NotFoundError } from "@/lib/errors";
+import type { Ctx } from "@/lib/context";
 
 export const patientInput = z.object({
   firstName: z.string().trim().min(1),
@@ -93,7 +93,7 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput) {
 
 export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>) {
   assertCan(ctx.role, "clinical.edit");
-  await getPatientRow(ctx, patientId);
+  await assertPatient(ctx, patientId);
   const last = await db.anamnesis.findFirst({ where: { patientId }, orderBy: { version: "desc" } });
   const a = await db.anamnesis.create({
     data: { patientId, version: (last?.version ?? 0) + 1, data: encrypt(JSON.stringify(answers)), createdById: ctx.userId },
@@ -104,39 +104,13 @@ export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<
 
 export async function listAnamneses(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
-  await getPatientRow(ctx, patientId);
+  await assertPatient(ctx, patientId);
   const rows = await db.anamnesis.findMany({ where: { patientId }, orderBy: { version: "desc" } });
   return rows.map((r) => ({ ...r, data: JSON.parse(decrypt(r.data)) as Record<string, unknown> }));
 }
 
-/** Derecho de acceso (nLPD art. 25): exporta todos los datos de un paciente. */
-export async function exportPatientData(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "clinical.view");
-  const patient = await getPatient(ctx, patientId);
-  const [anamneses, consents, notes, injections, appointments, invoices] = await Promise.all([
-    listAnamneses(ctx, patientId),
-    db.consent.findMany({ where: { patientId }, select: { templateId: true, textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
-    db.clinicalNote.findMany({ where: { patientId } }),
-    db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
-    db.appointment.findMany({ where: { patientId }, include: { service: true } }),
-    db.invoice.findMany({ where: { patientId }, include: { lines: true, payments: true } }),
-  ]);
-  await audit(ctx, "patient.export", "Patient", patientId);
-  return {
-    exportedAt: new Date().toISOString(),
-    patient,
-    anamneses,
-    consents,
-    notes: notes.map((n) => ({ ...n, body: decrypt(n.body) })),
-    injections: injections.map((i) => ({
-      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: i.zone, quantity: i.quantity.toString(),
-    })),
-    appointments: appointments.map((a) => ({ startsAt: a.startsAt, service: a.service.name, status: a.status })),
-    invoices,
-  };
-}
-
-export async function getPatientRow(ctx: Ctx, patientId: string) {
+/** Comprueba que el paciente existe y es de esta clínica. Lo usan los demás módulos. */
+export async function assertPatient(ctx: Ctx, patientId: string) {
   const p = await db.patient.findFirst({ where: { id: patientId, clinicId: ctx.clinicId } });
   if (!p) throw new NotFoundError("Paciente");
   return p;

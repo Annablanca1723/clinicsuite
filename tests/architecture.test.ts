@@ -1,0 +1,118 @@
+// Pruebas de ARQUITECTURA: vigilan que los módulos sigan separados.
+// Si alguien (persona o IA) añade código que se salta estas reglas, la prueba falla y el
+// cambio no se puede integrar. Es lo que permite añadir módulos sin romper los existentes.
+import { describe, expect, it } from "vitest";
+import { readFileSync, readdirSync, statSync } from "node:fs";
+import path from "node:path";
+import { subscribers } from "@/lib/events";
+
+const ROOT = path.resolve(__dirname, "..");
+const SRC = path.join(ROOT, "src");
+
+/** Qué módulo puede usar a cuál. Añadir una flecha aquí es una decisión de diseño consciente. */
+const ALLOWED_DEPS: Record<string, string[]> = {
+  patients: [],
+  inventory: [],
+  scheduling: ["patients"],
+  billing: ["patients"],
+  clinical: ["patients", "scheduling", "inventory"],
+  privacy: ["patients", "scheduling", "clinical", "billing"],
+};
+
+/** Cada tabla tiene un único dueño. Solo su dueño la consulta o modifica directamente. */
+const OWNED_MODELS: Record<string, string[]> = {
+  platform: ["clinic", "user", "session", "auditLog"], // src/lib
+  patients: ["patient", "anamnesis"],
+  scheduling: ["appointment", "service", "room"],
+  clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord"],
+  inventory: ["product", "lot", "stockMovement"],
+  billing: ["invoice", "invoiceLine", "payment", "invoiceCounter"],
+  privacy: [],
+};
+/** Tablas de la plataforma que los módulos pueden LEER (nunca escribir). */
+const SHARED_READ = ["user"];
+
+function files(dir: string): string[] {
+  return readdirSync(dir).flatMap((f) => {
+    const p = path.join(dir, f);
+    return statSync(p).isDirectory() ? files(p) : /\.(ts|tsx)$/.test(f) ? [p] : [];
+  });
+}
+const all = files(SRC);
+const rel = (f: string) => path.relative(SRC, f).split(path.sep).join("/");
+const moduleOf = (f: string) => rel(f).match(/^modules\/([^/]+)\//)?.[1] ?? null;
+const imports = (f: string) => [...readFileSync(f, "utf8").matchAll(/from\s+["']([^"']+)["']|import\s+["']([^"']+)["']/g)].map((m) => m[1] ?? m[2]);
+const lowerFirst = (s: string) => s[0].toLowerCase() + s.slice(1);
+
+describe("arquitectura modular", () => {
+  it("fuera de un módulo solo se importa su entrada pública", () => {
+    const bad: string[] = [];
+    for (const f of all) {
+      const own = moduleOf(f);
+      for (const imp of imports(f)) {
+        const m = imp.match(/^@\/modules\/([^/]+)\/(.+)$/);
+        if (m && m[1] !== own) bad.push(`${rel(f)} -> ${imp}`);
+        if (own && imp.startsWith("..")) {
+          const target = rel(path.resolve(path.dirname(f), imp) + ".ts");
+          const tm = target.match(/^modules\/([^/]+)\//)?.[1];
+          if (tm !== own) bad.push(`${rel(f)} -> ${imp}`);
+        }
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("los módulos solo dependen de los permitidos, sin ciclos", () => {
+    const bad: string[] = [];
+    for (const f of all) {
+      const own = moduleOf(f);
+      for (const imp of imports(f)) {
+        const target = imp.match(/^@\/modules\/([^/]+)/)?.[1];
+        if (!target || target === "wiring" || target === own) continue;
+        if (rel(f).startsWith("lib/")) bad.push(`la plataforma no puede depender de módulos: ${rel(f)} -> ${imp}`);
+        else if (own && !ALLOWED_DEPS[own]?.includes(target)) bad.push(`${own} -> ${target} (${rel(f)})`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("todos los módulos están declarados", () => {
+    const dirs = readdirSync(path.join(SRC, "modules")).filter((d) => statSync(path.join(SRC, "modules", d)).isDirectory());
+    expect(dirs.sort()).toEqual(Object.keys(ALLOWED_DEPS).sort());
+    for (const d of dirs) expect(statSync(path.join(SRC, "modules", d, "index.ts")).isFile()).toBe(true);
+  });
+
+  it("cada tabla de la base de datos tiene exactamente un dueño", () => {
+    const schema = readFileSync(path.join(ROOT, "prisma/schema.prisma"), "utf8");
+    const models = [...schema.matchAll(/^model\s+(\w+)/gm)].map((m) => lowerFirst(m[1])).sort();
+    const owned = Object.values(OWNED_MODELS).flat().sort();
+    expect(owned).toEqual(models);
+  });
+
+  it("cada módulo solo toca sus propias tablas", () => {
+    const bad: string[] = [];
+    for (const f of all) {
+      const r = rel(f);
+      const owner = moduleOf(f) ?? (r.startsWith("lib/") ? "platform" : r.startsWith("app/") ? "app" : null);
+      if (!owner) continue;
+      const src = readFileSync(f, "utf8");
+      for (const m of src.matchAll(/\b(?:db|tx)\.(\w+)\.(\w+)\(/g)) {
+        const [, model, op] = m;
+        if (owner === "app") { bad.push(`${r}: las pantallas no acceden a la base de datos (${model})`); continue; }
+        if (OWNED_MODELS[owner].includes(model)) continue;
+        if (SHARED_READ.includes(model) && /^(find|count|aggregate)/.test(op)) continue;
+        bad.push(`${r}: ${owner} usa ${model}.${op}`);
+      }
+    }
+    expect(bad).toEqual([]);
+  });
+
+  it("las pantallas no importan la base de datos directamente", () => {
+    const bad = all.filter((f) => rel(f).startsWith("app/") && imports(f).includes("@/lib/db")).map(rel);
+    expect(bad).toEqual([]);
+  });
+
+  it("los eventos obligatorios tienen quien los escuche", () => {
+    expect(subscribers("appointment.completed")).toContain("billing");
+  });
+});

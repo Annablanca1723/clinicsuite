@@ -1,0 +1,24 @@
+// Módulo CAJA Y FACTURAS — punto de entrada público.
+// Tablas propias: Invoice, InvoiceLine, Payment, InvoiceCounter.
+// Escucha: appointment.completed (crea la factura en borrador).
+import { subscribe } from "@/lib/events";
+import { onAppointmentCompleted } from "./service";
+
+export function registerBillingSubscriptions() {
+  subscribe("appointment.completed", "billing", onAppointmentCompleted);
+}
+
+export {
+  listInvoices,
+  listPatientInvoices,
+  invoiceForAppointment,
+  getInvoice,
+  createInvoice,
+  addLine,
+  removeLine,
+  issueInvoice,
+  registerPayment,
+  cancelInvoice,
+  dailyCash,
+  exportBilling,
+} from "./service";

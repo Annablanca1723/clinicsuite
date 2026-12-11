@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
-import { createPatient, getPatient, updatePatient, addAnamnesis, listAnamneses } from "@/lib/services/patients";
-import { completeAppointment, createAppointment } from "@/lib/services/appointments";
-import { collectConsent, createNote, getClinicalRecord, recordInjection, signNote, updateNote } from "@/lib/services/clinical";
-import { adjustLot, lotRecall, receiveLot } from "@/lib/services/stock";
-import { addLine, cancelInvoice, createInvoice, issueInvoice, registerPayment } from "@/lib/services/invoices";
+import { createPatient, getPatient, updatePatient, addAnamnesis, listAnamneses } from "@/modules/patients";
+import { completeAppointment, createAppointment } from "@/modules/scheduling";
+import { collectConsent, createNote, getClinicalRecord, recordInjection, signNote, updateNote } from "@/modules/clinical";
+import { adjustLot, lotRecall, receiveLot } from "@/modules/inventory";
+import { addLine, cancelInvoice, createInvoice, invoiceForAppointment, issueInvoice, registerPayment } from "@/modules/billing";
 import { makeClinic } from "./helpers";
 
 const at = (h: number, m = 0) => {
@@ -110,7 +110,8 @@ describe("cita completa: inyectable con lote, nota, consentimiento y factura", (
     expect(record.notes[0].body).toBe("Sin incidencias.");
     expect(record.consents[0].textSha256).toHaveLength(64);
 
-    const invoice = await completeAppointment(c.ctx.RECEPTION, appt.id);
+    await completeAppointment(c.ctx.RECEPTION, appt.id);
+    const invoice = (await invoiceForAppointment(c.ctx.RECEPTION, appt.id))!;
     expect(invoice.totalRappen).toBe(48645); // 450.00 + 8,1 % = 486.45
     await addLine(c.ctx.RECEPTION, invoice.id, { description: "Crema post-tratamiento", quantity: 1, unitPriceRappen: 3500, vatRateBp: 810 });
     const issued = await issueInvoice(c.ctx.RECEPTION, invoice.id);
@@ -145,7 +146,8 @@ describe("facturas TARDOC", () => {
     const appt = await createAppointment(c.ctx.RECEPTION, {
       patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: c.services.consult.id, startsAt: at(11),
     });
-    const inv = await completeAppointment(c.ctx.RECEPTION, appt.id);
+    await completeAppointment(c.ctx.RECEPTION, appt.id);
+    const inv = (await invoiceForAppointment(c.ctx.RECEPTION, appt.id))!;
     expect(inv.billingType).toBe("TARDOC");
     await expect(issueInvoice(c.ctx.RECEPTION, inv.id)).rejects.toThrow(/caja de seguro/);
 
@@ -175,5 +177,40 @@ describe("auditoría", () => {
     expect(log.userId).toBe(c.users.RECEPTION.id);
     await expect(db.auditLog.update({ where: { id: log.id }, data: { action: "x" } })).rejects.toThrow();
     await expect(db.auditLog.delete({ where: { id: log.id } })).rejects.toThrow();
+  });
+});
+
+describe("eventos entre módulos", () => {
+  it("si un módulo que escucha falla, no se guarda nada (todo o nada)", async () => {
+    const { subscribe } = await import("@/lib/events");
+    const c = await makeClinic();
+    const appt = await createAppointment(c.ctx.RECEPTION, {
+      patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, startsAt: at(16),
+    });
+    subscribe("appointment.completed", "prueba-fallo", async (_tx, _ctx, e) => {
+      if (e.appointmentId === appt.id) throw new Error("fallo simulado");
+    });
+    await expect(completeAppointment(c.ctx.RECEPTION, appt.id)).rejects.toThrow(/fallo simulado/);
+    expect((await db.appointment.findUniqueOrThrow({ where: { id: appt.id } })).status).toBe("BOOKED");
+    expect(await invoiceForAppointment(c.ctx.RECEPTION, appt.id)).toBeNull();
+  });
+
+  it("cerrar dos veces la misma cita no duplica la factura", async () => {
+    const c = await makeClinic();
+    const appt = await createAppointment(c.ctx.RECEPTION, {
+      patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, startsAt: at(17),
+    });
+    await completeAppointment(c.ctx.RECEPTION, appt.id);
+    await completeAppointment(c.ctx.RECEPTION, appt.id);
+    expect(await db.invoice.count({ where: { appointmentId: appt.id } })).toBe(1);
+  });
+
+  it("no se puede inyectar de un lote de otra clínica", async () => {
+    const a = await makeClinic();
+    const b = await makeClinic();
+    await expect(
+      recordInjection(b.ctx.DOCTOR, { patientId: b.patient.id, lotId: a.lot.id, zone: "glabela", quantity: 1 }),
+    ).rejects.toThrow(/Lote no encontrado/);
+    expect(await db.injectionRecord.count({ where: { patientId: b.patient.id } })).toBe(0);
   });
 });

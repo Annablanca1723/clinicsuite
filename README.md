@@ -45,15 +45,19 @@ npm run dev                     # http://localhost:3000
 Usuarios de demostración (contraseña `Lumen-demo-2026!`): `direccion@lumen.demo`,
 `medico@lumen.demo`, `enfermeria@lumen.demo`, `estetica@lumen.demo`, `recepcion@lumen.demo`.
 
-Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`.
+Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`; recorrido en navegador: `npm run test:e2e`.
+
+Cómo se mantiene estable al añadir módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
 ## Estructura
 
 ```
 prisma/schema.prisma           modelo de datos
 prisma/migrations/             migraciones (incluye triggers de auditoría y bloqueo de notas)
-src/lib/services/              reglas de negocio (pacientes, agenda, clínico, stock, facturas)
-src/lib/integrations/tardoc.ts conector TARDOC (de momento: preparación para envío manual)
+src/modules/                   módulos (pacientes, agenda, clínico, stock, caja, protección de datos)
+src/lib/                       plataforma común (sesión, permisos, cifrado, auditoría, eventos)
+src/modules/billing/tardoc.ts  conector TARDOC (de momento: preparación para envío manual)
 src/app/(app)/                 pantallas
-tests/                         pruebas
+tests/                         pruebas de negocio y de arquitectura
+e2e/                           recorrido completo en navegador
 ```

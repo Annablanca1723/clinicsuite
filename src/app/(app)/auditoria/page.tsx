@@ -1,16 +1,11 @@
-import { db } from "@/lib/db";
+import { listAudit } from "@/lib/audit";
 import { requireCtx } from "@/lib/session";
 import { fDateTime } from "@/lib/format";
 
 export default async function Audit({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("audit.view");
   const sp = await searchParams;
-  const logs = await db.auditLog.findMany({
-    where: { clinicId: ctx.clinicId, ...(sp.accion && { action: { startsWith: sp.accion } }) },
-    orderBy: { createdAt: "desc" },
-    take: 300,
-  });
-  const users = new Map((await db.user.findMany({ where: { clinicId: ctx.clinicId } })).map((u) => [u.id, u.name]));
+  const { logs, users } = await listAudit(ctx, sp.accion);
   return (
     <div className="space-y-6">
       <h1 className="h1">Registro de accesos</h1>
