@@ -5,33 +5,47 @@ import { audit } from "@/lib/audit";
 import { decryptOpt, encryptOpt, sha256 } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
-import { getDecrypted, newStorageKey, putEncrypted } from "@/lib/storage";
+import { getDecrypted, newStorageKey, putEncrypted, removeBlob } from "@/lib/storage";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
 
 export const MAX_PHOTO_BYTES = 15 * 1024 * 1024;
 const MAX_SIDE = 3000;
+/** 50 megapíxeles: caben las fotos de móviles de 48 MP y se evita agotar la memoria. */
+const MAX_INPUT_PIXELS = 50_000_000;
+sharp.concurrency(1); // una imagen cada vez por proceso: memoria acotada aunque suban varias a la vez
+
+/**
+ * ¿Puede hacerse fotos clínicas a esta paciente? Solo si ha FIRMADO (y no revocado) un consentimiento
+ * de una plantilla de tipo «fotos clínicas». No hay casilla que lo active a mano.
+ */
+export async function hasPhotoConsent(ctx: Ctx, patientId: string) {
+  await assertPatient(ctx, patientId);
+  const n = await db.consent.count({ where: { patientId, revokedAt: null, template: { kind: "PHOTOS", clinicId: ctx.clinicId } } });
+  return n > 0;
+}
 
 /**
  * Sube una foto clínica. Se vuelve a codificar como JPEG, lo que elimina los metadatos
  * (GPS, modelo del móvil, fecha original) y cualquier contenido escondido en el fichero.
- * Exige que el paciente haya aceptado las fotos clínicas.
+ * Exige el consentimiento de fotos firmado (hasPhotoConsent).
  */
 export async function uploadPhoto(
   ctx: Ctx,
   input: { patientId: string; kind: PhotoKind; file: Buffer; zone?: string | null; note?: string | null; appointmentId?: string | null },
 ) {
   assertCan(ctx.role, "clinical.edit");
-  const patient = await assertPatient(ctx, input.patientId);
-  if (!patient.photoConsent) throw new BusinessError("La paciente no ha dado su consentimiento para fotos clínicas");
+  if (!(await hasPhotoConsent(ctx, input.patientId))) {
+    throw new BusinessError("Falta el consentimiento firmado para fotos clínicas");
+  }
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);
   if (input.file.length === 0) throw new BusinessError("No se ha recibido ninguna foto");
   if (input.file.length > MAX_PHOTO_BYTES) throw new BusinessError("La foto supera 15 MB");
 
   let jpeg: Buffer, width: number, height: number;
   try {
-    const out = await sharp(input.file, { limitInputPixels: 60_000_000 })
+    const out = await sharp(input.file, { limitInputPixels: MAX_INPUT_PIXELS })
       .rotate() // aplica la orientación EXIF antes de quitarla
       .resize({ width: MAX_SIDE, height: MAX_SIDE, fit: "inside", withoutEnlargement: true })
       .jpeg({ quality: 88 })
@@ -43,13 +57,19 @@ export async function uploadPhoto(
 
   const storageKey = newStorageKey(ctx.clinicId, "photos");
   await putEncrypted(storageKey, jpeg);
-  const photo = await db.clinicalPhoto.create({
-    data: {
-      patientId: input.patientId, appointmentId: input.appointmentId || null, kind: input.kind,
-      zone: input.zone?.trim() || null, note: encryptOpt(input.note?.trim() || null),
-      storageKey, mime: "image/jpeg", bytes: jpeg.length, width, height, sha256: sha256(jpeg), uploadedById: ctx.userId,
-    },
-  });
+  let photo;
+  try {
+    photo = await db.clinicalPhoto.create({
+      data: {
+        patientId: input.patientId, appointmentId: input.appointmentId || null, kind: input.kind,
+        zone: encryptOpt(input.zone?.trim() || null), note: encryptOpt(input.note?.trim() || null),
+        storageKey, mime: "image/jpeg", bytes: jpeg.length, width, height, sha256: sha256(jpeg), uploadedById: ctx.userId,
+      },
+    });
+  } catch (e) {
+    await removeBlob(storageKey); // sin registro en la base de datos no puede quedar un fichero huérfano
+    throw e;
+  }
   await audit(ctx, "photo.upload", "ClinicalPhoto", photo.id, { patientId: input.patientId, kind: input.kind });
   return photo;
 }
@@ -61,7 +81,7 @@ export async function listPhotos(ctx: Ctx, patientId: string) {
   const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null }, orderBy: { takenAt: "desc" } });
   // La clave del almacén no sale del módulo.
   return rows.map((r) => ({
-    id: r.id, kind: r.kind, zone: r.zone, takenAt: r.takenAt, width: r.width, height: r.height,
+    id: r.id, kind: r.kind, zone: decryptOpt(r.zone), takenAt: r.takenAt, width: r.width, height: r.height,
     appointmentId: r.appointmentId, note: decryptOpt(r.note),
   }));
 }
@@ -71,8 +91,16 @@ export async function readPhoto(ctx: Ctx, photoId: string) {
   assertCan(ctx.role, "clinical.view");
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
-  const data = await getDecrypted(p.storageKey);
-  if (sha256(data) !== p.sha256) throw new Error("La foto no supera la comprobación de integridad");
+  let data: Buffer;
+  try {
+    data = await getDecrypted(p.storageKey);
+    if (sha256(data) !== p.sha256) throw new Error("huella distinta");
+  } catch (e) {
+    // Señal de manipulación o daño del almacén: queda registrado y se avisa en los registros del servidor.
+    await audit(ctx, "photo.integrity_failed", "ClinicalPhoto", p.id, { patientId: p.patientId });
+    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, e instanceof Error ? e.message : e);
+    throw new BusinessError("La foto no se puede mostrar: no supera la comprobación de integridad. Avisa a soporte.");
+  }
   await audit(ctx, "photo.view", "ClinicalPhoto", p.id, { patientId: p.patientId });
   return { data, mime: p.mime };
 }
@@ -84,5 +112,5 @@ export async function retractPhoto(ctx: Ctx, photoId: string, reason: string) {
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
   await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date() } });
-  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { reason });
+  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { reason, patientId: p.patientId });
 }

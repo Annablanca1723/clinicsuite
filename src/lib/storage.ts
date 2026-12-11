@@ -4,7 +4,7 @@
 // En local: carpeta en disco. En producción: almacenamiento de objetos en Suiza (S3 compatible),
 // implementando la misma interfaz.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 const MAGIC = Buffer.from("CSF1"); // formato: MAGIC | iv(12) | tag(16) | datos
@@ -34,6 +34,7 @@ export function decryptBytes(stored: Buffer): Buffer {
 export interface BlobStore {
   put(key: string, encrypted: Buffer): Promise<void>;
   get(key: string): Promise<Buffer>;
+  remove(key: string): Promise<void>;
 }
 
 class LocalDiskStore implements BlobStore {
@@ -50,6 +51,9 @@ class LocalDiskStore implements BlobStore {
   async get(k: string) {
     return readFile(this.file(k));
   }
+  async remove(k: string) {
+    await rm(this.file(k), { force: true });
+  }
 }
 
 let store: BlobStore | null = null;
@@ -63,6 +67,11 @@ export const newStorageKey = (clinicId: string, kind: string) => `${clinicId}/${
 
 export async function putEncrypted(k: string, plain: Buffer) {
   await blobStore().put(k, encryptBytes(plain));
+}
+
+/** Solo para deshacer una subida que no llegó a registrarse en la base de datos. */
+export async function removeBlob(k: string) {
+  await blobStore().remove(k);
 }
 
 export async function getDecrypted(k: string) {

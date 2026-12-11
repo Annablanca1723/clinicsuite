@@ -21,6 +21,17 @@ async function submitResult(page: Page, button: string) {
   return (await flash.getAttribute("data-testid")) === "flash-ok" ? null : await flash.textContent();
 }
 
+/** Firma con el dedo en la tablet (trazo sobre el lienzo). */
+async function signOnCanvas(page: Page) {
+  const canvas = page.locator("canvas");
+  await canvas.scrollIntoViewIfNeeded();
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + 30, box.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 200, box.y + 40, { steps: 10 });
+  await page.mouse.up();
+}
+
 async function submit(page: Page, button: string) {
   expect(await submitResult(page, button)).toBeNull();
 }
@@ -47,9 +58,16 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   const fichaUrl = page.url().split("?")[0];
 
   await page.fill("input[name=alerts]", "Alergia a la lidocaína");
-  await page.check("input[name=photoConsent]");
   await submit(page, "Guardar datos");
   await expect(page.locator("text=Alertas médicas:")).toBeVisible();
+
+  // Sin consentimiento de fotos firmado no se pueden subir fotos.
+  await expect(page.getByTestId("photo-consent-missing")).toBeVisible();
+  await expect(page.locator("input[name=photo]")).toHaveCount(0);
+  await page.selectOption("select[name=templateId]", { label: "Uso de fotografías clínicas (v1)" });
+  await signOnCanvas(page);
+  await submit(page, "Registrar consentimiento firmado");
+  await expect(page.getByTestId("photo-consent-missing")).toHaveCount(0);
 
   // Foto clínica de «antes»: se sube, se ve en la galería y se sirve descifrada solo con sesión.
   const jpeg = await sharp({ create: { width: 640, height: 480, channels: 3, background: { r: 210, g: 160, b: 140 } } }).jpeg().toBuffer();
@@ -75,15 +93,10 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();
 
-  const canvas = page.locator("canvas");
-  await canvas.scrollIntoViewIfNeeded();
-  const box = (await canvas.boundingBox())!;
-  await page.mouse.move(box.x + 30, box.y + 80);
-  await page.mouse.down();
-  await page.mouse.move(box.x + 200, box.y + 40, { steps: 10 });
-  await page.mouse.up();
+  await page.selectOption("select[name=templateId]", { label: "Tratamiento con toxina botulínica (v1)" });
+  await signOnCanvas(page);
   await submit(page, "Registrar consentimiento firmado");
-  await expect(page.locator("text=con firma")).toBeVisible();
+  await expect(page.locator("li", { hasText: "Tratamiento con toxina botulínica" }).locator("text=con firma")).toBeVisible();
 
   await page.fill("textarea[name=body]", "Sin incidencias.");
   await submit(page, "Guardar nota");

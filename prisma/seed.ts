@@ -53,7 +53,7 @@ async function main() {
     data: [
       { clinicId: clinic.id, title: "Tratamiento con toxina botulínica", body: "He sido informada de la naturaleza del tratamiento, sus alternativas, efectos esperados y riesgos (hematomas, asimetría, ptosis palpebral transitoria, cefalea). He podido hacer preguntas. Texto de ejemplo: revisar con asesoría legal." },
       { clinicId: clinic.id, title: "Relleno con ácido hialurónico", body: "He sido informada de los riesgos (inflamación, hematomas, nódulos, oclusión vascular muy infrecuente) y de los cuidados posteriores. Texto de ejemplo: revisar con asesoría legal." },
-      { clinicId: clinic.id, title: "Uso de fotografías clínicas", body: "Autorizo la toma de fotografías para mi historia clínica. Su uso con otros fines requiere un consentimiento aparte." },
+      { clinicId: clinic.id, kind: "PHOTOS", title: "Uso de fotografías clínicas", body: "Autorizo la toma de fotografías para mi historia clínica. Su uso con otros fines requiere un consentimiento aparte." },
     ],
   });
 

@@ -1,5 +1,14 @@
 -- CreateEnum
+CREATE TYPE "ConsentKind" AS ENUM ('TREATMENT', 'PHOTOS');
+
+-- CreateEnum
 CREATE TYPE "PhotoKind" AS ENUM ('BEFORE', 'AFTER', 'FOLLOW_UP');
+
+-- AlterTable
+ALTER TABLE "Patient" DROP COLUMN "photoConsent";
+
+-- AlterTable
+ALTER TABLE "ConsentTemplate" ADD COLUMN     "kind" "ConsentKind" NOT NULL DEFAULT 'TREATMENT';
 
 -- CreateTable
 CREATE TABLE "ClinicalPhoto" (

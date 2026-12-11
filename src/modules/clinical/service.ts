@@ -1,7 +1,7 @@
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { decrypt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
+import { decrypt, decryptOpt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
@@ -164,7 +164,7 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
   ]);
   return {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
-    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: p.zone, sha256: p.sha256, retractedAt: p.deletedAt })),
+    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt })),
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({

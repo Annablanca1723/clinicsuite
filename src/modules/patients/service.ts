@@ -19,7 +19,6 @@ export const patientInput = z.object({
   ahvNumber: z.string().optional().nullable(),
   alerts: z.string().optional().nullable(),
   marketingConsent: z.boolean().default(false),
-  photoConsent: z.boolean().default(false),
 });
 export type PatientInput = z.input<typeof patientInput>;
 
