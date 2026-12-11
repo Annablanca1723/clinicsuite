@@ -22,6 +22,19 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
 - Fotos clínicas (antes/después) en almacenamiento cifrado, visibles solo para personal médico.
 - Factura privada con **QR-factura suiza** y envío por email.
 - Importación de pacientes desde el programa actual de la clínica.
+- **Estabilidad (requisito de anna: el sistema no puede caerse).** Objetivo 99,9 % o más de disponibilidad:
+  - Al menos dos servidores de aplicación detrás de un balanceador, en dos zonas de un proveedor suizo;
+    si uno cae, el otro sigue atendiendo. Comprobación de salud en `/api/health` (ya hecha).
+  - Base de datos gestionada con réplica en espera y conmutación automática.
+  - Copias de seguridad automáticas cifradas con recuperación a cualquier minuto (PITR) de los últimos
+    30 días, copia diaria en un segundo centro suizo y prueba de restauración cada mes.
+  - Monitorización 24/7 desde fuera (disponibilidad, errores, lentitud) con alertas por SMS/email,
+    y página de estado para las clínicas.
+  - Actualizaciones sin cortes (despliegue gradual con vuelta atrás automática) y en horario sin citas;
+    pruebas automáticas obligatorias antes de cada despliegue (ya en CI).
+  - Plan de contingencia: si se cae internet en la clínica, la agenda del día y las alertas médicas
+    se pueden consultar en un resumen imprimible/descargado cada mañana.
+  - Prueba de carga antes del piloto y ensayo de caída (apagar un servidor y comprobar que no se nota).
 - Revisión con especialistas: nLPD, secreto médico, conservación por cantón, contrato de tratamiento
   de datos, y consulta Swissmedic sobre producto sanitario.
 
