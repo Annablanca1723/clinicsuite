@@ -52,6 +52,20 @@ Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`; recorrido en nav
 
 Cómo se mantiene estable al añadir módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
 
+## Alta de una clínica nueva (operaciones)
+
+La primera persona de dirección se crea desde el servidor, nunca desde la web:
+
+```bash
+npm run alta:direccion -- --clinica "Clínica X" --canton ZH --nombre "Dra. Ana Pérez" --email ana@clinica.ch --operador "Quien hace el alta"
+```
+
+El script muestra **una vez** la contraseña inicial y el código de activación (caducan en 72 h).
+Se entregan en persona. Al entrar, la persona activa el doble factor y cambia la contraseña; desde ahí
+da de alta al resto del equipo en *Ajustes › Usuarios*. Si nadie de dirección puede entrar (móvil y
+códigos de recuperación perdidos), `--reemitir email --operador "…"` genera credenciales nuevas.
+Ambas acciones quedan en el registro de accesos de la clínica con el nombre del operador.
+
 ## Estructura
 
 ```

@@ -5,10 +5,11 @@ import { randomBytes } from "node:crypto";
 import { db } from "./db";
 import { decrypt, encrypt, sha256 } from "./crypto";
 import { generateSecret, otpauthUri, verifyCode } from "./totp";
-import { clearAttempts, reserveAttempt, throttleKey } from "./throttle";
+import { clearAttempts, purgeExpiredThrottles, reserveAttempt, throttleKey } from "./throttle";
 import { checkPassword, PASSWORD_MIN } from "./password-policy";
 import { hashCode, normalizeCode, readableCode } from "./codes";
 import type { Ctx } from "./context";
+import { BusinessError } from "./errors";
 
 export { PASSWORD_MIN };
 export const SESSION_HOURS = 10;
@@ -58,6 +59,8 @@ export async function login(email: string, password: string, ip?: string | null)
     throw new LoginError("Tu contraseña inicial ha caducado. Pide a dirección una nueva.");
   }
   await clearAttempts(key);
+  // De vez en cuando, limpieza de ventanas de intentos caducadas (también de emails inexistentes).
+  if (Math.random() < 0.02) await purgeExpiredThrottles();
 
   // Limpieza de sesiones caducadas de este usuario.
   await db.session.deleteMany({ where: { userId: user.id, expiresAt: { lt: new Date() } } });
@@ -217,7 +220,16 @@ export async function confirmEnrollment(token: string, activationCode: string, c
 }
 
 /** Genera códigos de recuperación nuevos (anula los anteriores) y los deja para mostrarlos una vez. */
-export async function regenerateRecoveryCodes(ctx: Ctx, sessionId: string) {
+export async function regenerateRecoveryCodes(ctx: Ctx, sessionId: string, currentPassword: string) {
+  // Pide la contraseña: una sesión abierta y desatendida no basta para llevarse códigos nuevos.
+  const user = await db.user.findUniqueOrThrow({ where: { id: ctx.userId } });
+  const key = throttleKey("pwchange", user.id);
+  if (!(await reserveAttempt(key))) throw new BusinessError("Demasiados intentos. Prueba dentro de 15 minutos.");
+  if (!(await bcrypt.compare(currentPassword, user.passwordHash))) {
+    await logAuth(user, "auth.recovery_codes_denied", ctx.ip);
+    throw new BusinessError("La contraseña no es correcta");
+  }
+  await clearAttempts(key);
   const codes = newRecoveryCodes();
   await storeRecoveryCodes(ctx.userId, codes);
   await db.session.update({ where: { id: sessionId }, data: { pendingRecoveryCodes: sealOnce(codes.join("\n")) } });

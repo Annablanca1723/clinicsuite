@@ -26,3 +26,11 @@ export async function reserveAttempt(key: string): Promise<boolean> {
 export async function clearAttempts(key: string) {
   await db.authThrottle.deleteMany({ where: { key } });
 }
+
+/** Borra las ventanas caducadas para que la tabla no crezca con cada email probado. */
+export async function purgeExpiredThrottles() {
+  const { count } = await db.authThrottle.deleteMany({
+    where: { windowStart: { lt: new Date(Date.now() - WINDOW_MINUTES * 60_000) } },
+  });
+  return count;
+}

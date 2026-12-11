@@ -1,0 +1,76 @@
+// Alta de la PRIMERA persona de dirección de una clínica, y reemisión de acceso cuando no queda
+// nadie de dirección que pueda hacerlo desde la aplicación. Solo se usa desde scripts/alta-direccion.ts,
+// con acceso al servidor, y siempre deja constancia en el registro de accesos con el nombre del operador.
+import { z } from "zod";
+import { db } from "./db";
+import { hashPassword, newActivation } from "./auth";
+import { readableCode } from "./codes";
+import { BusinessError } from "./errors";
+
+const operatorSchema = z.string().trim().min(3, "Indica quién hace el alta (nombre del operador)");
+
+const bootstrapInput = z.object({
+  clinicName: z.string().trim().min(2),
+  canton: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "Cantón: dos letras, p. ej. ZH"),
+  name: z.string().trim().min(2),
+  email: z.string().trim().toLowerCase().email(),
+  operator: operatorSchema,
+});
+
+/** Contraseña inicial aleatoria y legible (≈80 bits), válida 72 h. */
+const initialPassword = () => readableCode(4);
+
+export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
+  const d = bootstrapInput.parse(input);
+  if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email ya tiene cuenta. Usa --reemitir.");
+  const password = initialPassword();
+  const passwordHash = await hashPassword(password, [d.email, d.name]);
+  const act = newActivation();
+  const { clinic, user } = await db.$transaction(async (tx) => {
+    const clinic = await tx.clinic.create({ data: { name: d.clinicName, canton: d.canton } });
+    const user = await tx.user.create({
+      data: {
+        clinicId: clinic.id, name: d.name, email: d.email, role: "OWNER",
+        passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
+        activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
+      },
+    });
+    await tx.auditLog.create({
+      data: { clinicId: clinic.id, userId: null, action: "ops.owner_bootstrap", entity: "User", entityId: user.id, detail: { operator: d.operator } },
+    });
+    return { clinic, user };
+  });
+  return { clinicId: clinic.id, userId: user.id, initialPassword: password, activationCode: act.code };
+}
+
+/**
+ * Reemite contraseña inicial y código de activación (borra doble factor, códigos de recuperación y
+ * sesiones). Para quien no puede entrar y no hay otra persona de dirección activa que lo haga.
+ */
+export async function reissueAccess(email: string, operator: string) {
+  const op = operatorSchema.parse(operator);
+  const user = await db.user.findUnique({ where: { email: email.trim().toLowerCase() } });
+  if (!user || !user.active) throw new BusinessError("No hay ninguna cuenta activa con ese email");
+  const otherOwners = await db.user.count({ where: { clinicId: user.clinicId, role: "OWNER", active: true, id: { not: user.id } } });
+  if (otherOwners > 0 && user.totpSecret) {
+    throw new BusinessError("Hay otra persona de dirección activa: que lo restablezca desde Ajustes › Usuarios");
+  }
+  const password = initialPassword();
+  const passwordHash = await hashPassword(password, [user.email, user.name]);
+  const act = newActivation();
+  await db.$transaction([
+    db.user.update({
+      where: { id: user.id },
+      data: {
+        totpSecret: null, totpLastStep: null, passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
+        activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
+      },
+    }),
+    db.recoveryCode.deleteMany({ where: { userId: user.id } }),
+    db.session.deleteMany({ where: { userId: user.id } }),
+    db.auditLog.create({
+      data: { clinicId: user.clinicId, userId: null, action: "ops.access_reissued", entity: "User", entityId: user.id, detail: { operator: op } },
+    }),
+  ]);
+  return { userId: user.id, initialPassword: password, activationCode: act.code };
+}

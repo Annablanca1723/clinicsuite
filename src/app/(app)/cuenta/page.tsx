@@ -1,4 +1,3 @@
-import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
 import { changeOwnPassword } from "@/lib/users";
 import { run, str } from "@/lib/actions";
@@ -16,11 +15,10 @@ async function change(form: FormData) {
   });
 }
 
-async function newCodes() {
+async function newCodes(form: FormData) {
   "use server";
   const { ctx, sessionId } = await requireCtx(undefined, { allowPasswordChangePending: true });
-  await regenerateRecoveryCodes(ctx, sessionId);
-  redirect("/cuenta/recuperacion");
+  await run("/cuenta", () => regenerateRecoveryCodes(ctx, sessionId, str(form, "password")), "/cuenta/recuperacion");
 }
 
 export default async function Account({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -48,6 +46,7 @@ export default async function Account({ searchParams }: { searchParams: Promise<
       <form action={newCodes} className="card space-y-2">
         <h2 className="h2">Códigos de recuperación</h2>
         <p className="text-sm text-stone-600">Te quedan <b>{left}</b> códigos sin usar. Sirven para entrar si pierdes el móvil.</p>
+        <input name="password" type="password" autoComplete="current-password" placeholder="Tu contraseña, para confirmar" className="input" required />
         <button className="btn-secondary w-full">Generar códigos nuevos (anula los anteriores)</button>
       </form>
     </div>

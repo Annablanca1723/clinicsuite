@@ -41,6 +41,8 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
   - Plan de contingencia: si se cae internet en la clínica, la agenda del día y las alertas médicas
     se pueden consultar en un resumen imprimible/descargado cada mañana.
   - Prueba de carga antes del piloto y ensayo de caída (apagar un servidor y comprobar que no se nota).
+  - En el balanceador: límite de peticiones por IP al inicio de sesión, `TRUSTED_PROXY_HOPS` según los
+    proxies reales y alerta si se repite `auth.login_blocked` (bloqueos de cuentas por terceros).
 - Revisión con especialistas: nLPD, secreto médico, conservación por cantón, contrato de tratamiento
   de datos, y consulta Swissmedic sobre producto sanitario.
 
