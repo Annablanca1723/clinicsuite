@@ -40,9 +40,88 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
 - Revisión con especialistas: nLPD, secreto médico, conservación por cantón, contrato de tratamiento
   de datos, y consulta Swissmedic sobre producto sanitario.
 
+## Fase 2a — Comunicación con pacientes (pedido de anna, 11/12/2026)
+
+Se construye **poco a poco, una función por PR**, después de cerrar la seguridad del acceso (PR 2)
+y los bloqueantes legales de `docs/CUMPLIMIENTO.md`. Todo lo que envía mensajes a pacientes o lee
+sus respuestas pasa antes por **revisión de especialista** (seguridad y legal).
+
+### Pieza común: módulo `messaging` (se hace primero)
+- Módulo nuevo y separado. Escucha eventos (`appointment.created`, `appointment.cancelled`,
+  `appointment.completed`…) y **nunca** toca las tablas de agenda ni de pacientes directamente.
+- **Cola de envíos en la base de datos** (tabla `OutboundMessage`): cada mensaje se guarda primero
+  y un proceso aparte lo envía. Si WhatsApp o el email fallan, se reintenta con espera creciente y,
+  tras varios fallos, pasa a la otra vía (WhatsApp → email → SMS). Nada se pierde y la agenda no
+  se bloquea nunca por un envío. Clave única por mensaje para no mandar nada dos veces.
+- **Consentimiento por canal** en la ficha (WhatsApp, email, SMS, cumpleaños/marketing por separado),
+  con fecha y origen; baja con una palabra («BAJA») o un enlace.
+- **Plantillas** en es/de/fr/it con el mínimo de datos: nunca el tratamiento ni datos de salud en el
+  mensaje («Tienes cita mañana a las 10:30 en Clínica Lumen»). Las de WhatsApp se aprueban antes en Meta.
+- Proveedores: WhatsApp Business Cloud API de Meta (o un proveedor suizo/UE que la revenda),
+  email por un servicio con servidores en Suiza/UE, SMS suizo solo como reserva. Coste aproximado por
+  recordatorio de WhatsApp: unos céntimos (plantilla de «utilidad»); desde el 1/10/2026 Meta cobra
+  también los mensajes dentro de la ventana de 24 h, por eso se cuentan en el panel de la clínica.
+- Registro de cada envío (cuándo, canal, estado), sin guardar el texto con datos personales más de lo necesario.
+
+### 1. Recordatorios automáticos
+- Por defecto, **el día anterior a una hora fija** (p. ej. 10:00) y otro opcional 2 h antes.
+- El médico puede **programar** recordatorios propios desde la cita o la ficha
+  («revisión en 2 semanas», «retoque en 4 meses»): se guardan como envío programado en la cola.
+- Si la cita se mueve o se anula, los recordatorios pendientes se recalculan o se cancelan solos.
+- Ajustes por clínica: horas, canales, idioma, días sin envíos (domingos/festivos).
+
+### 2. Confirmar o anular con un toque
+- El recordatorio lleva botones «Confirmo» / «No puedo ir» (WhatsApp) o un enlace firmado de un
+  solo uso que caduca con la cita (email/SMS). La agenda muestra la cita como confirmada.
+- «No puedo ir» libera el hueco y dispara la lista de espera.
+
+### 3. Lista de espera que ofrece el hueco
+- El paciente se apunta (recepción o, más adelante, reserva online) con servicio, profesional
+  preferido y franjas posibles.
+- Al cancelarse una cita, el sistema busca en la lista a quien encaje y le ofrece el hueco
+  **uno a uno, por orden**, con un plazo (p. ej. 30 min). El primero que acepta se lo queda
+  (bloqueo atómico en la base de datos: nunca dos personas en el mismo hueco). Si nadie acepta
+  antes de X horas de la cita, se avisa a recepción.
+- Recepción puede ver y saltarse la lista a mano.
+
+### 4. Pequeñas cosas del día a día
+- **Seguimiento tras el tratamiento**: mensaje al día siguiente («¿Cómo te encuentras?») con aviso
+  a la clínica si responde con un problema.
+- **Recordatorio de retoque**: p. ej. bótox a los 4 meses, rellenos a los 9–12 meses (configurable por servicio),
+  con enlace para pedir cita.
+- **Reserva de la siguiente cita** al cerrar la actual (sugerida según el servicio).
+- **Cumpleaños**: felicitación (y regalo opcional) solo con consentimiento de marketing.
+- **Encuesta de satisfacción** de 1 pregunta tras la visita; las muy buenas reciben el enlace a reseñas de Google.
+- **Depósito o tarjeta para ausencias**: política de cancelación en el recordatorio, marca de
+  «no se presentó» y cobro por enlace de pago de un proveedor externo (la clínica no guarda tarjetas;
+  ClinicSuite no procesa pagos).
+- **Anamnesis y consentimientos antes de la cita** por enlace seguro.
+- Cada una se puede activar o desactivar por clínica.
+
+### 5. Agente de atención por WhatsApp
+- **Ámbito cerrado**: horarios, precios orientativos, ubicación, preparar la cita, pedir/mover/anular cita
+  y apuntarse a la lista de espera. **Nunca** da consejo médico: ante cualquier pregunta clínica,
+  urgencia o duda, pasa a una persona de la clínica (y en urgencias da el número de emergencias 144).
+  Es lo que permite la política de Meta desde 2026 (asistentes al servicio de un negocio, no chatbots generales).
+- Antes de mostrar o cambiar una cita, verifica que el número de WhatsApp es el de la ficha.
+- Usa un modelo de IA con proveedor y contrato aceptables para datos de salud (encargo de tratamiento,
+  sin uso para entrenar, preferiblemente Suiza/UE); solo recibe lo imprescindible.
+- Todo queda en una **bandeja de conversaciones** para recepción, que puede intervenir en cualquier momento.
+- Se lanza **detrás de un interruptor**: primero solo sugiere respuestas que recepción aprueba;
+  después responde solo a preguntas frecuentes; las acciones sobre citas, al final.
+- Requiere revisión de especialista (seguridad, nLPD/secreto médico y política de Meta) antes de activarse.
+
+### Orden de construcción
+1. Módulo `messaging` + consentimientos por canal + email (sin WhatsApp todavía).
+2. Recordatorios del día anterior y programados por el médico.
+3. Confirmar/anular con un toque.
+4. Lista de espera.
+5. WhatsApp Business (plantillas aprobadas) para todo lo anterior.
+6. Pequeñas cosas, una a una.
+7. Agente de WhatsApp en modo sugerencia → respuestas → acciones.
+
 ## Fase 2 — Piloto en marcha
 - Conector TARDOC real con el servicio que use la clínica (Ärztekasse, MediData u otro).
-- Recordatorios por WhatsApp Business API y email; SMS solo como reserva. Solo con consentimiento.
 - Reserva online en la web de la clínica y en Google.
 - Bonos, suscripciones, tarjetas regalo y presupuestos.
 - Envío de anamnesis y consentimiento al paciente antes de la cita.
