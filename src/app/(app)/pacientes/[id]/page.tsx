@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
-import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, recordInjection, revokeConsent, signNote } from "@/modules/clinical";
+import type { PhotoKind } from "@prisma/client";
+import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { BusinessError } from "@/lib/errors";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
 import { usableLots } from "@/modules/inventory";
@@ -35,7 +37,7 @@ async function saveData(form: FormData) {
       sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), address: optStr(form, "address"),
       insurer: optStr(form, "insurer"), insuranceNumber: optStr(form, "insuranceNumber"), ahvNumber: optStr(form, "ahvNumber"),
       alerts: optStr(form, "alerts"),
-      marketingConsent: form.get("marketingConsent") === "on", photoConsent: form.get("photoConsent") === "on",
+      marketingConsent: form.get("marketingConsent") === "on"
     }),
   );
 }
@@ -82,6 +84,28 @@ async function consent(form: FormData) {
   );
 }
 
+const PHOTO_KIND: Record<PhotoKind, string> = { BEFORE: "Antes", AFTER: "Después", FOLLOW_UP: "Control" };
+
+async function photo(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("clinical.edit");
+  const id = str(form, "id");
+  await run(back(id), async () => {
+    const file = form.get("photo");
+    if (!(file instanceof File) || file.size === 0) throw new BusinessError("Elige o haz una foto");
+    await uploadPhoto(ctx, {
+      patientId: id, kind: str(form, "kind") as PhotoKind, zone: optStr(form, "zone"), note: optStr(form, "note"),
+      appointmentId: optStr(form, "appointmentId"), file: Buffer.from(await file.arrayBuffer()),
+    });
+  });
+}
+
+async function retract(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("clinical.edit");
+  await run(back(str(form, "id")), () => retractPhoto(ctx, str(form, "photoId"), str(form, "reason")));
+}
+
 async function revoke(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("consent.collect");
@@ -94,14 +118,17 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const p = await getPatient(ctx, id);
   const clinical = can(ctx.role, "clinical.view");
-  const [record, anamneses, lots, templates, appts, invoices] = await Promise.all([
+  const [record, anamneses, lots, templates, appts, invoices, photos] = await Promise.all([
     clinical ? getClinicalRecord(ctx, id) : null,
     clinical ? listAnamneses(ctx, id) : [],
     can(ctx.role, "injection.create") ? usableLots(ctx) : [],
     can(ctx.role, "consent.collect") ? listConsentTemplates(ctx) : [],
     listPatientAppointments(ctx, id),
     can(ctx.role, "billing.view") ? listPatientInvoices(ctx, id) : [],
+    clinical ? listPhotos(ctx, id) : [],
   ]);
+  const photoConsent = clinical ? await hasPhotoConsent(ctx, id) : false;
+  const photoZones = [...new Set(photos.map((ph) => ph.zone ?? "Sin zona"))];
   const todayAppts = appts.filter((a) => isoDay(a.startsAt) === isoDay(new Date()));
   const last = anamneses[0];
 
@@ -197,6 +224,48 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           </section>
         )}
 
+        {/* Fotos clínicas */}
+        {clinical && (
+          <section className="card xl:col-span-2">
+            <h2 className="h2">Fotos clínicas</h2>
+            {!photoConsent && <p data-testid="photo-consent-missing" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Sin consentimiento para fotos clínicas: la paciente tiene que firmar el consentimiento «fotos clínicas» en la tablet (sección Consentimientos).</p>}
+            {photoZones.map((zone) => (
+              <div key={zone} className="mb-4">
+                <div className="mb-1 text-xs font-medium uppercase tracking-wide text-stone-500">{zone}</div>
+                <div className="flex gap-3 overflow-x-auto pb-2">
+                  {photos.filter((ph) => (ph.zone ?? "Sin zona") === zone).sort((a, b) => a.takenAt.getTime() - b.takenAt.getTime()).map((ph) => (
+                    <figure key={ph.id} className="w-48 shrink-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <a href={`/fotos/${ph.id}`} target="_blank"><img src={`/fotos/${ph.id}`} alt={`${PHOTO_KIND[ph.kind]} ${zone}`} className="h-48 w-48 rounded-lg border border-stone-200 object-cover" loading="lazy" /></a>
+                      <figcaption className="mt-1 text-xs text-stone-600"><b>{PHOTO_KIND[ph.kind]}</b> · {fDate(ph.takenAt)}{ph.note ? ` · ${ph.note}` : ""}</figcaption>
+                      {can(ctx.role, "clinical.edit") && (
+                        <details className="text-xs text-stone-500"><summary className="cursor-pointer">Retirar</summary>
+                          <form action={retract} className="mt-1 flex gap-1"><input type="hidden" name="id" value={id} /><input type="hidden" name="photoId" value={ph.id} /><input name="reason" placeholder="Motivo" className="input py-0.5 text-xs" required /><button className="underline">OK</button></form>
+                        </details>
+                      )}
+                    </figure>
+                  ))}
+                </div>
+              </div>
+            ))}
+            {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
+            {can(ctx.role, "clinical.edit") && photoConsent && (
+              <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
+                <input type="hidden" name="id" value={id} />
+                <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" className="input md:col-span-2" required />
+                <select name="kind" className="input">{Object.entries(PHOTO_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
+                <input name="zone" placeholder="Zona (p. ej. labios)" className="input" />
+                <input name="note" placeholder="Nota" className="input" />
+                <select name="appointmentId" className="input">
+                  <option value="">Sin cita</option>
+                  {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
+                </select>
+                <button className="btn md:col-span-6">Guardar foto (se cifra y se le quitan los metadatos)</button>
+              </form>
+            )}
+          </section>
+        )}
+
         {/* Consentimientos */}
         <section className="card">
           <h2 className="h2">Consentimientos</h2>
@@ -267,7 +336,6 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
             {can(ctx.role, "clinical.edit") && <div className="md:col-span-2"><Field label="Alertas médicas" name="alerts" v={p.alerts} /></div>}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="marketingConsent" defaultChecked={p.marketingConsent} /> Acepta comunicaciones</label>
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="photoConsent" defaultChecked={p.photoConsent} /> Acepta uso de fotos</label>
             {can(ctx.role, "patient.edit") && <button className="btn md:col-span-2">Guardar datos</button>}
           </form>
         </section>

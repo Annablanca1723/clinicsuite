@@ -33,4 +33,4 @@ export function decrypt(stored: string): string {
 export const encryptOpt = (v?: string | null) => (v ? encrypt(v) : null);
 export const decryptOpt = (v?: string | null) => (v ? decrypt(v) : null);
 
-export const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
+export const sha256 = (s: string | Buffer) => createHash("sha256").update(s).digest("hex");
