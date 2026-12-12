@@ -18,6 +18,11 @@ export async function audit(
   });
 }
 
+/** Acción de sistema (script de operaciones, tarea programada): sin usuario, con el operador en el detalle. */
+export async function auditSystem(clinicId: string, action: string, entity: string, entityId: string | null, detail: Prisma.InputJsonValue) {
+  await db.auditLog.create({ data: { clinicId, userId: null, action, entity, entityId, detail } });
+}
+
 export async function listAudit(ctx: Ctx, actionPrefix?: string) {
   assertCan(ctx.role, "audit.view");
   const [logs, users] = await Promise.all([

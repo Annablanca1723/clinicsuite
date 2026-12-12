@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { copyFile, readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { db } from "@/lib/db";
-import { collectConsent, hasPhotoConsent, listPhotos, readPhoto, retractPhoto, revokeConsent, uploadPhoto } from "@/modules/clinical";
+import { collectConsent, destroyExpiredPhotos, hasPhotoConsent, listPhotos, listRetractedPhotos, readPhoto, retractPhoto, revokeConsent, uploadPhoto } from "@/modules/clinical";
 import { updatePatient } from "@/modules/patients";
 import type { Ctx } from "@/lib/context";
 import { exportPatientData } from "@/modules/privacy";
@@ -183,5 +183,66 @@ describe("fotos clínicas", () => {
     await retractPhoto(c.ctx.DOCTOR, ph.id, "Foto movida");
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "photo.retract", entityId: ph.id } });
     expect(log.detail).toMatchObject({ patientId: c.patient.id, reason: "Foto movida" });
+  });
+});
+
+describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
+  it("la exportación nLPD incluye las imágenes, también las retiradas, y lo registra", async () => {
+    const c = await makeClinic();
+    await signPhotoConsent(c);
+    const a = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "BEFORE", zone: "labios", file: await sampleJpeg() });
+    const b = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "AFTER", file: await sampleJpeg() });
+    await retractPhoto(c.ctx.DOCTOR, b.id, "Foto movida");
+    const exp = await exportPatientData(c.ctx.DOCTOR, c.patient.id);
+    expect(exp.photoFiles.map((p) => p.id)).toEqual([a.id, b.id]);
+    expect(exp.photoFiles[0].image).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    expect(exp.photoFiles[0].zone).toBe("labios");
+    expect(exp.photoFiles[1].retractedAt).not.toBeNull();
+    expect(await db.auditLog.count({ where: { action: "photo.export", entityId: c.patient.id } })).toBe(1);
+  });
+
+  it("las retiradas solo las consulta dirección o un médico, con motivo registrado", async () => {
+    const c = await makeClinic();
+    await signPhotoConsent(c);
+    const ph = await uploadPhoto(c.ctx.NURSE, { patientId: c.patient.id, kind: "BEFORE", file: await sampleJpeg() });
+    await retractPhoto(c.ctx.NURSE, ph.id, "Paciente equivocada");
+    await expect(listRetractedPhotos(c.ctx.NURSE, c.patient.id, "Solicitud de la paciente")).rejects.toThrow(/Solo dirección/);
+    await expect(listRetractedPhotos(c.ctx.OWNER, c.patient.id, "")).rejects.toThrow(/motivo/);
+    const list = await listRetractedPhotos(c.ctx.OWNER, c.patient.id, "Solicitud de la paciente");
+    expect(list).toHaveLength(1);
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "photo.view_retracted", entityId: c.patient.id } });
+    expect(log.detail).toMatchObject({ reason: "Solicitud de la paciente", photos: [ph.id] });
+    const other = await makeClinic();
+    await expect(listRetractedPhotos(other.ctx.OWNER, c.patient.id, "Solicitud de la paciente")).rejects.toThrow(/no encontrad/);
+  });
+
+  it("al acabar el plazo se destruyen los ficheros; con actividad reciente, no", async () => {
+    const old = await makeClinic();
+    await signPhotoConsent(old);
+    const ph = await uploadPhoto(old.ctx.DOCTOR, { patientId: old.patient.id, kind: "BEFORE", zone: "labios", file: await sampleJpeg() });
+    const longAgo = new Date(Date.now() - 21 * 365 * 86400_000);
+    await db.clinicalPhoto.update({ where: { id: ph.id }, data: { takenAt: longAgo } });
+    await db.consent.updateMany({ where: { patientId: old.patient.id }, data: { signedAt: longAgo } });
+
+    const recent = await makeClinic();
+    await signPhotoConsent(recent);
+    const keep = await uploadPhoto(recent.ctx.DOCTOR, { patientId: recent.patient.id, kind: "BEFORE", file: await sampleJpeg() });
+    await db.clinicalPhoto.update({ where: { id: keep.id }, data: { takenAt: longAgo } }); // foto antigua, pero consentimiento reciente
+
+    await expect(destroyExpiredPhotos(old.clinic.id, { retentionYears: 5, operator: "Operador", execute: true })).rejects.toThrow(/10 años/);
+    await expect(destroyExpiredPhotos(old.clinic.id, { retentionYears: 20, operator: "", execute: true })).rejects.toThrow(/quién/);
+    expect(await destroyExpiredPhotos(old.clinic.id, { retentionYears: 20, operator: "Operador", execute: false })).toEqual({ destroyed: 0, wouldDestroy: 1 });
+    expect(await destroyExpiredPhotos(recent.clinic.id, { retentionYears: 20, operator: "Operador", execute: true })).toEqual({ destroyed: 0, wouldDestroy: 0 });
+
+    const r = await destroyExpiredPhotos(old.clinic.id, { retentionYears: 20, operator: "Operador", execute: true });
+    expect(r.destroyed).toBe(1);
+    const row = await db.clinicalPhoto.findUniqueOrThrow({ where: { id: ph.id } });
+    expect(row.destroyedAt).not.toBeNull();
+    expect(row.zone).toBeNull();
+    expect(await filesIn(path.join(process.env.STORAGE_DIR!, old.clinic.id))).toHaveLength(0);
+    expect(await listPhotos(old.ctx.DOCTOR, old.patient.id)).toHaveLength(0);
+    expect((await exportPatientData(old.ctx.DOCTOR, old.patient.id)).photoFiles).toHaveLength(0);
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "photo.destroyed", entityId: ph.id } });
+    expect(log.detail).toMatchObject({ operator: "Operador", retentionYears: 20 });
   });
 });

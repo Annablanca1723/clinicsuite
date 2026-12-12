@@ -22,11 +22,13 @@ enum Role {
 }
 
 model Clinic {
-  id        String   @id @default(cuid())
-  name      String
-  canton    String   @default("ZH")
-  vatNumber String? // CHE-xxx.xxx.xxx MWST
-  createdAt DateTime @default(now())
+  id             String   @id @default(cuid())
+  name           String
+  canton         String   @default("ZH")
+  vatNumber      String? // CHE-xxx.xxx.xxx MWST
+  /// Años de conservación de la documentación clínica tras la última anotación (según cantón; FMH recomienda 20).
+  retentionYears Int      @default(20)
+  createdAt      DateTime @default(now())
 
   users            User[]
   patients         Patient[]
@@ -305,6 +307,7 @@ model ClinicalPhoto {
   uploadedById  String
   takenAt       DateTime     @default(now())
   deletedAt     DateTime? // retirada lógica (p. ej. foto equivocada); el fichero se conserva hasta fin de conservación
+  destroyedAt   DateTime? // fichero destruido al acabar el plazo de conservación (queda solo este rastro)
 
   @@index([patientId, takenAt])
 }

@@ -1,0 +1,71 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { requireCtx } from "@/lib/session";
+import { clearNotice, readNotice, setNotice } from "@/lib/auth";
+import { listRetractedPhotos } from "@/modules/clinical";
+import { BusinessError } from "@/lib/errors";
+import { run, str } from "@/lib/actions";
+import { fDate, fDateTime } from "@/lib/format";
+import { Flash } from "@/components/flash";
+
+// Fotos retiradas: no se muestran en la ficha, pero se conservan. Solo dirección o un médico las
+// consultan, indicando el motivo; la consulta y su motivo quedan en el registro de accesos.
+const PREFIX = "retiradas";
+
+async function open(form: FormData) {
+  "use server";
+  const { sessionId } = await requireCtx("clinical.view");
+  const id = str(form, "id");
+  const reason = str(form, "reason").trim();
+  await run(`/pacientes/${id}/fotos-retiradas`, async () => {
+    if (reason.length < 5) throw new BusinessError("Indica el motivo de la consulta");
+    await setNotice(sessionId, `${PREFIX}|${id}|${reason}`);
+  }, `/pacientes/${id}/fotos-retiradas`);
+}
+
+async function close(form: FormData) {
+  "use server";
+  const { sessionId } = await requireCtx("clinical.view");
+  await clearNotice(sessionId);
+  redirect(`/pacientes/${str(form, "id")}`);
+}
+
+export default async function RetractedPhotos({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
+  const { ctx, sessionId } = await requireCtx("clinical.view");
+  const { id } = await params;
+  const sp = await searchParams;
+  const notice = await readNotice(sessionId);
+  const [prefix, patientId, ...rest] = notice?.split("|") ?? [];
+  const reason = prefix === PREFIX && patientId === id ? rest.join("|") : null;
+  const photos = reason ? await listRetractedPhotos(ctx, id, reason) : null;
+
+  return (
+    <div className="space-y-4">
+      <Flash sp={sp} />
+      <Link href={`/pacientes/${id}`} className="text-sm underline">← Volver a la ficha</Link>
+      <h1 className="h1">Fotos retiradas</h1>
+      {!photos ? (
+        <form action={open} className="card max-w-lg space-y-2">
+          <p className="text-sm text-stone-600">Solo dirección o un médico. Indica para qué las consultas (p. ej. «solicitud de la paciente», «requerimiento judicial»). Quedará en el registro de accesos.</p>
+          <input type="hidden" name="id" value={id} />
+          <input name="reason" minLength={5} required placeholder="Motivo de la consulta" className="input" />
+          <button className="btn">Consultar</button>
+        </form>
+      ) : (
+        <>
+          <p className="text-sm text-stone-600">Motivo registrado: <b>{reason}</b>. {photos.length} foto(s).</p>
+          <div className="flex flex-wrap gap-3">
+            {photos.map((p) => (
+              <figure key={p.id} className="w-56">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={p.image} alt="Foto retirada" className="h-56 w-56 rounded-lg border border-stone-200 object-cover" />
+                <figcaption className="mt-1 text-xs text-stone-600">Tomada {fDate(p.takenAt)} · retirada {fDateTime(p.retractedAt)}{p.zone ? ` · ${p.zone}` : ""}{p.note ? ` · ${p.note}` : ""}</figcaption>
+              </figure>
+            ))}
+          </div>
+          <form action={close}><input type="hidden" name="id" value={id} /><button className="btn-secondary">Cerrar la consulta</button></form>
+        </>
+      )}
+    </div>
+  );
+}

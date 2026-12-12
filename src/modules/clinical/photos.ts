@@ -1,11 +1,12 @@
 import sharp from "sharp";
 import type { PhotoKind } from "@prisma/client";
 import { db } from "@/lib/db";
-import { audit } from "@/lib/audit";
+import { audit, auditSystem } from "@/lib/audit";
 import { decryptOpt, encryptOpt, sha256 } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { getDecrypted, newStorageKey, putEncrypted, removeBlob } from "@/lib/storage";
+import type { Role } from "@prisma/client";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
@@ -78,7 +79,7 @@ export async function uploadPhoto(
 export async function listPhotos(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
-  const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null }, orderBy: { takenAt: "desc" } });
+  const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null, destroyedAt: null }, orderBy: { takenAt: "desc" } });
   // La clave del almacén no sale del módulo.
   return rows.map((r) => ({
     id: r.id, kind: r.kind, zone: decryptOpt(r.zone), takenAt: r.takenAt, width: r.width, height: r.height,
@@ -89,18 +90,9 @@ export async function listPhotos(ctx: Ctx, patientId: string) {
 /** Devuelve la imagen descifrada para mostrarla; cada visualización queda en el registro de accesos. */
 export async function readPhoto(ctx: Ctx, photoId: string) {
   assertCan(ctx.role, "clinical.view");
-  const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
+  const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, destroyedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
-  let data: Buffer;
-  try {
-    data = await getDecrypted(p.storageKey);
-    if (sha256(data) !== p.sha256) throw new Error("huella distinta");
-  } catch (e) {
-    // Señal de manipulación o daño del almacén: queda registrado y se avisa en los registros del servidor.
-    await audit(ctx, "photo.integrity_failed", "ClinicalPhoto", p.id, { patientId: p.patientId });
-    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, e instanceof Error ? e.message : e);
-    throw new BusinessError("La foto no se puede mostrar: no supera la comprobación de integridad. Avisa a soporte.");
-  }
+  const data = await verifiedBytes(ctx, p);
   await audit(ctx, "photo.view", "ClinicalPhoto", p.id, { patientId: p.patientId });
   return { data, mime: p.mime };
 }
@@ -113,4 +105,95 @@ export async function retractPhoto(ctx: Ctx, photoId: string, reason: string) {
   if (!p) throw new NotFoundError("Foto");
   await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date() } });
   await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { reason, patientId: p.patientId });
+}
+
+/** Descifra y comprueba la huella. Un fallo es señal de manipulación o daño: se registra y se avisa. */
+async function verifiedBytes(ctx: Ctx, p: { id: string; patientId: string; storageKey: string; sha256: string }) {
+  try {
+    const data = await getDecrypted(p.storageKey);
+    if (sha256(data) !== p.sha256) throw new Error("huella distinta");
+    return data;
+  } catch (e) {
+    await audit(ctx, "photo.integrity_failed", "ClinicalPhoto", p.id, { patientId: p.patientId });
+    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, e instanceof Error ? e.message : e);
+    throw new BusinessError("La foto no se puede mostrar: no supera la comprobación de integridad. Avisa a soporte.");
+  }
+}
+
+const toDataUrl = (data: Buffer, mime: string) => `data:${mime};base64,${data.toString("base64")}`;
+
+/**
+ * Derecho de acceso (nLPD art. 25): las imágenes de la paciente, también las retiradas,
+ * para entregárselas junto con el resto de sus datos. Queda registrado.
+ */
+export async function exportPhotoFiles(ctx: Ctx, patientId: string) {
+  assertCan(ctx.role, "clinical.view");
+  await assertPatient(ctx, patientId);
+  const rows = await db.clinicalPhoto.findMany({ where: { patientId, destroyedAt: null }, orderBy: { takenAt: "asc" } });
+  const out = [];
+  for (const r of rows) {
+    out.push({
+      id: r.id, kind: r.kind, takenAt: r.takenAt, zone: decryptOpt(r.zone), retractedAt: r.deletedAt, sha256: r.sha256,
+      image: toDataUrl(await verifiedBytes(ctx, r), r.mime),
+    });
+  }
+  await audit(ctx, "photo.export", "Patient", patientId, { count: out.length });
+  return out;
+}
+
+/** Quién puede consultar fotos retiradas (deber de documentación: tribunal, paciente, autoridad). */
+const RETRACTED_VIEWERS: Role[] = ["OWNER", "DOCTOR"];
+
+/** Fotos retiradas de una paciente: solo dirección o médico, con motivo, y cada consulta queda registrada. */
+export async function listRetractedPhotos(ctx: Ctx, patientId: string, reason: string) {
+  if (!RETRACTED_VIEWERS.includes(ctx.role)) throw new BusinessError("Solo dirección o un médico pueden consultar fotos retiradas");
+  if (reason.trim().length < 5) throw new BusinessError("Indica el motivo de la consulta");
+  await assertPatient(ctx, patientId);
+  const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: { not: null }, destroyedAt: null }, orderBy: { takenAt: "asc" } });
+  await audit(ctx, "photo.view_retracted", "Patient", patientId, { reason: reason.trim(), photos: rows.map((r) => r.id) });
+  const out = [];
+  for (const r of rows) {
+    out.push({
+      id: r.id, kind: r.kind, takenAt: r.takenAt, retractedAt: r.deletedAt!, zone: decryptOpt(r.zone), note: decryptOpt(r.note),
+      image: toDataUrl(await verifiedBytes(ctx, r), r.mime),
+    });
+  }
+  return out;
+}
+
+/**
+ * Fin del plazo de conservación: destruye los ficheros de las pacientes sin ninguna anotación clínica
+ * (nota, inyección, foto o consentimiento) en los últimos `retentionYears` años. Deja solo el rastro
+ * (fecha de destrucción) y una entrada en el registro con el operador. Por defecto solo simula.
+ * Se ejecuta desde scripts/conservacion.ts, nunca desde la web.
+ */
+export async function destroyExpiredPhotos(
+  clinicId: string,
+  opts: { retentionYears: number; operator: string; execute: boolean; now?: Date },
+) {
+  if (opts.retentionYears < 10) throw new BusinessError("El plazo de conservación no puede ser inferior a 10 años");
+  if (opts.operator.trim().length < 3) throw new BusinessError("Indica quién ejecuta la destrucción");
+  const cutoff = new Date(opts.now ?? new Date());
+  cutoff.setFullYear(cutoff.getFullYear() - opts.retentionYears);
+  const recent = { gte: cutoff };
+  const candidates = await db.clinicalPhoto.findMany({
+    where: {
+      destroyedAt: null,
+      patient: {
+        clinicId,
+        notes: { none: { createdAt: recent } },
+        injections: { none: { createdAt: recent } },
+        photos: { none: { takenAt: recent } },
+        consents: { none: { signedAt: recent } },
+      },
+    },
+    select: { id: true, patientId: true, storageKey: true },
+  });
+  if (!opts.execute) return { destroyed: 0, wouldDestroy: candidates.length };
+  for (const c of candidates) {
+    await db.clinicalPhoto.update({ where: { id: c.id }, data: { destroyedAt: new Date(), zone: null, note: null } });
+    await removeBlob(c.storageKey);
+    await auditSystem(clinicId, "photo.destroyed", "ClinicalPhoto", c.id, { patientId: c.patientId, operator: opts.operator.trim(), retentionYears: opts.retentionYears });
+  }
+  return { destroyed: candidates.length, wouldDestroy: candidates.length };
 }

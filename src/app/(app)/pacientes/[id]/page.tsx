@@ -249,6 +249,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               </div>
             ))}
             {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
+            {(ctx.role === "OWNER" || ctx.role === "DOCTOR") && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
             {can(ctx.role, "clinical.edit") && photoConsent && (
               <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
                 <input type="hidden" name="id" value={id} />
