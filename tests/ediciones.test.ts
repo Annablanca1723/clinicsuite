@@ -8,6 +8,7 @@ import { collectConsent, createNote, recordInjection } from "@/modules/clinical"
 import { createInvoice } from "@/modules/billing";
 import { createProduct } from "@/modules/inventory";
 import { exportPatientData } from "@/modules/privacy";
+import { bootstrapOwner } from "@/lib/bootstrap";
 import { makeBeautyClinic, makeClinic } from "./helpers";
 
 describe("ediciones: la estética (BEAUTY) no tiene nada médico", () => {
@@ -93,5 +94,16 @@ describe("ediciones: la estética (BEAUTY) no tiene nada médico", () => {
     expect(exp).not.toHaveProperty("anamneses");
     expect(exp).not.toHaveProperty("photoFiles");
     expect(exp).not.toHaveProperty("notes");
+  });
+
+  it("en producción no se da de alta un instituto hasta que exista el borrado de datos de clientas (candado M1)", async () => {
+    const env = process.env as Record<string, string | undefined>;
+    const prev = env.NODE_ENV;
+    env.NODE_ENV = "production";
+    try {
+      await expect(bootstrapOwner({ clinicName: "Instituto X", canton: "ZH", name: "Ana Pérez", email: `ana-${Date.now()}@test.ch`, operator: "Operador", edition: "estetica" })).rejects.toThrow(/borrado de datos de clientas/);
+    } finally {
+      env.NODE_ENV = prev;
+    }
   });
 });

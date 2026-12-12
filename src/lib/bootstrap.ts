@@ -24,6 +24,11 @@ const initialPassword = () => readableCode(4);
 
 export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
   const d = bootstrapInput.parse(input);
+  // Candado: en producción no se da de alta ningún instituto (edición estética) hasta que exista el borrado
+  // de datos de clientas (art. 6.4 nLPD; revisión PR 9, M1). Quitarlo es parte de la PR que lo construya.
+  if (d.edition === "estetica" && process.env.NODE_ENV === "production") {
+    throw new BusinessError("La edición estética aún no admite clientas reales: falta el borrado de datos de clientas (ver CUMPLIMIENTO.md, sección 0)");
+  }
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email ya tiene cuenta. Usa --reemitir.");
   const password = initialPassword();
   const passwordHash = await hashPassword(password, [d.email, d.name]);
