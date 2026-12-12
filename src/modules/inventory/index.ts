@@ -9,4 +9,5 @@ export {
   adjustLot,
   consumeForInjection,
   lotRecall,
+  lotProductId,
 } from "./service";

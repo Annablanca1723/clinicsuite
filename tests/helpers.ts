@@ -58,3 +58,11 @@ export async function makeBeautyClinic() {
   const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Sara", lastName: "Keller" } });
   return { clinic, ctx, room, services: { facial }, product, patient };
 }
+
+export const SIGNATURE = "data:image/png;base64,AAAA";
+
+/** La paciente firma en la tablet el consentimiento de tratamiento que cubre el inyectable de la clínica de prueba. */
+export async function signTreatmentConsent(c: Awaited<ReturnType<typeof makeClinic>>) {
+  const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "Toxina botulínica", body: "Riesgos..." } });
+  return db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "Laura Meier", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id } });
+}

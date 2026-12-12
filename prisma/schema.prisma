@@ -163,16 +163,19 @@ enum ConsentKind {
 }
 
 model ConsentTemplate {
-  id        String      @id @default(cuid())
-  clinicId  String
-  clinic    Clinic      @relation(fields: [clinicId], references: [id])
-  kind      ConsentKind @default(TREATMENT)
-  title     String
-  body      String
-  version   Int         @default(1)
-  active    Boolean     @default(true)
-  createdAt DateTime    @default(now())
-  consents  Consent[]
+  id         String      @id @default(cuid())
+  clinicId   String
+  clinic     Clinic      @relation(fields: [clinicId], references: [id])
+  kind       ConsentKind @default(TREATMENT)
+  /// Productos inyectables que cubre (p. ej. toxina, ácido hialurónico). Sin un consentimiento firmado y
+  /// vigente de una plantilla que cubra el producto, no se puede registrar la inyección.
+  productIds String[]    @default([])
+  title      String
+  body       String
+  version    Int         @default(1)
+  active     Boolean     @default(true)
+  createdAt  DateTime    @default(now())
+  consents   Consent[]
 }
 
 // Consentimiento firmado: guarda una copia del texto y su huella (sha256),

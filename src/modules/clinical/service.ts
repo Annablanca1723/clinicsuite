@@ -6,9 +6,9 @@ import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
-import { assertPatient } from "@/modules/patients";
+import { assertPatient, clinicalWarnings } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
-import { consumeForInjection } from "@/modules/inventory";
+import { consumeForInjection, lotProductId } from "@/modules/inventory";
 
 // ---------- Historia clínica ----------
 
@@ -88,9 +88,9 @@ export async function collectConsent(
   const t = await db.consentTemplate.findFirst({ where: { id: input.templateId, clinicId: ctx.clinicId, active: true } });
   if (!t) throw new NotFoundError("Plantilla de consentimiento");
   if (!input.signedByName.trim()) throw new BusinessError("Falta el nombre de quien firma");
-  // Las fotos clínicas necesitan prueba de la firma: trazo en la tablet (o, más adelante, el papel escaneado).
-  if (t.kind === "PHOTOS" && !input.signatureData?.startsWith("data:image/")) {
-    throw new BusinessError("El consentimiento de fotos necesita la firma de la paciente en la tablet");
+  // Todo consentimiento necesita prueba de la firma: trazo de la paciente en la tablet (también lo exige la base de datos).
+  if (!input.signatureData?.startsWith("data:image/")) {
+    throw new BusinessError("Falta la firma de la paciente en la tablet");
   }
   const text = `${t.title} (v${t.version})\n\n${t.body}`;
   const c = await db.consent.create({
@@ -120,10 +120,21 @@ export async function revokeConsent(ctx: Ctx, consentId: string) {
 
 export async function recordInjection(
   ctx: Ctx,
-  input: { patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null },
+  input: { patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null; warningsReviewed?: boolean },
 ) {
   assertCan(ctx, "injection.create");
   await assertPatient(ctx, input.patientId);
+  // Seguridad clínica: consentimiento firmado y vigente que cubra este producto, y avisos revisados.
+  const productId = await lotProductId(ctx, input.lotId);
+  const consent = await db.consent.findFirst({
+    where: { patientId: input.patientId, revokedAt: null, signatureData: { not: null }, template: { clinicId: ctx.clinicId, kind: "TREATMENT", productIds: { has: productId } } },
+    select: { id: true },
+  });
+  if (!consent) throw new BusinessError("Falta el consentimiento firmado de la paciente para este producto");
+  const warnings = await clinicalWarnings(ctx, input.patientId);
+  if (warnings.length && !input.warningsReviewed) {
+    throw new BusinessError("Revisa las alergias y la medicación de la paciente y marca que las has revisado");
+  }
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);
@@ -146,7 +157,9 @@ export async function recordInjection(
       injectionId: inj.id, patientId: input.patientId, lotId: input.lotId, quantity: qty.toString(),
     });
     // Solo identificadores: qué producto recibió qué paciente es un dato de salud y ya está en la historia.
-    await audit(ctx, "injection.create", "InjectionRecord", inj.id, { patientId: input.patientId, lotId: input.lotId }, tx);
+    await audit(ctx, "injection.create", "InjectionRecord", inj.id, {
+      patientId: input.patientId, lotId: input.lotId, consentId: consent.id, warningsReviewed: warnings.length > 0,
+    }, tx);
     return inj;
   }).catch((e) => {
     // Lote inexistente u otra clínica: la FK falla antes de llegar a stock.

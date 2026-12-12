@@ -132,3 +132,33 @@ export async function patientsWithActivitySince(clinicId: string, since: Date): 
   const rows = await db.anamnesis.findMany({ where: { patient: { clinicId }, createdAt: { gte: since } }, select: { patientId: true }, distinct: ["patientId"] });
   return rows.map((r) => r.patientId);
 }
+
+/** Preguntas de la anamnesis que deben verse antes de inyectar. */
+const WARNING_KEYS: Record<string, string> = {
+  alergias: "Alergias", anticoagulantes: "Anticoagulantes", medicacion: "Medicación", embarazo: "Embarazo o lactancia",
+  autoinmunes: "Enfermedades autoinmunes o neuromusculares",
+};
+
+/**
+ * Avisos clínicos de la paciente en un solo sitio: la alerta de la ficha y las respuestas relevantes de la
+ * última anamnesis. Solo para personal clínico (se muestran al inyectar).
+ */
+export async function clinicalWarnings(ctx: Ctx, patientId: string): Promise<string[]> {
+  assertCan(ctx, "clinical.view");
+  const [p, last] = await Promise.all([
+    db.patient.findFirst({ where: { id: patientId, clinicId: ctx.clinicId }, select: { alerts: true } }),
+    db.anamnesis.findFirst({ where: { patientId, patient: { clinicId: ctx.clinicId } }, orderBy: { version: "desc" } }),
+  ]);
+  if (!p) throw new NotFoundError("Paciente");
+  const out: string[] = [];
+  const alerts = decryptOpt(p.alerts)?.trim();
+  if (alerts) out.push(`Alerta: ${alerts}`);
+  if (last) {
+    const data = JSON.parse(decrypt(last.data)) as Record<string, unknown>;
+    for (const [k, label] of Object.entries(WARNING_KEYS)) {
+      const v = String(data[k] ?? "").trim();
+      if (v && !/^(no|ninguna?|-)$/i.test(v)) out.push(`${label}: ${v}`);
+    }
+  }
+  return out;
+}

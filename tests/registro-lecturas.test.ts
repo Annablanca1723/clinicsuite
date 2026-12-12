@@ -7,11 +7,12 @@ import { listInvoices, listPatientInvoices } from "@/modules/billing";
 import { listPhotos, recordInjection } from "@/modules/clinical";
 import { lotRecall } from "@/modules/inventory";
 import { listAudit } from "@/lib/audit";
-import { makeClinic } from "./helpers";
+import { makeClinic, signTreatmentConsent } from "./helpers";
 
 describe("registro de lecturas", () => {
   it("cada consulta de datos de pacientes deja rastro, sin guardar lo que se buscó", async () => {
     const c = await makeClinic();
+    await signTreatmentConsent(c);
     await listPatients(c.ctx.RECEPTION, "Meier");
     await listAppointments(c.ctx.RECEPTION, new Date(), new Date(Date.now() + 86400_000));
     await listPatientAppointments(c.ctx.RECEPTION, c.patient.id);
@@ -32,6 +33,7 @@ describe("registro de lecturas", () => {
 
   it("la retirada de lote registra qué pacientes se vieron, y consultar el registro también queda registrado", async () => {
     const c = await makeClinic();
+    await signTreatmentConsent(c);
     await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 2 });
     await lotRecall(c.ctx.DOCTOR, c.lot.id);
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "lot.recall_view", entityId: c.lot.id } });

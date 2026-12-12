@@ -155,3 +155,10 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
     injections: lot.injections.map((i) => ({ ...i, zone: decrypt(i.zone) })),
   };
 }
+
+/** Producto de un lote de la clínica (para comprobar qué consentimiento lo cubre antes de inyectar). */
+export async function lotProductId(ctx: Ctx, lotId: string) {
+  const lot = await db.lot.findFirst({ where: { id: lotId, product: { clinicId: ctx.clinicId } }, select: { productId: true } });
+  if (!lot) throw new NotFoundError("Lote");
+  return lot.productId;
+}

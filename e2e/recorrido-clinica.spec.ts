@@ -141,7 +141,9 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   // Sin consentimiento de fotos firmado no se pueden subir fotos.
   await expect(page.getByTestId("photo-consent-missing")).toBeVisible();
   await expect(page.locator("input[name=photo]")).toHaveCount(0);
-  await page.selectOption("select[name=templateId]", { label: "Uso de fotografías clínicas (v1)" });
+  // El texto entero del consentimiento está a la vista antes de firmar.
+  await page.click("a:has-text('Uso de fotografías clínicas')");
+  await expect(page.getByTestId("consent-text")).toContainText("Autorizo la toma de fotografías");
   await signOnCanvas(page);
   await submit(page, "Registrar consentimiento firmado");
   await expect(page.getByTestId("photo-consent-missing")).toHaveCount(0);
@@ -176,10 +178,25 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await Promise.all([page.waitForURL(fichaUrl), page.click("button:has-text('Cerrar la consulta')")]);
 
   // El lote de toxina que más tarde caduca tiene existencias de sobra para la prueba.
-  const lotOption = page.locator("select[name=lotId] option", { hasText: "C4610B" });
-  await page.selectOption("select[name=lotId]", (await lotOption.getAttribute("value"))!);
-  await page.fill("form:has(select[name=lotId]) input[name=zone]", "glabela");
-  await page.fill("input[name=quantity]", "20");
+  const fillInjection = async () => {
+    const lotOption = page.locator("select[name=lotId] option", { hasText: "C4610B" });
+    await page.selectOption("select[name=lotId]", (await lotOption.getAttribute("value"))!);
+    await page.fill("form:has(select[name=lotId]) input[name=zone]", "glabela");
+    await page.fill("input[name=quantity]", "20");
+  };
+  // Sin consentimiento firmado para la toxina, no se puede inyectar.
+  await page.check("input[name=warningsReviewed]");
+  await fillInjection();
+  expect(await submitResult(page, "Registrar punto de inyección")).toMatch(/Falta el consentimiento/);
+  await page.click("a:has-text('Tratamiento con toxina botulínica')");
+  await expect(page.getByTestId("consent-text")).toContainText("ptosis");
+  await signOnCanvas(page);
+  await submit(page, "Registrar consentimiento firmado");
+  await expect(page.locator("li", { hasText: "Tratamiento con toxina botulínica" }).locator("text=con firma")).toBeVisible();
+  // Tiene alergia a la lidocaína: el aviso aparece y hay que marcar que se ha revisado.
+  await expect(page.getByTestId("injection-warnings")).toContainText("lidocaína");
+  await page.check("input[name=warningsReviewed]");
+  await fillInjection();
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();
 
@@ -195,11 +212,6 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await page.click("a:has-text('C4521A')");
   await expect(page.locator("h2", { hasText: "Pacientes tratados con este lote" })).toBeVisible();
   await page.goto(fichaUrl);
-
-  await page.selectOption("select[name=templateId]", { label: "Tratamiento con toxina botulínica (v1)" });
-  await signOnCanvas(page);
-  await submit(page, "Registrar consentimiento firmado");
-  await expect(page.locator("li", { hasText: "Tratamiento con toxina botulínica" }).locator("text=con firma")).toBeVisible();
 
   await page.fill("textarea[name=body]", "Sin incidencias.");
   await submit(page, "Guardar nota");

@@ -5,7 +5,7 @@ import { completeAppointment, createAppointment } from "@/modules/scheduling";
 import { collectConsent, createNote, getClinicalRecord, recordInjection, signNote, updateNote } from "@/modules/clinical";
 import { adjustLot, lotRecall, receiveLot } from "@/modules/inventory";
 import { addLine, cancelInvoice, createInvoice, invoiceForAppointment, issueInvoice, registerPayment } from "@/modules/billing";
-import { makeClinic } from "./helpers";
+import { makeClinic, SIGNATURE, signTreatmentConsent } from "./helpers";
 
 const at = (h: number, m = 0) => {
   const d = new Date(Date.now() + 86400_000);
@@ -78,8 +78,8 @@ describe("agenda", () => {
 describe("cita completa: inyectable con lote, nota, consentimiento y factura", () => {
   it("descuenta el lote, permite la retirada y factura", async () => {
     const c = await makeClinic();
-    const tpl = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, title: "Toxina botulínica", body: "Riesgos..." } });
-    await collectConsent(c.ctx.NURSE, { patientId: c.patient.id, templateId: tpl.id, signedByName: "Laura Meier" });
+    const tpl = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "Toxina botulínica", body: "Riesgos..." } });
+    await collectConsent(c.ctx.NURSE, { patientId: c.patient.id, templateId: tpl.id, signedByName: "Laura Meier", signatureData: SIGNATURE });
 
     const appt = await createAppointment(c.ctx.RECEPTION, {
       patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: c.services.botox.id, startsAt: at(9),
@@ -125,6 +125,7 @@ describe("cita completa: inyectable con lote, nota, consentimiento y factura", (
 
   it("no deja inyectar de un lote caducado y registra entradas y ajustes", async () => {
     const c = await makeClinic();
+    await signTreatmentConsent(c);
     const old = await db.lot.create({
       data: { productId: c.product.id, lotNumber: "OLD", expiresAt: new Date(Date.now() - 86400_000), quantity: 50 },
     });
