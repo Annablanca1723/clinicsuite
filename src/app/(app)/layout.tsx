@@ -13,6 +13,7 @@ const NAV: { href: string; label: string; perm: Permission }[] = [
   { href: "/stock", label: "Stock y lotes", perm: "stock.view" },
   { href: "/caja", label: "Caja y facturas", perm: "billing.view" },
   { href: "/auditoria", label: "Registro de accesos", perm: "audit.view" },
+  { href: "/ajustes/usuarios", label: "Usuarios", perm: "settings.edit" },
 ];
 
 async function doLogout() {
@@ -25,7 +26,8 @@ async function doLogout() {
 }
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const { user } = await requireCtx();
+  // Las páginas exigen además el cambio de contraseña pendiente; el marco no, para poder mostrar /cuenta.
+  const { user } = await requireCtx(undefined, { allowPasswordChangePending: true });
   return (
     <div className="flex min-h-screen">
       <aside className="no-print flex w-56 shrink-0 flex-col border-r border-stone-200 bg-white">
@@ -40,6 +42,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         <div className="border-t border-stone-200 p-4 text-sm">
           <div className="font-medium">{user.name}</div>
           <div className="text-xs text-stone-500">{ROLE_LABEL[user.role]}</div>
+          <Link href="/cuenta" className="mt-1 block text-xs text-stone-500 underline hover:text-stone-800">Mi cuenta</Link>
           <form action={doLogout} className="mt-2">
             <button className="text-xs text-stone-500 underline hover:text-stone-800">Cerrar sesión</button>
           </form>

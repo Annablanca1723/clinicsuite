@@ -18,7 +18,11 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
   transacción todo-o-nada, recorrido e2e en navegador y comprobación de salud (ver docs/ARQUITECTURA.md).
 
 ## Fase 1b — Listo para datos reales (antes del piloto)
-- Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.
+- ✅ Doble factor obligatorio (TOTP) y gestión de usuarios desde la propia aplicación.
+- Cumplimiento legal: cerrar los pendientes de [CUMPLIMIENTO.md](CUMPLIMIENTO.md) (DSFA, contratos,
+  textos para pacientes, conservación por cantón, procedimiento de incidentes).
+- Cada paso que pueda comprometer seguridad, datos, cumplimiento o estabilidad pasa por una revisión
+  de especialista antes de integrarse.
 - Alojamiento en Suiza (p. ej. Exoscale o Infomaniak), base de datos cifrada, copias en otro centro suizo,
   clave clínica en gestor de claves.
 - Fotos clínicas (antes/después) en almacenamiento cifrado, visibles solo para personal médico.
@@ -37,6 +41,8 @@ TARDOC. Plan único todo incluido (~299 CHF/mes, fundador 249). Sin hardware ni 
   - Plan de contingencia: si se cae internet en la clínica, la agenda del día y las alertas médicas
     se pueden consultar en un resumen imprimible/descargado cada mañana.
   - Prueba de carga antes del piloto y ensayo de caída (apagar un servidor y comprobar que no se nota).
+  - En el balanceador: límite de peticiones por IP al inicio de sesión, `TRUSTED_PROXY_HOPS` según los
+    proxies reales y alerta si se repite `auth.login_blocked` (bloqueos de cuentas por terceros).
 - Revisión con especialistas: nLPD, secreto médico, conservación por cantón, contrato de tratamiento
   de datos, y consulta Swissmedic sobre producto sanitario.
 
