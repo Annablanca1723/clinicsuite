@@ -11,7 +11,8 @@
     "test": "TZ=Europe/Zurich vitest run",
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "alta:direccion": "tsx scripts/alta-direccion.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

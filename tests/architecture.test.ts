@@ -122,6 +122,23 @@ describe("arquitectura modular", () => {
     expect(bad).toEqual([]);
   });
 
+  it("cada acción de servidor de las pantallas internas exige sesión (requireCtx)", () => {
+    // Única excepción: cerrar sesión, que tiene que funcionar aunque la sesión ya no sea válida.
+    const EXEMPT = ["doLogout"];
+    const bad: string[] = [];
+    for (const f of all.filter((f) => rel(f).startsWith("app/(app)/"))) {
+      const src = readFileSync(f, "utf8");
+      // Cuerpo de cada función con "use server": desde su declaración hasta la siguiente función de primer nivel.
+      const fns = [...src.matchAll(/^(?:export\s+)?async function (\w+)\([^)]*\)[^{]*\{\s*["']use server["'];([\s\S]*?)(?=^(?:export\s+(?:default\s+)?)?(?:async\s+)?function |(?![\s\S]))/gm)];
+      for (const [, name, body] of fns) {
+        if (!EXEMPT.includes(name) && !/\brequireCtx\(/.test(body)) bad.push(`${rel(f)}: ${name}`);
+      }
+      const declared = (src.match(/["']use server["']/g) ?? []).length;
+      if (declared !== fns.length) bad.push(`${rel(f)}: acción de servidor con un formato que la prueba no reconoce`);
+    }
+    expect(bad).toEqual([]);
+  });
+
   it("la sesión pendiente (currentSession) solo se usa en las páginas de inicio de sesión", () => {
     const bad = all
       .filter((f) => /\bcurrentSession\b/.test(readFileSync(f, "utf8")))

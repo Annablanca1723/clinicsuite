@@ -8,6 +8,8 @@ import {
 } from "@/lib/auth";
 import { codeAt, currentStep, generateSecret } from "@/lib/totp";
 import { changeOwnPassword, createUser, resetUserMfa, setUserActive, setUserRole } from "@/lib/users";
+import { bootstrapOwner, reissueAccess } from "@/lib/bootstrap";
+import { purgeExpiredThrottles, reserveAttempt } from "@/lib/throttle";
 import { makeClinic } from "./helpers";
 
 const PW = "contraseña-de-prueba-larga";
@@ -169,7 +171,11 @@ describe("doble factor", () => {
     await expect(verifyMfa(t2, first)).rejects.toThrow(/incorrecto/); // ya usado
     expect(await remainingRecoveryCodes(u.id)).toBe(9);
 
-    await regenerateRecoveryCodes({ userId: u.id, clinicId: c.clinic.id, role: u.role }, sid);
+    const uctx = { userId: u.id, clinicId: c.clinic.id, role: u.role };
+    // Sin la contraseña no se generan códigos nuevos (sesión desatendida).
+    await expect(regenerateRecoveryCodes(uctx, sid, "no-es-la-mia")).rejects.toThrow(/no es correcta/);
+    expect(await remainingRecoveryCodes(u.id)).toBe(9);
+    await regenerateRecoveryCodes(uctx, sid, PW);
     expect(await remainingRecoveryCodes(u.id)).toBe(10);
     const t3 = (await login(u.email, PW)).token;
     await expect(verifyMfa(t3, second)).rejects.toThrow(/incorrecto/); // los antiguos quedan anulados
@@ -248,5 +254,54 @@ describe("gestión de usuarios", () => {
     const full = await fullLogin(u.email, secret);
     await setUserRole(c.ctx.OWNER, u.id, "RECEPTION");
     expect(await sessionFromToken(full)).toBeNull();
+  });
+});
+
+describe("alta de la primera persona de dirección (script de operaciones)", () => {
+  it("crea clínica y dirección con contraseña inicial y código de activación, y lo registra", async () => {
+    const email = `owner-${Date.now()}@test.ch`;
+    await expect(bootstrapOwner({ clinicName: "Clínica X", canton: "ZH", name: "Dra. Primera", email, operator: "" })).rejects.toThrow();
+    const r = await bootstrapOwner({ clinicName: "Clínica X", canton: "zh", name: "Dra. Primera", email, operator: "Operador Test" });
+    const log = await db.auditLog.findFirstOrThrow({ where: { entityId: r.userId, action: "ops.owner_bootstrap" } });
+    expect(log.detail).toEqual({ operator: "Operador Test" });
+
+    const { token, needsEnrollment } = await login(email, r.initialPassword);
+    expect(needsEnrollment).toBe(true);
+    const { secret } = await startEnrollment(token);
+    const full = await confirmEnrollment(token, r.activationCode, codeAt(secret, currentStep()));
+    const s = (await sessionFromToken(full))!;
+    expect(s.user.role).toBe("OWNER");
+    expect(s.user.mustChangePassword).toBe(true);
+    await expect(bootstrapOwner({ clinicName: "Otra", canton: "ZH", name: "Dra. Primera", email, operator: "Operador Test" })).rejects.toThrow(/ya tiene cuenta/);
+  });
+
+  it("reemitir acceso solo si no hay otra dirección que pueda hacerlo desde la aplicación", async () => {
+    const c = await makeClinic();
+    const secret = generateSecret();
+    const u = await userWithMfa(c.clinic.id, secret, { role: "OWNER" });
+    await expect(reissueAccess(u.email, "Operador Test")).rejects.toThrow(/otra persona de dirección/);
+    // Nunca para cuentas que no son de dirección, haya o no dirección activa.
+    await expect(reissueAccess((await db.user.findUniqueOrThrow({ where: { id: c.users.NURSE.id } })).email, "Operador Test")).rejects.toThrow(/Solo se reemite/);
+    await db.user.update({ where: { id: c.users.OWNER.id }, data: { active: false } });
+    const full = await fullLogin(u.email, secret);
+    await expect(reissueAccess((await db.user.findUniqueOrThrow({ where: { id: c.users.NURSE.id } })).email, "Operador Test")).rejects.toThrow(/Solo se reemite/);
+    const r = await reissueAccess(u.email, "Operador Test");
+    expect(await sessionFromToken(full)).toBeNull();
+    await expect(login(u.email, PW)).rejects.toThrow(/incorrectos/);
+    expect((await login(u.email, r.initialPassword)).needsEnrollment).toBe(true);
+    expect(await db.auditLog.count({ where: { entityId: u.id, action: "ops.access_reissued" } })).toBe(1);
+  });
+});
+
+describe("limpieza de intentos", () => {
+  it("borra las ventanas caducadas y conserva las vigentes", async () => {
+    const old = `prueba-vieja-${Date.now()}`;
+    const fresh = `prueba-nueva-${Date.now()}`;
+    await reserveAttempt(old);
+    await reserveAttempt(fresh);
+    await db.authThrottle.update({ where: { key: old }, data: { windowStart: new Date(Date.now() - 16 * 60_000) } });
+    await purgeExpiredThrottles();
+    expect(await db.authThrottle.findUnique({ where: { key: old } })).toBeNull();
+    expect(await db.authThrottle.findUnique({ where: { key: fresh } })).not.toBeNull();
   });
 });
