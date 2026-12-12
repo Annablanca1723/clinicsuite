@@ -156,3 +156,13 @@ export async function completeAppointment(ctx: Ctx, id: string) {
     return done;
   });
 }
+
+/** Para el fin de conservación: pacientes con una cita (en cualquier estado) creada o fechada desde `since`. */
+export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
+  const rows = await db.appointment.findMany({
+    where: { clinicId, OR: [{ startsAt: { gte: since } }, { createdAt: { gte: since } }] },
+    select: { patientId: true },
+    distinct: ["patientId"],
+  });
+  return rows.map((r) => r.patientId);
+}

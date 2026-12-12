@@ -119,3 +119,9 @@ export async function assertPatient(ctx: Ctx, patientId: string) {
   if (!p) throw new NotFoundError("Paciente");
   return p;
 }
+
+/** Para el fin de conservación: pacientes con una anamnesis registrada desde `since`. Sin usuario (uso de sistema). */
+export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
+  const rows = await db.anamnesis.findMany({ where: { patient: { clinicId }, createdAt: { gte: since } }, select: { patientId: true }, distinct: ["patientId"] });
+  return rows.map((r) => r.patientId);
+}

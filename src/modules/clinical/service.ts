@@ -163,12 +163,13 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
     db.clinicalNote.findMany({ where: { patientId } }),
     db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
-    db.clinicalPhoto.findMany({ where: { patientId } }),
+    // Una foto retirada por ser de OTRA paciente no es dato de esta: ni imagen, ni zona, ni fecha, ni huella.
+    db.clinicalPhoto.findMany({ where: { patientId, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] } }),
   ]);
   await audit(ctx, "clinical.export", "Patient", patientId);
   return {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
-    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt })),
+    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt, retractReason: p.retractReason, destroyedAt: p.destroyedAt })),
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({

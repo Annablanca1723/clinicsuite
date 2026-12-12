@@ -81,6 +81,20 @@ Ambas acciones quedan en el registro de accesos de la clínica con el nombre del
 `--reemitir` solo funciona con cuentas de dirección y solo si no queda otra persona de dirección activa;
 cualquier otro caso se resuelve desde la aplicación.
 
+## Fin del plazo de conservación de fotos (operaciones)
+
+Una vez al mes, en el servidor:
+
+```bash
+npm run conservacion -- --operador "Quien lo ejecuta"            # revisión: no destruye nada
+npm run conservacion -- --operador "…" --clinica <id> --confirmar <huella>
+```
+
+La primera orden lista, por clínica, las pacientes y fotos sin ninguna actividad en los últimos
+`retentionYears` años (mínimo 20) y sin bloqueo legal, y una huella. Revisa la lista; la segunda orden
+destruye exactamente esa lista (si ha cambiado algo, la huella no coincide y no hace nada). Solo se
+destruyen imágenes; las copias de seguridad las conservan hasta que caducan (ver docs/CUMPLIMIENTO.md).
+
 ## Estructura
 
 ```

@@ -1,5 +1,5 @@
 // Módulo CLÍNICO — punto de entrada público.
-// Tablas propias: ClinicalNote, Consent, ConsentTemplate, InjectionRecord, ClinicalPhoto.
+// Tablas propias: ClinicalNote, Consent, ConsentTemplate, InjectionRecord, ClinicalPhoto, ClinicalHold.
 // Publica: injection.recorded.
 export {
   getClinicalRecord,
@@ -12,4 +12,24 @@ export {
   recordInjection,
   exportClinical,
 } from "./service";
-export { MAX_PHOTO_BYTES, hasPhotoConsent, uploadPhoto, listPhotos, readPhoto, retractPhoto } from "./photos";
+export {
+  MAX_PHOTO_BYTES,
+  RETRACT_REASONS,
+  RETRACTED_ACCESS_REASONS,
+  exportPhotoFiles,
+  hasPhotoConsent,
+  listRetractedPhotos,
+  assertRetractedViewer,
+  uploadPhoto,
+  listPhotos,
+  readPhoto,
+  retractPhoto,
+  placeLegalHold,
+  activeLegalHold,
+  releaseLegalHold,
+  patientsWithClinicalActivitySince,
+  photosEligibleForDestruction,
+  destroyPhotos,
+  retryBlobRemoval,
+} from "./photos";
+export type { RetractReason, RetractedAccessReason } from "./photos";
