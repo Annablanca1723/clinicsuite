@@ -45,7 +45,7 @@ Cada clínica tiene una edición (`Clinic.edition`), y con ella se decide qué m
 | Roles | dirección, médico, enfermería, esteticista, recepción | dirección, esteticista/estilista, recepción |
 | Datos de salud | sí: historia, anamnesis, inyecciones, fotos, consentimientos, alertas, AVS y caja | **ninguno** |
 | Facturación | privada con IVA + TARDOC | privada con IVA |
-| Conservación mínima | 20 años (art. 128a CO) | 10 años (art. 958f CO) |
+| Conservación mínima | 20 años por prudencia (prescripción del art. 128a CO; el mínimo legal lo fija el cantón, a menudo 10) | 10 años (art. 958f CO) |
 
 Cómo se impone, en tres capas:
 1. **Permisos** (`src/lib/rbac.ts`). `can(ctx, permiso)` exige que el permiso lo tengan a la vez el rol y la edición. Toda función de negocio ya llama a `assertCan`, así que un módulo médico no responde en una clínica estética aunque alguien llame directamente a la acción.
