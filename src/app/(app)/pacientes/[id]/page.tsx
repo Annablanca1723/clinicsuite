@@ -9,7 +9,7 @@ import { listActiveDoctors } from "@/lib/users";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
 import { usableLots } from "@/modules/inventory";
-import { can } from "@/lib/rbac";
+import { can, isPhysician } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { chf } from "@/lib/money";
 import { fDate, fDateTime, isoDay, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
@@ -210,7 +210,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 </select>
                 <input name="zone" placeholder="Zona" className="input" required />
                 <input name="quantity" placeholder="Dosis" inputMode="decimal" className="input" required />
-                {ctx.role !== "DOCTOR" && (
+                {!isPhysician(ctx) && (
                   <select name="supervisingDoctorId" className="input md:col-span-2" required aria-label="Médico responsable">
                     <option value="">Médico responsable (delegación)…</option>
                     {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -288,7 +288,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               </div>
             ))}
             {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
-            {(ctx.role === "OWNER" || ctx.role === "DOCTOR") && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
+            {isPhysician(ctx) && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
             {can(ctx, "clinical.edit") && photoConsent && (
               <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
                 <input type="hidden" name="id" value={id} />
@@ -341,7 +341,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   {/* El texto entero, a la vista, antes de firmar. */}
                   <div data-testid="consent-text" className="whitespace-pre-wrap rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm"><b>{toSign.title} (v{toSign.version})</b>{"\n\n"}{toSign.body}</div>
                   {toSign.kind === "TREATMENT" && (
-                    <select name="informedById" className="input" required defaultValue={ctx.role === "DOCTOR" ? ctx.userId : ""} aria-label="Médico que ha informado">
+                    <select name="informedById" className="input" required defaultValue={isPhysician(ctx) ? ctx.userId : ""} aria-label="Médico que ha informado">
                       <option value="">Médico que ha informado a la paciente…</option>
                       {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                     </select>

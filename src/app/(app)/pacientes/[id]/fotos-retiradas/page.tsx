@@ -7,6 +7,7 @@ import { BusinessError } from "@/lib/errors";
 import { run, str } from "@/lib/actions";
 import { fDate, fDateTime } from "@/lib/format";
 import { Flash } from "@/components/flash";
+import { isPhysician } from "@/lib/rbac";
 
 // Fotos retiradas: no se muestran en la ficha, pero se conservan. Solo dirección o un médico las
 // consultan, indicando el motivo; la consulta y su motivo quedan en el registro de accesos.
@@ -42,9 +43,9 @@ export default async function RetractedPhotos({ params, searchParams }: { params
   const { ctx, sessionId } = await requireCtx("clinical.view");
   const { id } = await params;
   const sp = await searchParams;
-  if (ctx.role !== "OWNER" && ctx.role !== "DOCTOR") {
+  if (!isPhysician(ctx)) {
     await assertRetractedViewer(ctx, id).catch(() => undefined); // deja el intento en el registro
-    return <p className="text-sm text-stone-600">Solo dirección o un médico pueden consultar fotos retiradas.</p>;
+    return <p className="text-sm text-stone-600">Solo un médico puede consultar fotos retiradas.</p>;
   }
   const hold = await activeLegalHold(ctx, id);
   const notice = await readNotice(sessionId);

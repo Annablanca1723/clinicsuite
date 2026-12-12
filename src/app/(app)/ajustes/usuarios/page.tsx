@@ -109,7 +109,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
         <input name="name" placeholder="Nombre y apellidos" className="input" required />
         <input name="email" type="email" placeholder="Email" className="input" required />
         <select name="role" className="input">{EDITION_ROLES[ctx.edition].map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
-        <input name="gln" placeholder="GLN (solo médicos, 13 dígitos)" className="input" />
+        <input name="gln" placeholder="GLN (médicos y dirección médica, 13 dígitos)" title="Sin GLN, dirección no ve historias clínicas ni inyecta (secreto médico)" className="input" />
         <input name="initialPassword" type="text" minLength={12} placeholder="Contraseña inicial (mín. 12)" className="input" required />
         <button className="btn">Crear usuario</button>
         <p className="text-xs text-stone-500 md:col-span-3">Se genera un código de activación. Entrega en persona la contraseña inicial y el código: caducan en 72 h. Al entrar tendrá que activar el doble factor y cambiar la contraseña.</p>

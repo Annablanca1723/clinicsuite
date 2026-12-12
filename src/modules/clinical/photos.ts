@@ -3,10 +3,9 @@ import type { PhotoKind } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit, auditSystem } from "@/lib/audit";
 import { decryptOpt, encryptOpt, sha256 } from "@/lib/crypto";
-import { assertCan } from "@/lib/rbac";
+import { assertCan, isPhysician } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { getDecrypted, newStorageKey, putEncrypted, removeBlob } from "@/lib/storage";
-import type { Role } from "@prisma/client";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
@@ -136,15 +135,16 @@ async function verifiedBytes(ctx: Ctx, p: { id: string; patientId: string; stora
 const toDataUrl = (data: Buffer, mime: string) => `data:${mime};base64,${data.toString("base64")}`;
 
 /** Quién puede exportar los datos de una paciente y ver fotos retiradas. */
-const RETRACTED_VIEWERS: Role[] = ["OWNER", "DOCTOR"];
+/** Fotos retiradas y exportación de imágenes: solo médicos (incluida dirección con GLN; secreto médico). */
+const canSeeRetracted = (ctx: Ctx) => isPhysician(ctx);
 
 /**
  * Derecho de acceso (nLPD art. 25): las imágenes de la paciente para entregárselas con el resto de sus
- * datos. Solo dirección o un médico. Las retiradas van incluidas (y queda photo.view_retracted), salvo
+ * datos. Solo un médico (o dirección con GLN). Las retiradas van incluidas (y queda photo.view_retracted), salvo
  * las que son de OTRA paciente, que nunca se entregan.
  */
 export async function exportPhotoFiles(ctx: Ctx, patientId: string) {
-  if (!RETRACTED_VIEWERS.includes(ctx.role)) throw new BusinessError("Solo dirección o un médico pueden exportar los datos de una paciente");
+  if (!canSeeRetracted(ctx)) throw new BusinessError("Solo un médico puede exportar los datos de salud de una paciente");
   await assertPatient(ctx, patientId);
   const rows = await db.clinicalPhoto.findMany({
     where: { patientId, destroyedAt: null, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] },
@@ -172,16 +172,16 @@ export const RETRACTED_ACCESS_REASONS = {
 } as const;
 export type RetractedAccessReason = keyof typeof RETRACTED_ACCESS_REASONS;
 
-/** Solo dirección o un médico; cualquier otro intento queda registrado. */
+/** Solo un médico (o dirección con GLN); cualquier otro intento queda registrado. */
 export async function assertRetractedViewer(ctx: Ctx, patientId: string) {
   await assertPatient(ctx, patientId);
-  if (!RETRACTED_VIEWERS.includes(ctx.role)) {
+  if (!canSeeRetracted(ctx)) {
     await audit(ctx, "photo.view_retracted_denied", "Patient", patientId);
-    throw new BusinessError("Solo dirección o un médico pueden consultar fotos retiradas");
+    throw new BusinessError("Solo un médico puede consultar fotos retiradas");
   }
 }
 
-/** Fotos retiradas de una paciente: solo dirección o médico, con motivo, y cada consulta queda registrada. */
+/** Fotos retiradas de una paciente: solo médico (o dirección con GLN), con motivo, y cada consulta queda registrada. */
 export async function listRetractedPhotos(ctx: Ctx, patientId: string, reason: string) {
   await assertRetractedViewer(ctx, patientId);
   if (!Object.hasOwn(RETRACTED_ACCESS_REASONS, reason)) throw new BusinessError("Indica el motivo de la consulta");

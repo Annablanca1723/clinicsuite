@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decrypt, decryptOpt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
-import { assertCan } from "@/lib/rbac";
+import { assertCan, isPhysician } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
 import { addMonths, consentValidityMonths } from "@/lib/clinic";
@@ -202,8 +202,8 @@ export async function recordInjection(
     throw new BusinessError("Revisa la anamnesis, las alergias y la medicación de la paciente y marca que las has revisado");
   }
   // Revisión B5: la aplicación por enfermería solo vale por delegación y bajo supervisión médica.
-  const supervisingDoctorId = ctx.role === "DOCTOR" ? null : input.supervisingDoctorId ?? null;
-  if (ctx.role !== "DOCTOR") await assertActiveDoctor(ctx, supervisingDoctorId, "el médico responsable de la inyección");
+  const supervisingDoctorId = isPhysician(ctx) ? null : input.supervisingDoctorId ?? null;
+  if (!isPhysician(ctx)) await assertActiveDoctor(ctx, supervisingDoctorId, "el médico responsable de la inyección");
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);

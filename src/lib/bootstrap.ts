@@ -17,6 +17,8 @@ const bootstrapInput = z.object({
   operator: operatorSchema,
   // Obligatoria y sin valor por defecto: una clínica médica dada de alta como estética no podría guardar su historia.
   edition: z.enum(["medica", "estetica"], { message: "Edición: medica o estetica" }),
+  // Solo si quien dirige es médico (médico-director): con GLN ve historias e inyecta; sin GLN, no (secreto médico).
+  gln: z.string().trim().regex(/^\d{13}$/, "El GLN tiene 13 dígitos").optional().or(z.literal("").transform(() => undefined)),
 });
 
 /** Contraseña inicial aleatoria y legible (≈80 bits), válida 72 h. */
@@ -29,6 +31,7 @@ export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
   if (d.edition === "estetica" && process.env.NODE_ENV === "production") {
     throw new BusinessError("La edición estética aún no admite clientas reales: falta el borrado de datos de clientas (ver CUMPLIMIENTO.md, sección 0)");
   }
+  if (d.gln && d.edition !== "medica") throw new BusinessError("El GLN solo tiene sentido en la edición médica");
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email ya tiene cuenta. Usa --reemitir.");
   const password = initialPassword();
   const passwordHash = await hashPassword(password, [d.email, d.name]);
@@ -39,13 +42,13 @@ export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
     const clinic = await tx.clinic.create({ data: { name: d.clinicName, canton: d.canton, edition, retentionYears: edition === "MEDICAL" ? 20 : 10 } });
     const user = await tx.user.create({
       data: {
-        clinicId: clinic.id, name: d.name, email: d.email, role: "OWNER",
+        clinicId: clinic.id, name: d.name, email: d.email, role: "OWNER", gln: d.gln ?? null,
         passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
         activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
       },
     });
     await tx.auditLog.create({
-      data: { clinicId: clinic.id, userId: null, action: "ops.owner_bootstrap", entity: "User", entityId: user.id, detail: { operator: d.operator, edition: clinic.edition } },
+      data: { clinicId: clinic.id, userId: null, action: "ops.owner_bootstrap", entity: "User", entityId: user.id, detail: { operator: d.operator, edition: clinic.edition, physician: !!d.gln } },
     });
     return { clinic, user };
   });
