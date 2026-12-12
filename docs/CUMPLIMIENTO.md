@@ -10,9 +10,26 @@ qué hace hoy el programa y qué falta. Estado: ✅ hecho · 🟡 parcial · ⏳
 
 Este documento trata de la **edición médica** (ClinicSuite).
 
-La **edición estética** (SalonSuite, para institutos de estética y peluquerías) no guarda datos de salud: ni historia clínica, ni anamnesis, ni alertas médicas, ni inyecciones, ni fotos clínicas, ni consentimientos médicos, ni AVS o caja de seguro, ni TARDOC. La base de datos lo impide con triggers. Por eso no le aplican el secreto médico (art. 321 CP), la conservación clínica de 20 años ni los requisitos de datos sensibles. Le aplican la nLPD general (datos personales de clientas, derecho de acceso: exportación solo por dirección), la conservación de libros y facturas (10 años, art. 958f CO) y las reglas de marketing (consentimiento para comunicaciones).
+La **edición estética** (SalonSuite, para institutos de estética y peluquerías) **no tiene módulos ni campos de salud**: ni historia clínica, anamnesis, alertas médicas, inyecciones, fotos clínicas o consentimientos médicos, ni AVS, caja de seguro o TARDOC. La base de datos lo impide con triggers, y una paciente no puede cambiar de clínica.
 
-⚖️ Para revisar: un instituto que quiera apuntar alergias o contraindicaciones (p. ej. a un tinte o a la cera) estaría guardando datos de salud. Hoy el programa no lo permite. Si hiciera falta, habría que diseñarlo aparte, como una casilla de «prueba de alergia hecha» sin detalle de salud.
+**Límite honesto: los textos libres no se pueden controlar técnicamente.** Son la nota de la cita, el nombre de un servicio, las líneas de factura, los productos y los motivos. Alguien puede escribir «alergia al tinte, embarazada», y ningún trigger lo distingue. Por eso:
+- la pantalla avisa junto a la nota de la cita: «No anotes datos de salud»;
+- el contrato del instituto prohíbe anotar datos de salud en el programa;
+- si aun así se anotan, **son datos sensibles** (art. 5 lit. c nLPD) y el instituto responde de ellos. Las notas de cita van cifradas igualmente.
+
+Con esa salvedad, a la edición estética no le aplican el secreto médico (art. 321 CP) ni la conservación clínica de 20 años. Sí le aplican:
+- la nLPD general: datos personales de clientas, deber de información, derecho de acceso (exportación solo por dirección) y de supresión;
+- el deber de discreción profesional del art. 62 nLPD (⚖️ mencionarlo en el contrato);
+- las reglas de marketing (consentimiento para comunicaciones).
+
+| Conservación en la edición estética | Plazo | Estado |
+|---|---|---|
+| Libros y justificantes contables, facturas incluidas (art. 958f CO; art. 70 LIVA) | 10 años desde el cierre del ejercicio (`retentionYears`, CHECK ≥ 10) | ✅ el plazo; ⏳ el proceso |
+| Ficha, citas, notas y consentimiento de marketing de la clienta (art. 6 apdo. 4 nLPD) | Se borran o anonimizan cuando dejan de ser necesarios. ⚖️ Propuesta: 3 años desde la última visita, o antes si la clienta lo pide (art. 30 y 32 nLPD), conservando la factura | ⏳ **bloqueante antes de la primera clienta real de un instituto** (M1 de la revisión de la PR 9) |
+
+⚖️ Para revisar: anotar alergias o contraindicaciones (p. ej. la prueba del tinte o de la cera) es tratar datos de salud. Si un instituto lo necesita, habrá que diseñarlo aparte, por ejemplo con una casilla «prueba de alergia hecha» sin detalle.
+
+Producción (B1): los triggers solo protegen si el usuario de base de datos de la aplicación no es superusuario ni dueño de las tablas. Si lo fuera, podría desactivarlos. Lo mismo vale para el registro inalterable. Hay que comprobarlo al preparar el servidor.
 
 ## 1. Protección de datos (nLPD / revDSG, en vigor desde el 1/9/2023, y OPDo / DSV)
 
