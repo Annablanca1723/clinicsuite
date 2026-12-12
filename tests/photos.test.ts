@@ -112,7 +112,7 @@ describe("fotos clínicas", () => {
 
     await expect(retractPhoto(a.ctx.DOCTOR, ph.id, "")).rejects.toThrow(/motivo|Indica/);
     await expect(retractPhoto(a.ctx.DOCTOR, ph.id, "Paciente equivocada")).rejects.toThrow(/Indica/);
-    await retractPhoto(a.ctx.DOCTOR, ph.id, "WRONG_PATIENT");
+    await retractPhoto(a.ctx.DOCTOR, ph.id, "DUPLICATE");
     expect(await listPhotos(a.ctx.DOCTOR, a.patient.id)).toHaveLength(0);
     expect(await db.clinicalPhoto.count({ where: { id: ph.id } })).toBe(1);
     const exp = await exportPatientData(a.ctx.DOCTOR, a.patient.id);
@@ -225,13 +225,15 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     const c = await makeClinic();
     await signPhotoConsent(c);
     const mine = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "BEFORE", file: await sampleJpeg() });
-    const wrong = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "AFTER", file: await sampleJpeg() });
+    const wrong = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "AFTER", zone: "zona-de-OTRA", file: await sampleJpeg() });
     await retractPhoto(c.ctx.DOCTOR, wrong.id, "WRONG_PATIENT");
     await expect(exportPatientData(c.ctx.NURSE, c.patient.id)).rejects.toThrow(/Solo dirección/);
     await expect(exportPhotoFiles(c.ctx.NURSE, c.patient.id)).rejects.toThrow(/Solo dirección/);
     expect(await db.auditLog.count({ where: { action: "patient.export_denied", entityId: c.patient.id } })).toBe(1);
     const exp = await exportPatientData(c.ctx.OWNER, c.patient.id);
     expect(exp.photoFiles.map((p) => p.id)).toEqual([mine.id]);
+    expect(exp.photos.map((p) => p.id)).toEqual([mine.id]); // tampoco en el inventario (revisión R1)
+    expect(JSON.stringify(exp)).not.toContain("zona-de-OTRA");
     // Para consultar la retirada por otra paciente hay que venir a corregirla.
     expect(await listRetractedPhotos(c.ctx.DOCTOR, c.patient.id, "PATIENT_REQUEST")).toHaveLength(0);
     expect((await listRetractedPhotos(c.ctx.DOCTOR, c.patient.id, "CORRECTION")).map((p) => p.id)).toEqual([wrong.id]);

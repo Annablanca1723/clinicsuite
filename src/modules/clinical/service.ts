@@ -163,7 +163,8 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
     db.clinicalNote.findMany({ where: { patientId } }),
     db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
-    db.clinicalPhoto.findMany({ where: { patientId } }),
+    // Una foto retirada por ser de OTRA paciente no es dato de esta: ni imagen, ni zona, ni fecha, ni huella.
+    db.clinicalPhoto.findMany({ where: { patientId, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] } }),
   ]);
   await audit(ctx, "clinical.export", "Patient", patientId);
   return {
