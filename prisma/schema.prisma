@@ -30,15 +30,17 @@ enum Role {
 }
 
 model Clinic {
-  id             String   @id @default(cuid())
-  name           String
-  canton         String   @default("ZH")
-  edition        Edition  @default(MEDICAL)
-  vatNumber      String? // CHE-xxx.xxx.xxx MWST
+  id                    String   @id @default(cuid())
+  name                  String
+  canton                String   @default("ZH")
+  edition               Edition  @default(MEDICAL)
+  vatNumber             String? // CHE-xxx.xxx.xxx MWST
   /// MEDICAL: años de conservación de la historia tras la última actividad (mínimo 20, art. 128a CO).
   /// BEAUTY: solo libros y facturas (mínimo 10, art. 958f CO); los datos de la clienta se borran antes (art. 6.4 nLPD).
-  retentionYears Int      @default(20)
-  createdAt      DateTime @default(now())
+  retentionYears        Int      @default(20)
+  /// Meses que vale un consentimiento de tratamiento firmado (1–60, 12 por defecto). Pasado el plazo se firma otra vez.
+  consentValidityMonths Int      @default(12)
+  createdAt             DateTime @default(now())
 
   users            User[]
   patients         Patient[]
@@ -166,36 +168,51 @@ enum ConsentKind {
 }
 
 model ConsentTemplate {
-  id         String      @id @default(cuid())
-  clinicId   String
-  clinic     Clinic      @relation(fields: [clinicId], references: [id])
-  kind       ConsentKind @default(TREATMENT)
+  id             String      @id @default(cuid())
+  clinicId       String
+  clinic         Clinic      @relation(fields: [clinicId], references: [id])
+  kind           ConsentKind @default(TREATMENT)
   /// Productos inyectables que cubre (p. ej. toxina, ácido hialurónico). Sin un consentimiento firmado y
   /// vigente de una plantilla que cubra el producto, no se puede registrar la inyección.
-  productIds String[]    @default([])
-  title      String
-  body       String
-  version    Int         @default(1)
-  active     Boolean     @default(true)
-  createdAt  DateTime    @default(now())
-  consents   Consent[]
+  productIds     String[]    @default([])
+  title          String
+  body           String
+  version        Int         @default(1)
+  /// Versiones de una misma plantilla: comparten familyId (la base lo rellena con el id de la primera).
+  familyId       String?
+  /// En una versión nueva: true si cambian riesgos o información importante. Entonces las firmas de
+  /// versiones anteriores dejan de valer y la paciente firma otra vez. false = solo corrección de redacción.
+  materialChange Boolean     @default(true)
+  /// Una plantilla con firmas no se puede cambiar (trigger en la base): solo desactivarla o crear otra versión.
+  active         Boolean     @default(true)
+  createdAt      DateTime    @default(now())
+  consents       Consent[]
+
+  @@unique([familyId, version])
 }
 
 // Consentimiento firmado: guarda una copia del texto y su huella (sha256),
 // así se puede demostrar qué texto exacto firmó la paciente.
 model Consent {
-  id            String          @id @default(cuid())
-  patientId     String
-  patient       Patient         @relation(fields: [patientId], references: [id])
-  templateId    String
-  template      ConsentTemplate @relation(fields: [templateId], references: [id])
-  textSnapshot  String
-  textSha256    String
-  signedByName  String
-  signatureData String? // enc; trazo de la firma (data URL) desde la tablet
-  signedAt      DateTime        @default(now())
-  witnessUserId String
-  revokedAt     DateTime?
+  id              String            @id @default(cuid())
+  patientId       String
+  patient         Patient           @relation(fields: [patientId], references: [id])
+  templateId      String
+  template        ConsentTemplate   @relation(fields: [templateId], references: [id])
+  textSnapshot    String
+  textSha256      String
+  signedByName    String
+  signatureData   String? // enc; trazo de la firma (data URL) desde la tablet
+  signedAt        DateTime          @default(now())
+  witnessUserId   String
+  /// Copia (hecha por la base al firmar) de los productos que cubría la plantilla y de su versión.
+  productIds      String[]          @default([])
+  templateVersion Int?
+  /// sha256 de paciente + texto + nombre + fecha + firma: cualquier cambio posterior se detecta.
+  proofSha256     String?
+  /// Inalterable (trigger): no se borra ni se cambia; solo se revoca una vez.
+  revokedAt       DateTime?
+  injections      InjectionRecord[]
 }
 
 // ---------- Agenda ----------
@@ -293,9 +310,14 @@ model InjectionRecord {
   lot            Lot          @relation(fields: [lotId], references: [id])
   zone           String // enc; p. ej. "glabela", "labio superior"
   quantity       Decimal      @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
+  /// Consentimiento en el que se basa (obligatorio en las nuevas; lo comprueba un trigger).
+  consentId      String?
+  consent        Consent?     @relation(fields: [consentId], references: [id], onDelete: Restrict)
   createdAt      DateTime     @default(now())
 
   stockMovement StockMovement?
+
+  @@index([consentId])
 }
 
 enum PhotoKind {
@@ -406,28 +428,28 @@ enum PaymentMethod {
 }
 
 model Invoice {
-  id             String        @id @default(cuid())
-  clinicId       String
-  clinic         Clinic        @relation(fields: [clinicId], references: [id])
-  number         String? // se asigna al emitir: AAAA-00001
-  patientId      String
-  patient        Patient       @relation(fields: [patientId], references: [id])
-  appointmentId  String?       @unique
-  appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
-  billingType    BillingType   @default(PRIVATE)
-  status         InvoiceStatus @default(DRAFT)
-  cancelReason   String? // enc; motivo de la anulación (no va en el registro de accesos)
-  subtotalRappen Int           @default(0)
-  vatRappen      Int           @default(0)
-  totalRappen    Int           @default(0)
-  issuedAt       DateTime?
-  externalRef    String? // id en el servicio TARDOC externo
+  id                    String        @id @default(cuid())
+  clinicId              String
+  clinic                Clinic        @relation(fields: [clinicId], references: [id])
+  number                String? // se asigna al emitir: AAAA-00001
+  patientId             String
+  patient               Patient       @relation(fields: [patientId], references: [id])
+  appointmentId         String?       @unique
+  appointment           Appointment?  @relation(fields: [appointmentId], references: [id])
+  billingType           BillingType   @default(PRIVATE)
+  status                InvoiceStatus @default(DRAFT)
+  cancelReason          String? // enc; motivo de la anulación (no va en el registro de accesos)
+  subtotalRappen        Int           @default(0)
+  vatRappen             Int           @default(0)
+  totalRappen           Int           @default(0)
+  issuedAt              DateTime?
+  externalRef           String? // id en el servicio TARDOC externo
   /// Copia, al emitir una factura TARDOC, de los datos de seguro con los que se envió (cifrados). La factura
   /// se conserva 10 años (art. 958f CO) aunque después se quite la marca de seguro básico de la ficha.
   billedInsurer         String? // enc
   billedInsuranceNumber String? // enc
   billedAhvNumber       String? // enc
-  createdAt      DateTime      @default(now())
+  createdAt             DateTime      @default(now())
 
   lines    InvoiceLine[]
   payments Payment[]

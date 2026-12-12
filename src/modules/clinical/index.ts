@@ -8,6 +8,8 @@ export {
   signNote,
   listConsentTemplates,
   collectConsent,
+  consentText,
+  validTreatmentConsents,
   revokeConsent,
   recordInjection,
   exportClinical,
@@ -33,3 +35,4 @@ export {
   retryBlobRemoval,
 } from "./photos";
 export type { RetractReason, RetractedAccessReason } from "./photos";
+export type { ValidTreatmentConsent } from "./service";

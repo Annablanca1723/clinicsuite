@@ -7,14 +7,14 @@ import { activeLegalHold, collectConsent, createNote, signNote, exportPhotoFiles
 import { addAnamnesis, updatePatient } from "@/modules/patients";
 import type { Ctx } from "@/lib/context";
 import { executePhotoDestruction, exportPatientData, planPhotoDestruction } from "@/modules/privacy";
-import { makeClinic } from "./helpers";
+import { SIGNATURE, makeClinic } from "./helpers";
 
 type TestClinic = Awaited<ReturnType<typeof makeClinic>>;
 
 /** La paciente firma en la tablet el consentimiento de fotos clínicas (plantilla de tipo PHOTOS). */
 async function signPhotoConsent(c: TestClinic, ctx: Ctx = c.ctx.DOCTOR) {
   const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, kind: "PHOTOS", title: "Fotos clínicas", body: "Autorizo fotos para mi historia clínica." } });
-  return collectConsent(ctx, { patientId: c.patient.id, templateId: t.id, signedByName: "Paciente Prueba", signatureData: "data:image/png;base64,AAAA" });
+  return collectConsent(ctx, { patientId: c.patient.id, templateId: t.id, signedByName: "Paciente Prueba", signatureData: SIGNATURE });
 }
 
 async function filesIn(dir: string): Promise<string[]> {
@@ -47,7 +47,7 @@ describe("fotos clínicas", () => {
 
     // Un consentimiento firmado de OTRO tipo (tratamiento) no sirve.
     const tr = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, title: "Toxina", body: "Texto" } });
-    await collectConsent(c.ctx.RECEPTION, { patientId: c.patient.id, templateId: tr.id, signedByName: "Paciente Prueba", signatureData: "data:image/png;base64,AAAA" });
+    await collectConsent(c.ctx.RECEPTION, { patientId: c.patient.id, templateId: tr.id, signedByName: "Paciente Prueba", signatureData: SIGNATURE });
     await expect(uploadPhoto(c.ctx.NURSE, { patientId: c.patient.id, kind: "BEFORE", file })).rejects.toThrow(/consentimiento/);
 
     // Solo con el nombre, sin firma en la tablet, no se acepta.
@@ -253,11 +253,11 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     // Seis pacientes con fotos antiguas; cada una con un tipo de actividad reciente distinto (o ninguna).
     const mk = async (name: string) => {
       const p = await db.patient.create({ data: { clinicId: c.clinic.id, firstName: name, lastName: "Prueba" } });
-      const tc = { ...c, patient: p };
-      await signPhotoConsent(tc);
+      // Consentimiento de fotos firmado hace años (la fecha se pone al firmar: después ya no se puede cambiar).
+      const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, kind: "PHOTOS", title: "Fotos clínicas", body: "Autorizo fotos." } });
+      await db.consent.create({ data: { patientId: p.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "x", signatureData: "v1:firma", witnessUserId: c.users.DOCTOR.id, signedAt: longAgo } });
       const ph = await uploadPhoto(c.ctx.DOCTOR, { patientId: p.id, kind: "BEFORE", zone: "labios", file: await sampleJpeg() });
       await db.clinicalPhoto.update({ where: { id: ph.id }, data: { takenAt: longAgo } });
-      await db.consent.updateMany({ where: { patientId: p.id }, data: { signedAt: longAgo } });
       return { p, ph };
     };
     const idle = await mk("Inactiva");

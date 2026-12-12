@@ -1,3 +1,4 @@
+import { crc32, deflateSync } from "node:zlib";
 import type { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Ctx } from "@/lib/context";
@@ -59,10 +60,31 @@ export async function makeBeautyClinic() {
   return { clinic, ctx, room, services: { facial }, product, patient };
 }
 
-export const SIGNATURE = "data:image/png;base64,AAAA";
+/** PNG RGBA como el del lienzo de la tablet: fondo transparente y, si `strokes`, una línea dibujada. */
+export function signaturePng(strokes = true, width = 120, height = 40): string {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  if (strokes) {
+    for (let x = 5; x < width - 5; x++) {
+      const y = Math.round(height / 2 + Math.sin(x / 8) * 8);
+      for (const dy of [0, 1]) raw[(y + dy) * (width * 4 + 1) + 1 + x * 4 + 3] = 255;
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+export const SIGNATURE = signaturePng();
 
 /** La paciente firma en la tablet el consentimiento de tratamiento que cubre el inyectable de la clínica de prueba. */
-export async function signTreatmentConsent(c: Awaited<ReturnType<typeof makeClinic>>) {
+export async function signTreatmentConsent(c: Awaited<ReturnType<typeof makeClinic>>, signedAt?: Date) {
   const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "Toxina botulínica", body: "Riesgos..." } });
-  return db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "Laura Meier", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id } });
+  return db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "Laura Meier", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id, signedAt } });
 }

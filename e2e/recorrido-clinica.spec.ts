@@ -186,6 +186,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
     await page.fill("input[name=quantity]", "20");
   };
   // Sin consentimiento firmado para la toxina, no se puede inyectar.
+  await expect(page.getByTestId("valid-consents")).toContainText("Sin consentimiento de tratamiento vigente");
   await page.check("input[name=warningsReviewed]");
   await fillInjection();
   expect(await submitResult(page, "Registrar punto de inyección")).toMatch(/Falta el consentimiento/);
@@ -194,6 +195,8 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await signOnCanvas(page);
   await submit(page, "Registrar consentimiento firmado");
   await expect(page.locator("li", { hasText: "Tratamiento con toxina botulínica" }).locator("text=con firma")).toBeVisible();
+  // Se ve en qué consentimiento se basa la inyección y hasta cuándo vale.
+  await expect(page.getByTestId("valid-consents")).toContainText(/Tratamiento con toxina botulínica» \(v1\) firmado el .* vale hasta el/);
   // Tiene alergia a la lidocaína: el aviso aparece y hay que marcar que se ha revisado.
   await expect(page.getByTestId("injection-warnings")).toContainText("lidocaína");
   await page.check("input[name=warningsReviewed]");

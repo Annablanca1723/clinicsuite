@@ -34,7 +34,7 @@ describe("registro de lecturas", () => {
   it("la retirada de lote registra qué pacientes se vieron, y consultar el registro también queda registrado", async () => {
     const c = await makeClinic();
     await signTreatmentConsent(c);
-    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 2 });
+    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 2, warningsReviewed: true });
     await lotRecall(c.ctx.DOCTOR, c.lot.id);
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "lot.recall_view", entityId: c.lot.id } });
     expect(log.detail).toMatchObject({ patients: 1, patientIds: [c.patient.id] });

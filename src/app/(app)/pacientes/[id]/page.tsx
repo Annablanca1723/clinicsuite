@@ -2,8 +2,9 @@ import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { addAnamnesis, clinicalWarnings, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
+import { sha256 } from "@/lib/crypto";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
 import { usableLots } from "@/modules/inventory";
@@ -82,7 +83,7 @@ async function consent(form: FormData) {
   const { ctx } = await requireCtx("consent.collect");
   const id = str(form, "id");
   await run(back(id), () =>
-    collectConsent(ctx, { patientId: id, templateId: str(form, "templateId"), signedByName: str(form, "signedByName"), signatureData: optStr(form, "signature") }),
+    collectConsent(ctx, { patientId: id, templateId: str(form, "templateId"), signedByName: str(form, "signedByName"), signatureData: optStr(form, "signature"), shownSha256: optStr(form, "shownSha256") }),
   );
 }
 
@@ -131,7 +132,9 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     clinical ? listPhotos(ctx, id) : [],
   ]);
   const photoConsent = clinical ? await hasPhotoConsent(ctx, id) : false;
-  const warnings = can(ctx, "injection.create") ? await clinicalWarnings(ctx, id) : [];
+  const warnings = can(ctx, "injection.create") ? (await clinicalWarnings(ctx, id)).items : [];
+  const validConsents = can(ctx, "injection.create") ? await validTreatmentConsents(ctx, id) : [];
+  const productName = new Map(lots.map((l) => [l.product.id, l.product.name]));
   // Consentimiento elegido para firmar: su texto completo se muestra antes de la firma.
   const toSign = templates.find((t) => t.id === sp.consentimiento) ?? null;
   const photoZones = [...new Set(photos.map((ph) => ph.zone ?? "Sin zona"))];
@@ -177,13 +180,24 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {can(ctx, "injection.create") && (
               <form action={inject} className="mt-4 grid gap-2 md:grid-cols-5">
                 <input type="hidden" name="id" value={id} />
-                {warnings.length > 0 && (
-                  <div className="md:col-span-5 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="injection-warnings">
-                    <b>Antes de inyectar, revisa:</b>
-                    <ul className="ml-4 list-disc">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
-                    <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="warningsReviewed" required /> He revisado alergias y medicación</label>
-                  </div>
-                )}
+                {/* En qué consentimiento se basa: el médico decide si vuelve a informar. */}
+                <div className="md:col-span-5 text-sm" data-testid="valid-consents">
+                  {validConsents.length === 0 ? (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">Sin consentimiento de tratamiento vigente: la paciente tiene que firmarlo antes (sección Consentimientos).</p>
+                  ) : (
+                    <ul className="text-stone-600">
+                      {validConsents.map((c) => (
+                        <li key={c.id}>Consentimiento «{c.title}» (v{c.version}) firmado el {fDate(c.signedAt)}, vale hasta el {fDate(c.expiresAt)}{c.productIds.length ? ` · ${c.productIds.map((pid) => productName.get(pid) ?? "otro producto").join(", ")}` : ""}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                {/* Reproduce lo anotado, sin interpretarlo; la casilla es un acuse de lectura. */}
+                <div className="md:col-span-5 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="injection-warnings">
+                  <b>Antes de inyectar, revisa:</b>
+                  <ul className="ml-4 list-disc">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                  <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="warningsReviewed" required /> He revisado la anamnesis, las alergias y la medicación</label>
+                </div>
                 <select name="lotId" className="input md:col-span-2" required>
                   <option value="">Producto y lote…</option>
                   {lots.map((l) => <option key={l.id} value={l.id}>{l.product.name} · {l.lotNumber} (quedan {l.quantity.toString()}, cad. {fDate(l.expiresAt)})</option>)}
@@ -311,6 +325,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <form action={consent} id="firma" className="space-y-2">
                   <input type="hidden" name="id" value={id} />
                   <input type="hidden" name="templateId" value={toSign.id} />
+                  <input type="hidden" name="shownSha256" value={sha256(consentText(toSign))} />
                   {/* El texto entero, a la vista, antes de firmar. */}
                   <div data-testid="consent-text" className="whitespace-pre-wrap rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm"><b>{toSign.title} (v{toSign.version})</b>{"\n\n"}{toSign.body}</div>
                   <input name="signedByName" placeholder="Nombre de quien firma" defaultValue={`${p.firstName} ${p.lastName}`} className="input" required />

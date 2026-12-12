@@ -21,7 +21,7 @@ describe("cifrado de datos de salud", () => {
     const rawAppt = await db.appointment.findUniqueOrThrow({ where: { id: appt.id } });
     expect(rawAppt.notes).toMatch(/^v1:/);
 
-    const inj = await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "labio superior", quantity: 4 });
+    const inj = await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "labio superior", quantity: 4, warningsReviewed: true });
     const rawInj = await db.injectionRecord.findUniqueOrThrow({ where: { id: inj.id } });
     expect(rawInj.zone).toMatch(/^v1:/);
 
@@ -45,7 +45,7 @@ describe("cifrado de datos de salud", () => {
     expect(mv.reason).toMatch(/^v1:/);
     expect((await lotRecall(c.ctx.DOCTOR, c.lot.id)).movements.find((m) => m.type === "ADJUSTMENT")!.reason).toBe(reason);
 
-    const inj = await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 4 });
+    const inj = await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 4, warningsReviewed: true });
     const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
     await cancelInvoice(c.ctx.RECEPTION, inv.id, "Error: paciente con alergia a la toxina");
     expect((await db.invoice.findUniqueOrThrow({ where: { id: inv.id } })).cancelReason).toMatch(/^v1:/);
@@ -56,6 +56,6 @@ describe("cifrado de datos de salud", () => {
     expect(logs).not.toContain("alergia");
     expect(logs).not.toContain(c.product.name); // qué producto recibió qué paciente no va en el registro
     const injLog = await db.auditLog.findFirstOrThrow({ where: { action: "injection.create", entityId: inj.id } });
-    expect(Object.keys(injLog.detail as object).sort()).toEqual(["consentId", "lotId", "patientId", "warningsReviewed"]); // solo ids y marcas, sin producto ni zona
+    expect(Object.keys(injLog.detail as object).sort()).toEqual(["anamnesisVersion", "consentId", "lotId", "patientId", "warningsReviewed"]); // solo ids y marcas, sin producto ni zona
   });
 });
