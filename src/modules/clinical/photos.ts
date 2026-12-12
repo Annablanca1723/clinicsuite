@@ -144,13 +144,22 @@ export async function exportPhotoFiles(ctx: Ctx, patientId: string) {
 /** Quién puede consultar fotos retiradas (deber de documentación: tribunal, paciente, autoridad). */
 const RETRACTED_VIEWERS: Role[] = ["OWNER", "DOCTOR"];
 
+/** Motivos posibles (lista cerrada: el registro de accesos no guarda texto libre). */
+export const RETRACTED_ACCESS_REASONS = {
+  PATIENT_REQUEST: "Solicitud de la paciente",
+  AUTHORITY: "Requerimiento judicial o de una autoridad",
+  CLAIM: "Reclamación o seguro de responsabilidad",
+  CORRECTION: "Comprobar o corregir la retirada",
+} as const;
+export type RetractedAccessReason = keyof typeof RETRACTED_ACCESS_REASONS;
+
 /** Fotos retiradas de una paciente: solo dirección o médico, con motivo, y cada consulta queda registrada. */
 export async function listRetractedPhotos(ctx: Ctx, patientId: string, reason: string) {
   if (!RETRACTED_VIEWERS.includes(ctx.role)) throw new BusinessError("Solo dirección o un médico pueden consultar fotos retiradas");
-  if (reason.trim().length < 5) throw new BusinessError("Indica el motivo de la consulta");
+  if (!Object.hasOwn(RETRACTED_ACCESS_REASONS, reason)) throw new BusinessError("Indica el motivo de la consulta");
   await assertPatient(ctx, patientId);
   const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: { not: null }, destroyedAt: null }, orderBy: { takenAt: "asc" } });
-  await audit(ctx, "photo.view_retracted", "Patient", patientId, { reason: reason.trim(), photos: rows.map((r) => r.id) });
+  await audit(ctx, "photo.view_retracted", "Patient", patientId, { reason, photos: rows.map((r) => r.id) });
   const out = [];
   for (const r of rows) {
     out.push({

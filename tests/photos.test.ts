@@ -206,14 +206,15 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     await signPhotoConsent(c);
     const ph = await uploadPhoto(c.ctx.NURSE, { patientId: c.patient.id, kind: "BEFORE", file: await sampleJpeg() });
     await retractPhoto(c.ctx.NURSE, ph.id, "Paciente equivocada");
-    await expect(listRetractedPhotos(c.ctx.NURSE, c.patient.id, "Solicitud de la paciente")).rejects.toThrow(/Solo dirección/);
-    await expect(listRetractedPhotos(c.ctx.OWNER, c.patient.id, "")).rejects.toThrow(/motivo/);
-    const list = await listRetractedPhotos(c.ctx.OWNER, c.patient.id, "Solicitud de la paciente");
+    await expect(listRetractedPhotos(c.ctx.NURSE, c.patient.id, "PATIENT_REQUEST")).rejects.toThrow(/Solo dirección/);
+    await expect(listRetractedPhotos(c.ctx.OWNER, c.patient.id, "porque sí, Sra. Meier")).rejects.toThrow(/motivo/);
+    await expect(listRetractedPhotos(c.ctx.OWNER, c.patient.id, "toString")).rejects.toThrow(/motivo/);
+    const list = await listRetractedPhotos(c.ctx.OWNER, c.patient.id, "PATIENT_REQUEST");
     expect(list).toHaveLength(1);
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "photo.view_retracted", entityId: c.patient.id } });
-    expect(log.detail).toMatchObject({ reason: "Solicitud de la paciente", photos: [ph.id] });
+    expect(log.detail).toEqual({ reason: "PATIENT_REQUEST", photos: [ph.id] });
     const other = await makeClinic();
-    await expect(listRetractedPhotos(other.ctx.OWNER, c.patient.id, "Solicitud de la paciente")).rejects.toThrow(/no encontrad/);
+    await expect(listRetractedPhotos(other.ctx.OWNER, c.patient.id, "PATIENT_REQUEST")).rejects.toThrow(/no encontrad/);
   });
 
   it("al acabar el plazo se destruyen los ficheros; con actividad reciente, no", async () => {

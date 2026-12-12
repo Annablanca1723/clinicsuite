@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
-import { listRetractedPhotos } from "@/modules/clinical";
+import { listRetractedPhotos, RETRACTED_ACCESS_REASONS } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { run, str } from "@/lib/actions";
 import { fDate, fDateTime } from "@/lib/format";
@@ -18,7 +18,7 @@ async function open(form: FormData) {
   const id = str(form, "id");
   const reason = str(form, "reason").trim();
   await run(`/pacientes/${id}/fotos-retiradas`, async () => {
-    if (reason.length < 5) throw new BusinessError("Indica el motivo de la consulta");
+    if (!Object.hasOwn(RETRACTED_ACCESS_REASONS, reason)) throw new BusinessError("Indica el motivo de la consulta");
     await setNotice(sessionId, `${PREFIX}|${id}|${reason}`);
   }, `/pacientes/${id}/fotos-retiradas`);
 }
@@ -46,14 +46,17 @@ export default async function RetractedPhotos({ params, searchParams }: { params
       <h1 className="h1">Fotos retiradas</h1>
       {!photos ? (
         <form action={open} className="card max-w-lg space-y-2">
-          <p className="text-sm text-stone-600">Solo dirección o un médico. Indica para qué las consultas (p. ej. «solicitud de la paciente», «requerimiento judicial»). Quedará en el registro de accesos.</p>
+          <p className="text-sm text-stone-600">Solo dirección o un médico. Indica para qué las consultas: quedará en el registro de accesos.</p>
           <input type="hidden" name="id" value={id} />
-          <input name="reason" minLength={5} required placeholder="Motivo de la consulta" className="input" />
+          <select name="reason" required className="input" defaultValue="">
+            <option value="" disabled>Motivo de la consulta</option>
+            {Object.entries(RETRACTED_ACCESS_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </select>
           <button className="btn">Consultar</button>
         </form>
       ) : (
         <>
-          <p className="text-sm text-stone-600">Motivo registrado: <b>{reason}</b>. {photos.length} foto(s).</p>
+          <p className="text-sm text-stone-600">Motivo registrado: <b>{RETRACTED_ACCESS_REASONS[reason as keyof typeof RETRACTED_ACCESS_REASONS]}</b>. {photos.length} foto(s).</p>
           <div className="flex flex-wrap gap-3">
             {photos.map((p) => (
               <figure key={p.id} className="w-56">

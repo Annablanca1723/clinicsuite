@@ -168,7 +168,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await submit(page, "OK");
   await expect(page.locator("figure img")).toHaveCount(0);
   await page.click("a:has-text('Fotos retiradas')");
-  await page.fill("input[name=reason]", "Comprobación del recorrido");
+  await page.selectOption("select[name=reason]", "CORRECTION");
   await page.click("button:has-text('Consultar')");
   await expect(page.locator("text=Motivo registrado")).toBeVisible();
   await expect(page.locator("figure img")).toHaveCount(1);

@@ -12,4 +12,4 @@ export {
   recordInjection,
   exportClinical,
 } from "./service";
-export { MAX_PHOTO_BYTES, destroyExpiredPhotos, exportPhotoFiles, hasPhotoConsent, listRetractedPhotos, uploadPhoto, listPhotos, readPhoto, retractPhoto } from "./photos";
+export { MAX_PHOTO_BYTES, RETRACTED_ACCESS_REASONS, destroyExpiredPhotos, exportPhotoFiles, hasPhotoConsent, listRetractedPhotos, uploadPhoto, listPhotos, readPhoto, retractPhoto } from "./photos";
