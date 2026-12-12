@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
@@ -240,7 +240,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                       <figcaption className="mt-1 text-xs text-stone-600"><b>{PHOTO_KIND[ph.kind]}</b> · {fDate(ph.takenAt)}{ph.note ? ` · ${ph.note}` : ""}</figcaption>
                       {can(ctx.role, "clinical.edit") && (
                         <details className="text-xs text-stone-500"><summary className="cursor-pointer">Retirar</summary>
-                          <form action={retract} className="mt-1 flex gap-1"><input type="hidden" name="id" value={id} /><input type="hidden" name="photoId" value={ph.id} /><input name="reason" placeholder="Motivo" className="input py-0.5 text-xs" required /><button className="underline">OK</button></form>
+                          <form action={retract} className="mt-1 flex gap-1"><input type="hidden" name="id" value={id} /><input type="hidden" name="photoId" value={ph.id} /><select name="reason" required defaultValue="" className="input py-0.5 text-xs"><option value="" disabled>Motivo</option>{Object.entries(RETRACT_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="underline">OK</button></form>
                         </details>
                       )}
                     </figure>
@@ -249,6 +249,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               </div>
             ))}
             {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
+            {(ctx.role === "OWNER" || ctx.role === "DOCTOR") && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
             {can(ctx.role, "clinical.edit") && photoConsent && (
               <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
                 <input type="hidden" name="id" value={id} />
@@ -346,7 +347,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           <table className="table">
             <tbody>
               {appts.map((a) => (
-                <tr key={a.id}><td>{fDateTime(a.startsAt)}</td><td>{a.service.name}</td><td className="text-stone-500">{a.practitioner.name}</td><td>{STATUS_LABEL[a.status]}</td></tr>
+                <tr key={a.id}><td>{fDateTime(a.startsAt)}</td><td>{a.service.name}{a.notes && <div data-testid="appointment-note" className="text-xs text-stone-500">{a.notes}</div>}</td><td className="text-stone-500">{a.practitioner.name}</td><td>{STATUS_LABEL[a.status]}</td></tr>
               ))}
             </tbody>
           </table>

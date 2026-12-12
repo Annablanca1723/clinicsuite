@@ -26,7 +26,7 @@ sanitario, contrastada con el código de la rama `piloto-2fa-usuarios`).
 
 ## Bloqueantes antes de meter datos de pacientes reales 🚫
 
-Ya resuelto en `main`: caducidad de sesión por inactividad (30 min) y fotos cifradas.
+Ya resuelto en `main`: caducidad de sesión por inactividad (30 min), fotos cifradas, notas de cita y zona de inyección cifradas, y registro de lecturas de listados, agenda y facturas.
 Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 
 1. **Alojamiento y claves**: proveedor en Suiza elegido; base de datos y copias cifradas; la
@@ -37,9 +37,8 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
    devolución de datos al terminar el contrato.
 3. **Evaluación de impacto (DSFA)** del piloto hecha por la clínica con apoyo de ClinicSuite,
    o al menos el análisis escrito de por qué no es necesaria (art. 22).
-4. **Registro de accesos completo y guardado aparte** (OPDo art. 4): registrar también la
-   lectura de listados, agenda y facturas, y copiar el registro fuera del sistema principal,
-   conservándolo al menos un año.
+4. **Registro de accesos guardado aparte** (OPDo art. 4 al. 5): las lecturas ya se registran
+   (PR #7); falta copiar el registro fuera del sistema principal y conservarlo al menos un año.
 5. **Información al paciente y consentimientos** listos (información nLPD, consentimiento
    para enviar datos al servicio de facturación o a la caja, fotos, marketing).
 6. **Procedimiento de brechas de seguridad** escrito, con responsables en ClinicSuite y en la
@@ -47,17 +46,16 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 7. **Acceso del personal de ClinicSuite a datos de producción** prohibido por defecto; solo
    con autorización de la clínica, nominal y registrado. Acuerdos de confidencialidad firmados
    por todo el personal y proveedores con acceso.
-8. **Texto libre sin cifrar**: cifrar `Appointment.notes` (hoy en claro y puede contener datos
-   de salud) o impedir que se escriban datos clínicos ahí.
+8. ~~Texto libre sin cifrar~~ ✅ hecho: notas de cita, zona de inyección y motivos de stock cifrados (PR #7).
 9. ~~Caducidad de sesión por inactividad~~ ✅ hecho (30 minutos, PR #2).
 
 ## 1. Protección de datos (nLPD / revDSG, en vigor desde el 1/9/2023, y OPDo / DSV)
 
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |
 |---|---|---|---|
-| Datos de salud = datos sensibles (art. 5 lit. c) | Protección reforzada | Cifrado AES-256-GCM de alertas, nº AVS, nº de asegurado, anamnesis, notas clínicas, firmas, secreto de doble factor y fotos clínicas (sin metadatos EXIF/GPS, zona cifrada), con clave separada | 🟡 **en claro también revelan salud**: nombre y contacto del paciente junto a servicios de la agenda (p. ej. «toxina botulínica»), notas de cita (`Appointment.notes`), zona y dosis de inyecciones, líneas de factura. Falta: cifrar notas de cita 🚫, cifrado de disco de base y copias, clave en KMS/HSM en Suiza 🚫, almacén de fotos en Suiza |
+| Datos de salud = datos sensibles (art. 5 lit. c) | Protección reforzada | Cifrado AES-256-GCM de alertas, nº AVS, nº de asegurado, anamnesis, notas clínicas, firmas, secreto de doble factor y fotos clínicas (sin metadatos EXIF/GPS, zona cifrada), con clave separada | 🟡 **en claro también revelan salud**: nombre y contacto del paciente junto a servicios de la agenda (p. ej. «toxina botulínica»), dosis de inyecciones, líneas de factura (las notas de cita y la zona de inyección ya van cifradas). Falta: cifrado de disco de base y copias, clave en KMS/HSM en Suiza 🚫, almacén de fotos en Suiza |
 | Seguridad adecuada (art. 8, OPDo art. 1-3) | Medidas técnicas y organizativas según el riesgo: confidencialidad, disponibilidad, integridad, trazabilidad | Roles y permisos, doble factor obligatorio, sesiones revocables, bloqueo 15 min tras 5 intentos, contraseña mínima de 12 caracteres (bcrypt), cabeceras de seguridad, aislamiento entre clínicas probado | 🟡 hecho: caducidad por inactividad (30 min), IP del registro solo de proxies de confianza (`TRUSTED_PROXY_HOPS`). Falta: copias de seguridad probadas y plan de recuperación; errores desconocidos se escriben en el log del servidor (`console.error`) y podrían contener datos; pruebas de intrusión externas antes de producción |
-| Registro de accesos (OPDo art. 4) | Para datos sensibles a gran escala: registrar como mínimo las operaciones y los accesos (quién, qué, fecha y hora, destinatario). **Guardar al menos 1 año, separado del sistema**, y solo consultable para fines de control | Registro de solo inserción (trigger) de vista de ficha e historia, exportaciones, inyecciones, firmas, facturas, usuarios e inicios de sesión | 🟡 **corregido**: antes figuraba ✅. Falta: registrar lectura de listado de pacientes, agenda y facturas 🚫; copia fuera del sistema principal 🚫 (el trigger impide cambios desde la aplicación, pero no a un administrador de la base); acceso al registro limitado a quien controla; ⚖️ si el piloto es «gran escala» (si no lo es, mantenerlo igualmente) |
+| Registro de accesos (OPDo art. 4) | Para datos sensibles a gran escala: registrar como mínimo las operaciones y los accesos (quién, qué, fecha y hora, destinatario). **Guardar al menos 1 año, separado del sistema**, y solo consultable para fines de control | Registro de solo inserción (trigger) de lecturas y vista de ficha e historia, exportaciones, inyecciones, firmas, facturas, usuarios e inicios de sesión | 🟡 **corregido**: antes figuraba ✅. Hecho (PR #7): lecturas de listado de pacientes, agenda, facturas, anamnesis y fotos, guardando solo identificadores. Falta: copia fuera del sistema principal 🚫 (el trigger impide cambios desde la aplicación, pero no a un administrador de la base); acceso al registro limitado a quien controla; ⚖️ si el piloto es «gran escala» (si no lo es, mantenerlo igualmente) |
 | Reglamento de tratamiento (OPDo art. 5) | Responsable y encargado privados con datos sensibles a gran escala: documento con organización interna, procedimientos y medidas de seguridad | — | ⏳ **faltaba en la lista**. ⚖️ aplicabilidad al piloto; redactar el de ClinicSuite de todos modos |
 | Privacidad desde el diseño y por defecto (art. 7) | Minimizar datos y accesos | Recepción no ve historia médica; esteticista no ve caja; marketing desactivado por defecto; fotos solo con consentimiento firmado y no revocado | 🟡 recepción sí ve la agenda con el servicio (dato de salud): ⚖️ aceptable por necesidad; **nº AVS**: ver fila propia |
 | Número AVS (LAVS/AHVG art. 153b-153d) | Su uso sistemático fuera de la AVS solo está permitido a quien una ley autoriza | Campo cifrado y opcional en la ficha | ⏳ ⚖️ **nuevo**: no recogerlo para pacientes privados; solo si hace falta para facturar al seguro básico y con base legal confirmada |
@@ -86,8 +84,11 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |
 |---|---|---|---|
 | Deber de documentar (leyes cantonales de salud) | Historia completa, fechada y atribuible | Notas con autor y fecha; firma que bloquea (trigger); anamnesis por versiones; consentimiento con copia del texto y huella sha256 | ✅ |
-| Conservación mínima | Ley cantonal del cantón de la clínica (normalmente al menos 10 años). La FMH recomienda 20 años desde el fin del tratamiento por la prescripción de 20 años en daños corporales (CO art. 60 al. 1bis y 128a) | No existe borrado de historia clínica | 🟡 ⏳ ⚖️ plazo exacto del cantón del piloto (hoy el campo `canton` vale «ZH» por defecto); regla configurable (por defecto 20 años) |
-| Destrucción al vencer (nLPD art. 6 al. 4) | Los datos no deben guardarse más de lo necesario | — | ⏳ proceso de destrucción o anonimización al vencer, con registro y también en copias de seguridad |
+| Conservación mínima | 20 años desde el fin del tratamiento (art. 128a y 60 al. 1bis CO, en vigor desde 2020; FMH; PFPDT). Algunos cantones fijan 10, pero el plazo civil manda | `Clinic.retentionYears` por defecto 20 y la base de datos impide bajarlo (CHECK ≥ 20). El plazo se cuenta desde la ÚLTIMA actividad de la paciente de cualquier tipo: anamnesis, citas (cualquier estado), facturas y pagos, notas (creación, edición, firma), inyecciones, fotos, consentimientos | ✅ fotos · ⏳ resto de la historia · ⚖️ confirmar con el cantón de la clínica piloto que no exige otro plazo |
+| Bloqueo legal (reclamación, requerimiento) | No destruir nada mientras haya una reclamación o un requerimiento abiertos | `ClinicalHold`: se activa solo al consultar fotos retiradas por «reclamación» o «autoridad»; solo dirección lo levanta; cualquier bloqueo activo impide la destrucción | ✅ |
+| Destrucción al vencer (nLPD art. 6 al. 4) | Destruir o anonimizar, con registro, y sin errores irreversibles | `npm run conservacion`: primero lista por clínica las pacientes y fotos afectadas con una huella; solo destruye con `--clinica <id> --confirmar <huella>` y si la lista no ha cambiado. Marca y registra en la misma transacción (`photo.destroyed` con operador y plazo); borra el fichero después y reintenta si falla. Un error en una clínica no detiene las demás | ✅ fotos |
+| Alcance actual de la destrucción (M3) | — | **Por ahora solo se destruyen las imágenes** de fotos clínicas. Notas, anamnesis, consentimientos, inyecciones y datos de la paciente se conservan; su destrucción o anonimización se hará en una fase posterior con la misma regla (última actividad + bloqueo legal + huella) | ⏳ |
+| Copias de seguridad (M2) | La destrucción debe alcanzar también a las copias | Las copias de seguridad siguen conteniendo los ficheros destruidos hasta que caducan. Solución prevista antes de datos reales: una clave por fichero guardada fuera del almacén (KMS); al destruir se borra la clave y la copia queda ilegible («crypto-shredding»). Mientras tanto, la retención de las copias debe ser corta y documentada en el contrato de encargo | ⏳ 🚫 antes de datos reales |
 | Conservación de facturas (CO art. 958f; LIVA art. 70) | 10 años | Facturas nunca se borran, solo se anulan | ✅ |
 | Derecho del paciente a consultar su historia (leyes cantonales) | Copia a petición | Exportación nLPD | 🟡 PDF legible |
 
@@ -155,7 +156,7 @@ Abogado/a de protección de datos y derecho sanitario:
 
 Especialista sanitario / cantón de la clínica piloto (confirmar primero el cantón):
 
-10. Plazo de conservación de la historia clínica y si existe un plazo máximo.
+10. Si el cantón exige un plazo de conservación distinto de los 20 años que aplica el programa, o un plazo máximo.
 11. Qué actos estéticos puede delegar el médico en enfermería y con qué supervisión.
 12. Si el médico del piloto está obligado a afiliarse a una comunidad EPD.
 13. Si hay requisitos cantonales propios sobre alojamiento de datos de salud o subcontratación.

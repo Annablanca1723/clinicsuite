@@ -1,11 +1,12 @@
 import sharp from "sharp";
 import type { PhotoKind } from "@prisma/client";
 import { db } from "@/lib/db";
-import { audit } from "@/lib/audit";
+import { audit, auditSystem } from "@/lib/audit";
 import { decryptOpt, encryptOpt, sha256 } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { getDecrypted, newStorageKey, putEncrypted, removeBlob } from "@/lib/storage";
+import type { Role } from "@prisma/client";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
@@ -78,7 +79,8 @@ export async function uploadPhoto(
 export async function listPhotos(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
-  const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null }, orderBy: { takenAt: "desc" } });
+  const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null, destroyedAt: null }, orderBy: { takenAt: "desc" } });
+  await audit(ctx, "photo.list", "Patient", patientId, { count: rows.length });
   // La clave del almacén no sale del módulo.
   return rows.map((r) => ({
     id: r.id, kind: r.kind, zone: decryptOpt(r.zone), takenAt: r.takenAt, width: r.width, height: r.height,
@@ -89,28 +91,205 @@ export async function listPhotos(ctx: Ctx, patientId: string) {
 /** Devuelve la imagen descifrada para mostrarla; cada visualización queda en el registro de accesos. */
 export async function readPhoto(ctx: Ctx, photoId: string) {
   assertCan(ctx.role, "clinical.view");
-  const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
+  const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, destroyedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
-  let data: Buffer;
-  try {
-    data = await getDecrypted(p.storageKey);
-    if (sha256(data) !== p.sha256) throw new Error("huella distinta");
-  } catch (e) {
-    // Señal de manipulación o daño del almacén: queda registrado y se avisa en los registros del servidor.
-    await audit(ctx, "photo.integrity_failed", "ClinicalPhoto", p.id, { patientId: p.patientId });
-    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, e instanceof Error ? e.message : e);
-    throw new BusinessError("La foto no se puede mostrar: no supera la comprobación de integridad. Avisa a soporte.");
-  }
+  const data = await verifiedBytes(ctx, p);
   await audit(ctx, "photo.view", "ClinicalPhoto", p.id, { patientId: p.patientId });
   return { data, mime: p.mime };
 }
 
-/** Retirar una foto equivocada: deja de mostrarse, pero se conserva (deber de documentación) y queda registrado. */
+/** Motivos de retirada (lista cerrada: no hay texto libre en ningún sitio). */
+export const RETRACT_REASONS = {
+  WRONG_PATIENT: "Es de otra paciente",
+  DUPLICATE: "Foto duplicada",
+  QUALITY: "No sirve (desenfocada, mal encuadre)",
+  OTHER: "Otro motivo",
+} as const;
+export type RetractReason = keyof typeof RETRACT_REASONS;
+
+/**
+ * Retirar una foto: deja de mostrarse, pero se conserva (deber de documentación) y queda registrado.
+ * Una foto de OTRA paciente (WRONG_PATIENT) queda en cuarentena: nunca se entrega a esta paciente.
+ */
 export async function retractPhoto(ctx: Ctx, photoId: string, reason: string) {
   assertCan(ctx.role, "clinical.edit");
-  if (!reason.trim()) throw new BusinessError("Indica por qué se retira la foto");
+  if (!Object.hasOwn(RETRACT_REASONS, reason)) throw new BusinessError("Indica por qué se retira la foto");
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
-  await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date() } });
-  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { reason, patientId: p.patientId });
+  await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date(), retractReason: reason } });
+  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { patientId: p.patientId, reason });
+}
+
+/** Descifra y comprueba la huella. Un fallo es señal de manipulación o daño: se registra y se avisa. */
+async function verifiedBytes(ctx: Ctx, p: { id: string; patientId: string; storageKey: string; sha256: string }) {
+  try {
+    const data = await getDecrypted(p.storageKey);
+    if (sha256(data) !== p.sha256) throw new Error("huella distinta");
+    return data;
+  } catch (e) {
+    await audit(ctx, "photo.integrity_failed", "ClinicalPhoto", p.id, { patientId: p.patientId });
+    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, e instanceof Error ? e.message : e);
+    throw new BusinessError("La foto no se puede mostrar: no supera la comprobación de integridad. Avisa a soporte.");
+  }
+}
+
+const toDataUrl = (data: Buffer, mime: string) => `data:${mime};base64,${data.toString("base64")}`;
+
+/** Quién puede exportar los datos de una paciente y ver fotos retiradas. */
+const RETRACTED_VIEWERS: Role[] = ["OWNER", "DOCTOR"];
+
+/**
+ * Derecho de acceso (nLPD art. 25): las imágenes de la paciente para entregárselas con el resto de sus
+ * datos. Solo dirección o un médico. Las retiradas van incluidas (y queda photo.view_retracted), salvo
+ * las que son de OTRA paciente, que nunca se entregan.
+ */
+export async function exportPhotoFiles(ctx: Ctx, patientId: string) {
+  if (!RETRACTED_VIEWERS.includes(ctx.role)) throw new BusinessError("Solo dirección o un médico pueden exportar los datos de una paciente");
+  await assertPatient(ctx, patientId);
+  const rows = await db.clinicalPhoto.findMany({
+    where: { patientId, destroyedAt: null, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] },
+    orderBy: { takenAt: "asc" },
+  });
+  const out = [];
+  for (const r of rows) {
+    out.push({
+      id: r.id, kind: r.kind, takenAt: r.takenAt, zone: decryptOpt(r.zone), retractedAt: r.deletedAt, sha256: r.sha256,
+      image: toDataUrl(await verifiedBytes(ctx, r), r.mime),
+    });
+  }
+  const retracted = rows.filter((r) => r.deletedAt).map((r) => r.id);
+  if (retracted.length) await audit(ctx, "photo.view_retracted", "Patient", patientId, { reason: "PATIENT_REQUEST", photos: retracted });
+  await audit(ctx, "photo.export", "Patient", patientId, { count: out.length });
+  return out;
+}
+
+/** Motivos posibles (lista cerrada: el registro de accesos no guarda texto libre). */
+export const RETRACTED_ACCESS_REASONS = {
+  PATIENT_REQUEST: "Solicitud de la paciente",
+  AUTHORITY: "Requerimiento judicial o de una autoridad",
+  CLAIM: "Reclamación o seguro de responsabilidad",
+  CORRECTION: "Comprobar o corregir la retirada",
+} as const;
+export type RetractedAccessReason = keyof typeof RETRACTED_ACCESS_REASONS;
+
+/** Solo dirección o un médico; cualquier otro intento queda registrado. */
+export async function assertRetractedViewer(ctx: Ctx, patientId: string) {
+  await assertPatient(ctx, patientId);
+  if (!RETRACTED_VIEWERS.includes(ctx.role)) {
+    await audit(ctx, "photo.view_retracted_denied", "Patient", patientId);
+    throw new BusinessError("Solo dirección o un médico pueden consultar fotos retiradas");
+  }
+}
+
+/** Fotos retiradas de una paciente: solo dirección o médico, con motivo, y cada consulta queda registrada. */
+export async function listRetractedPhotos(ctx: Ctx, patientId: string, reason: string) {
+  await assertRetractedViewer(ctx, patientId);
+  if (!Object.hasOwn(RETRACTED_ACCESS_REASONS, reason)) throw new BusinessError("Indica el motivo de la consulta");
+  // Reclamación o autoridad: bloqueo legal automático, nada de esta paciente se destruye mientras dure.
+  if (reason === "CLAIM" || reason === "AUTHORITY") await placeLegalHold(ctx, patientId, reason);
+  // Las fotos de otra paciente solo se ven para corregir la retirada.
+  const rows = await db.clinicalPhoto.findMany({
+    where: {
+      patientId, deletedAt: { not: null }, destroyedAt: null,
+      ...(reason !== "CORRECTION" && { OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] }),
+    },
+    orderBy: { takenAt: "asc" },
+  });
+  await audit(ctx, "photo.view_retracted", "Patient", patientId, { reason, photos: rows.map((r) => r.id) });
+  const out = [];
+  for (const r of rows) {
+    out.push({
+      id: r.id, kind: r.kind, takenAt: r.takenAt, retractedAt: r.deletedAt!, zone: decryptOpt(r.zone), note: decryptOpt(r.note),
+      retractReason: (r.retractReason ?? "OTHER") as RetractReason,
+      image: toDataUrl(await verifiedBytes(ctx, r), r.mime),
+    });
+  }
+  return out;
+}
+
+// ---------- Bloqueo legal y fin de conservación ----------
+
+export async function placeLegalHold(ctx: Ctx, patientId: string, reason: "CLAIM" | "AUTHORITY") {
+  await assertPatient(ctx, patientId);
+  const active = await db.clinicalHold.findFirst({ where: { patientId, releasedAt: null } });
+  if (active) return active;
+  let h;
+  try {
+    h = await db.clinicalHold.create({ data: { patientId, reason, createdById: ctx.userId } });
+  } catch (e) {
+    // Dos consultas a la vez: la base de datos solo admite un bloqueo activo por paciente.
+    const existing = await db.clinicalHold.findFirst({ where: { patientId, releasedAt: null } });
+    if (existing) return existing;
+    throw e;
+  }
+  await audit(ctx, "hold.place", "Patient", patientId, { reason });
+  return h;
+}
+
+export async function activeLegalHold(ctx: Ctx, patientId: string) {
+  await assertPatient(ctx, patientId);
+  return db.clinicalHold.findFirst({ where: { patientId, releasedAt: null } });
+}
+
+/** Solo dirección levanta un bloqueo legal (cuando se cierra la reclamación o el requerimiento). */
+export async function releaseLegalHold(ctx: Ctx, patientId: string) {
+  if (ctx.role !== "OWNER") throw new BusinessError("Solo dirección puede levantar un bloqueo legal");
+  await assertPatient(ctx, patientId);
+  const { count } = await db.clinicalHold.updateMany({ where: { patientId, releasedAt: null }, data: { releasedAt: new Date(), releasedById: ctx.userId } });
+  if (count) await audit(ctx, "hold.release", "Patient", patientId);
+}
+
+/** Pacientes con actividad clínica desde `since` (o con bloqueo legal activo): NO se destruye nada suyo. */
+export async function patientsWithClinicalActivitySince(clinicId: string, since: Date): Promise<string[]> {
+  const inClinic = { clinicId };
+  const [notes, injections, photos, consents, holds] = await Promise.all([
+    db.clinicalNote.findMany({ where: { patient: inClinic, OR: [{ createdAt: { gte: since } }, { updatedAt: { gte: since } }, { signedAt: { gte: since } }] }, select: { patientId: true } }),
+    db.injectionRecord.findMany({ where: { patient: inClinic, createdAt: { gte: since } }, select: { patientId: true } }),
+    db.clinicalPhoto.findMany({ where: { patient: inClinic, OR: [{ takenAt: { gte: since } }, { deletedAt: { gte: since } }] }, select: { patientId: true } }),
+    db.consent.findMany({ where: { patient: inClinic, OR: [{ signedAt: { gte: since } }, { revokedAt: { gte: since } }] }, select: { patientId: true } }),
+    db.clinicalHold.findMany({ where: { patient: inClinic, releasedAt: null }, select: { patientId: true } }),
+  ]);
+  return [...new Set([...notes, ...injections, ...photos, ...consents, ...holds].map((r) => r.patientId))];
+}
+
+/** Fotos aún no destruidas de las pacientes de la clínica que NO están en `protectedPatientIds`. */
+export async function photosEligibleForDestruction(clinicId: string, protectedPatientIds: string[]) {
+  return db.clinicalPhoto.findMany({
+    where: { destroyedAt: null, patientId: { notIn: protectedPatientIds }, patient: { clinicId } },
+    select: { id: true, patientId: true, takenAt: true },
+    orderBy: [{ patientId: "asc" }, { id: "asc" }],
+  });
+}
+
+/**
+ * Destruye las fotos indicadas (ya revisadas y confirmadas por privacy.executePhotoDestruction).
+ * Marca y registra en una misma transacción; después borra el fichero. Si el borrado falla, se
+ * reintenta en la siguiente ejecución (blobRemovedAt sigue vacío).
+ */
+export async function destroyPhotos(clinicId: string, photoIds: string[], detail: { operator: string; retentionYears: number }) {
+  for (const id of photoIds) {
+    const p = await db.clinicalPhoto.findFirst({ where: { id, destroyedAt: null, patient: { clinicId } } });
+    if (!p) continue;
+    await db.$transaction(async (tx) => {
+      await tx.clinicalPhoto.update({ where: { id }, data: { destroyedAt: new Date(), zone: null, note: null } });
+      await auditSystem(clinicId, "photo.destroyed", "ClinicalPhoto", id, { patientId: p.patientId, ...detail }, tx);
+    });
+  }
+  return retryBlobRemoval(clinicId);
+}
+
+/** Borra del almacén los ficheros de fotos ya destruidas que aún no se han borrado. */
+export async function retryBlobRemoval(clinicId: string) {
+  const pending = await db.clinicalPhoto.findMany({ where: { destroyedAt: { not: null }, blobRemovedAt: null, patient: { clinicId } }, select: { id: true, storageKey: true } });
+  let removed = 0;
+  for (const p of pending) {
+    try {
+      await removeBlob(p.storageKey);
+      await db.clinicalPhoto.update({ where: { id: p.id }, data: { blobRemovedAt: new Date() } });
+      removed++;
+    } catch (e) {
+      console.error(`[ALERTA] No se pudo borrar el fichero de la foto destruida ${p.id}`, e instanceof Error ? e.message : e);
+    }
+  }
+  return { removed, pending: pending.length - removed };
 }

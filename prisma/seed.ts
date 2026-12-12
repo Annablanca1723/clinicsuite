@@ -49,7 +49,7 @@ async function main() {
   await db.lot.create({ data: { productId: tox.id, lotNumber: "C4610B", expiresAt: new Date(Date.now() + 300 * day), quantity: 200, supplier: "Distribuidor X" } });
   await db.lot.create({ data: { productId: ha.id, lotNumber: "HA-88231", expiresAt: new Date(Date.now() + 400 * day), quantity: 4, supplier: "Distribuidor Y" } });
   for (const l of await db.lot.findMany({ where: { product: { clinicId: clinic.id } } })) {
-    await db.stockMovement.create({ data: { lotId: l.id, type: "RECEIPT", quantity: l.quantity, userId: nurse.id, reason: l.supplier } });
+    await db.stockMovement.create({ data: { lotId: l.id, type: "RECEIPT", quantity: l.quantity, userId: nurse.id, reason: l.supplier ? encrypt(l.supplier) : null } });
   }
 
   await db.consentTemplate.createMany({
@@ -92,7 +92,7 @@ async function main() {
 
   // Historial: una inyección de hace un mes con el lote que caduca pronto.
   const past = await db.injectionRecord.create({
-    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: "glabela", quantity: 20, createdAt: new Date(Date.now() - 30 * day) },
+    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: encrypt("glabela"), quantity: 20, createdAt: new Date(Date.now() - 30 * day) },
   });
   await db.lot.update({ where: { id: lotA.id }, data: { quantity: { decrement: 20 } } });
   await db.stockMovement.create({ data: { lotId: lotA.id, type: "INJECTION", quantity: -20, userId: doctor.id, injectionId: past.id } });

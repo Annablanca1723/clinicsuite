@@ -1,6 +1,7 @@
 import type { BillingType, PaymentMethod, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { decryptOpt, encryptOpt } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
@@ -13,12 +14,14 @@ type Tx = Prisma.TransactionClient;
 
 export async function listInvoices(ctx: Ctx, status?: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findMany({
+  const rows = await db.invoice.findMany({
     where: { clinicId: ctx.clinicId, ...(status && { status: status as never }) },
     include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
     orderBy: { createdAt: "desc" },
     take: 200,
   });
+  await audit(ctx, "invoice.list", "Invoice", null, { status: status ?? null, count: rows.length });
+  return rows;
 }
 
 export async function getInvoice(ctx: Ctx, id: string) {
@@ -28,17 +31,22 @@ export async function getInvoice(ctx: Ctx, id: string) {
     include: { lines: true, payments: true, patient: true, appointment: { include: { practitioner: true, service: true } }, clinic: true },
   });
   if (!inv) throw new NotFoundError("Factura");
-  return { ...inv, totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
+  await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
+  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
 }
 
 export async function listPatientInvoices(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } });
+  const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } });
+  await audit(ctx, "invoice.list_patient", "Patient", patientId, { count: rows.length });
+  return rows;
 }
 
 export async function invoiceForAppointment(ctx: Ctx, appointmentId: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findFirst({ where: { appointmentId, clinicId: ctx.clinicId } });
+  const inv = await db.invoice.findFirst({ where: { appointmentId, clinicId: ctx.clinicId } });
+  if (inv) await audit(ctx, "invoice.view_appointment", "Invoice", inv.id, { patientId: inv.patientId });
+  return inv ? { ...inv, cancelReason: decryptOpt(inv.cancelReason) } : null;
 }
 
 /**
@@ -75,7 +83,9 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
+  const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
+  await audit(ctx, "invoice.export", "Patient", patientId, { count: rows.length });
+  return rows.map((r) => ({ ...r, cancelReason: decryptOpt(r.cancelReason) }));
 }
 
 export async function createInvoice(ctx: Ctx, patientId: string, billingType: BillingType = "PRIVATE") {
@@ -195,8 +205,8 @@ export async function cancelInvoice(ctx: Ctx, id: string, reason: string) {
   if (inv.status === "CANCELLED") return;
   if (inv.payments.length) throw new BusinessError("Tiene cobros registrados: haz primero el abono");
   if (!reason.trim()) throw new BusinessError("Indica el motivo de la anulación");
-  await db.invoice.update({ where: { id }, data: { status: "CANCELLED" } });
-  await audit(ctx, "invoice.cancel", "Invoice", id, { reason });
+  await db.invoice.update({ where: { id }, data: { status: "CANCELLED", cancelReason: encryptOpt(reason.trim()) } });
+  await audit(ctx, "invoice.cancel", "Invoice", id, { hasReason: true });
 }
 
 /** Cierre de caja del día: cobros por método. */
@@ -210,4 +220,14 @@ export async function dailyCash(ctx: Ctx, day: Date) {
   const byMethod: Record<string, number> = {};
   for (const p of payments) byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amountRappen;
   return { byMethod, total: payments.reduce((s, p) => s + p.amountRappen, 0), count: payments.length };
+}
+
+/** Para el fin de conservación: pacientes con una factura creada o emitida, o un pago recibido, desde `since`. */
+export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
+  const rows = await db.invoice.findMany({
+    where: { clinicId, OR: [{ createdAt: { gte: since } }, { issuedAt: { gte: since } }, { payments: { some: { receivedAt: { gte: since } } } }] },
+    select: { patientId: true },
+    distinct: ["patientId"],
+  });
+  return rows.map((r) => r.patientId);
 }

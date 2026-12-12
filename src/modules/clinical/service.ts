@@ -31,7 +31,7 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
   await audit(ctx, "clinical.view", "Patient", patientId);
   return {
     notes: notes.map((n) => ({ ...n, body: decrypt(n.body) })),
-    injections,
+    injections: injections.map((i) => ({ ...i, zone: decrypt(i.zone) })),
     consents: consents.map(({ signatureData, ...c }) => ({ ...c, hasSignature: !!signatureData })),
   };
 }
@@ -136,18 +136,17 @@ export async function recordInjection(
         appointmentId: input.appointmentId || null,
         practitionerId: ctx.userId,
         lotId: input.lotId,
-        zone: input.zone.trim(),
+        zone: encrypt(input.zone.trim()),
         quantity: qty,
       },
     });
     // El stock lo gestiona su módulo; si no hay existencias o está caducado, se deshace todo.
-    const lot = await consumeForInjection(tx, ctx, { lotId: input.lotId, quantity: qty, injectionId: inj.id });
+    await consumeForInjection(tx, ctx, { lotId: input.lotId, quantity: qty, injectionId: inj.id });
     await publish(tx, ctx, "injection.recorded", {
       injectionId: inj.id, patientId: input.patientId, lotId: input.lotId, quantity: qty.toString(),
     });
-    await audit(ctx, "injection.create", "InjectionRecord", inj.id, {
-      patientId: input.patientId, lot: lot.lotNumber, product: lot.productName, quantity: input.quantity,
-    }, tx);
+    // Solo identificadores: qué producto recibió qué paciente es un dato de salud y ya está en la historia.
+    await audit(ctx, "injection.create", "InjectionRecord", inj.id, { patientId: input.patientId, lotId: input.lotId }, tx);
     return inj;
   }).catch((e) => {
     // Lote inexistente u otra clínica: la FK falla antes de llegar a stock.
@@ -164,15 +163,17 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
     db.clinicalNote.findMany({ where: { patientId } }),
     db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
-    db.clinicalPhoto.findMany({ where: { patientId } }),
+    // Una foto retirada por ser de OTRA paciente no es dato de esta: ni imagen, ni zona, ni fecha, ni huella.
+    db.clinicalPhoto.findMany({ where: { patientId, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] } }),
   ]);
+  await audit(ctx, "clinical.export", "Patient", patientId);
   return {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
-    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt })),
+    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt, retractReason: p.retractReason, destroyedAt: p.destroyedAt })),
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
-      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: i.zone, quantity: i.quantity.toString(),
+      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
     })),
   };
 }

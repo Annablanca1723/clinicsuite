@@ -12,7 +12,8 @@
     "db:migrate": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
     "test:e2e": "playwright test",
-    "alta:direccion": "tsx scripts/alta-direccion.ts"
+    "alta:direccion": "tsx scripts/alta-direccion.ts",
+    "conservacion": "tsx scripts/conservacion.ts"
   },
   "dependencies": {
     "@prisma/client": "^6.19.3",

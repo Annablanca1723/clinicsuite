@@ -162,6 +162,19 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   expect(anonRes.status()).not.toBe(200);
   await anon.close();
 
+  // Retirar la foto: deja de verse en la ficha; el médico la consulta aparte indicando el motivo.
+  await page.locator("figure details summary", { hasText: "Retirar" }).first().click();
+  await page.locator("figure select[name=reason]").first().selectOption("WRONG_PATIENT");
+  await submit(page, "OK");
+  await expect(page.locator("figure img")).toHaveCount(0);
+  await page.click("a:has-text('Fotos retiradas')");
+  await page.selectOption("select[name=reason]", "CORRECTION");
+  await page.click("button:has-text('Consultar')");
+  await expect(page.locator("text=Motivo registrado")).toBeVisible();
+  await expect(page.locator("figure img")).toHaveCount(1);
+  await expect(page.locator("figcaption", { hasText: "Es de otra paciente" })).toBeVisible();
+  await Promise.all([page.waitForURL(fichaUrl), page.click("button:has-text('Cerrar la consulta')")]);
+
   // El lote de toxina que más tarde caduca tiene existencias de sobra para la prueba.
   const lotOption = page.locator("select[name=lotId] option", { hasText: "C4610B" });
   await page.selectOption("select[name=lotId]", (await lotOption.getAttribute("value"))!);
@@ -169,6 +182,19 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await page.fill("input[name=quantity]", "20");
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();
+
+  // Retirada de lote (alerta de Swissmedic): la paciente aparece con la zona descifrada,
+  // y los movimientos del lote (con sus motivos cifrados) se leen sin error.
+  await page.goto("/stock");
+  await page.click("a:has-text('C4610B')");
+  await expect(page.locator("h2", { hasText: "Pacientes tratados con este lote" })).toBeVisible();
+  await expect(page.locator("tr", { hasText: apellido }).locator("td", { hasText: "glabela" })).toBeVisible();
+  await expect(page.locator("td", { hasText: "Distribuidor X" }).first()).toBeVisible();
+  // Un lote de la demo con inyección sembrada (C4521A) también se abre.
+  await page.goto("/stock");
+  await page.click("a:has-text('C4521A')");
+  await expect(page.locator("h2", { hasText: "Pacientes tratados con este lote" })).toBeVisible();
+  await page.goto(fichaUrl);
 
   await page.selectOption("select[name=templateId]", { label: "Tratamiento con toxina botulínica (v1)" });
   await signOnCanvas(page);

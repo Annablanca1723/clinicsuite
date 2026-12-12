@@ -19,7 +19,7 @@ async function create(form: FormData) {
       name: str(form, "name"), email: str(form, "email"), role: str(form, "role") as Role,
       gln: optStr(form, "gln"), initialPassword: str(form, "initialPassword"),
     });
-    await setNotice(sessionId, `${r.user.name}|${r.activationCode}`);
+    await setNotice(sessionId, `activacion|${r.user.name}|${r.activationCode}`);
   });
 }
 async function hideNotice() {
@@ -43,7 +43,7 @@ async function mfa(form: FormData) {
   const { ctx, sessionId } = await requireCtx("settings.edit");
   await run(BACK, async () => {
     const r = await resetUserMfa(ctx, str(form, "id"), str(form, "password"));
-    await setNotice(sessionId, `${str(form, "name")}|${r.activationCode}`);
+    await setNotice(sessionId, `activacion|${str(form, "name")}|${r.activationCode}`);
   });
 }
 async function password(form: FormData) {
@@ -57,12 +57,12 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
   const sp = await searchParams;
   const users = await listUsers(ctx);
   const notice = await readNotice(sessionId);
-  const [noticeName, activation] = notice?.split("|") ?? [];
+  const [kind, noticeName, activation] = notice?.split("|") ?? [];
   return (
     <div className="space-y-6">
       <Flash sp={sp} />
       <h1 className="h1">Usuarios</h1>
-      {activation && (
+      {kind === "activacion" && activation && (
         <div className="rounded-lg border-2 border-brand-600 bg-white p-4">
           <div className="text-sm">Código de activación para <b>{noticeName}</b> (válido 72 h):</div>
           <div data-testid="activation-code" className="my-2 font-mono text-2xl tracking-widest">{activation}</div>
