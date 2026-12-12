@@ -13,7 +13,7 @@ import { consumeForInjection } from "@/modules/inventory";
 // ---------- Historia clínica ----------
 
 export async function getClinicalRecord(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "clinical.view");
+  assertCan(ctx, "clinical.view");
   await assertPatient(ctx, patientId);
   const [notes, injections, consents] = await Promise.all([
     db.clinicalNote.findMany({
@@ -37,7 +37,7 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
 }
 
 export async function createNote(ctx: Ctx, patientId: string, body: string, appointmentId?: string | null) {
-  assertCan(ctx.role, "clinical.edit");
+  assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);
   if (!body.trim()) throw new BusinessError("La nota está vacía");
   if (appointmentId) await assertAppointment(ctx, appointmentId, patientId);
@@ -57,7 +57,7 @@ async function ownUnsignedNote(ctx: Ctx, noteId: string) {
 }
 
 export async function updateNote(ctx: Ctx, noteId: string, body: string) {
-  assertCan(ctx.role, "clinical.edit");
+  assertCan(ctx, "clinical.edit");
   await ownUnsignedNote(ctx, noteId);
   await db.clinicalNote.update({ where: { id: noteId }, data: { body: encrypt(body) } });
   await audit(ctx, "note.update", "ClinicalNote", noteId);
@@ -65,7 +65,7 @@ export async function updateNote(ctx: Ctx, noteId: string, body: string) {
 
 /** Firmar bloquea la nota para siempre (además lo impide un trigger en la base de datos). */
 export async function signNote(ctx: Ctx, noteId: string) {
-  assertCan(ctx.role, "clinical.sign");
+  assertCan(ctx, "clinical.sign");
   await ownUnsignedNote(ctx, noteId);
   const n = await db.clinicalNote.update({ where: { id: noteId }, data: { signedAt: new Date() } });
   await audit(ctx, "note.sign", "ClinicalNote", noteId);
@@ -75,7 +75,7 @@ export async function signNote(ctx: Ctx, noteId: string) {
 // ---------- Consentimientos ----------
 
 export async function listConsentTemplates(ctx: Ctx) {
-  assertCan(ctx.role, "consent.collect");
+  assertCan(ctx, "consent.collect");
   return db.consentTemplate.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { title: "asc" } });
 }
 
@@ -83,7 +83,7 @@ export async function collectConsent(
   ctx: Ctx,
   input: { patientId: string; templateId: string; signedByName: string; signatureData?: string | null },
 ) {
-  assertCan(ctx.role, "consent.collect");
+  assertCan(ctx, "consent.collect");
   await assertPatient(ctx, input.patientId);
   const t = await db.consentTemplate.findFirst({ where: { id: input.templateId, clinicId: ctx.clinicId, active: true } });
   if (!t) throw new NotFoundError("Plantilla de consentimiento");
@@ -109,7 +109,7 @@ export async function collectConsent(
 }
 
 export async function revokeConsent(ctx: Ctx, consentId: string) {
-  assertCan(ctx.role, "consent.collect");
+  assertCan(ctx, "consent.collect");
   const c = await db.consent.findFirst({ where: { id: consentId, patient: { clinicId: ctx.clinicId } } });
   if (!c) throw new NotFoundError("Consentimiento");
   await db.consent.update({ where: { id: consentId }, data: { revokedAt: new Date() } });
@@ -122,7 +122,7 @@ export async function recordInjection(
   ctx: Ctx,
   input: { patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null },
 ) {
-  assertCan(ctx.role, "injection.create");
+  assertCan(ctx, "injection.create");
   await assertPatient(ctx, input.patientId);
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
@@ -157,7 +157,7 @@ export async function recordInjection(
 
 /** Datos clínicos de un paciente para la exportación nLPD. */
 export async function exportClinical(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "clinical.view");
+  assertCan(ctx, "clinical.view");
   await assertPatient(ctx, patientId);
   const [consents, notes, injections, photos] = await Promise.all([
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),

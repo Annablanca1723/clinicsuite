@@ -4,12 +4,11 @@ import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
 import { createUser, listUsers, resetUserMfa, resetUserPassword, setUserActive, setUserRole } from "@/lib/users";
 import { run, str, optStr } from "@/lib/actions";
-import { ROLE_LABEL } from "@/lib/rbac";
+import { EDITION_ROLES, ROLE_LABEL } from "@/lib/rbac";
 import { fDate } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
 const BACK = "/ajustes/usuarios";
-const ROLES = Object.keys(ROLE_LABEL) as Role[];
 
 async function create(form: FormData) {
   "use server";
@@ -82,7 +81,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
                   {u.id === ctx.userId ? ROLE_LABEL[u.role] : (
                     <form action={role} className="flex gap-1">
                       <input type="hidden" name="id" value={u.id} />
-                      <select name="role" defaultValue={u.role} className="input py-1">{ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
+                      <select name="role" defaultValue={u.role} className="input py-1">{EDITION_ROLES[ctx.edition].map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
                       <button className="btn-secondary px-2 py-1 text-xs">Cambiar</button>
                     </form>
                   )}
@@ -109,7 +108,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
         <h2 className="h2 md:col-span-3">Nuevo usuario</h2>
         <input name="name" placeholder="Nombre y apellidos" className="input" required />
         <input name="email" type="email" placeholder="Email" className="input" required />
-        <select name="role" className="input">{ROLES.map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
+        <select name="role" className="input">{EDITION_ROLES[ctx.edition].map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
         <input name="gln" placeholder="GLN (solo médicos, 13 dígitos)" className="input" />
         <input name="initialPassword" type="text" minLength={12} placeholder="Contraseña inicial (mín. 12)" className="input" required />
         <button className="btn">Crear usuario</button>

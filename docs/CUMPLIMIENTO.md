@@ -6,6 +6,14 @@ qué hace hoy el programa y qué falta. Estado: ✅ hecho · 🟡 parcial · ⏳
 
 Última revisión: 11/12/2026.
 
+## 0. Ediciones
+
+Este documento trata de la **edición médica** (ClinicSuite).
+
+La **edición estética** (SalonSuite, para institutos de estética y peluquerías) no guarda datos de salud: ni historia clínica, ni anamnesis, ni alertas médicas, ni inyecciones, ni fotos clínicas, ni consentimientos médicos, ni AVS o caja de seguro, ni TARDOC. La base de datos lo impide con triggers. Por eso no le aplican el secreto médico (art. 321 CP), la conservación clínica de 20 años ni los requisitos de datos sensibles. Le aplican la nLPD general (datos personales de clientas, derecho de acceso: exportación solo por dirección), la conservación de libros y facturas (10 años, art. 958f CO) y las reglas de marketing (consentimiento para comunicaciones).
+
+⚖️ Para revisar: un instituto que quiera apuntar alergias o contraindicaciones (p. ej. a un tinte o a la cera) estaría guardando datos de salud. Hoy el programa no lo permite. Si hiciera falta, habría que diseñarlo aparte, como una casilla de «prueba de alergia hecha» sin detalle de salud.
+
 ## 1. Protección de datos (nLPD / revDSG, en vigor desde el 1/9/2023, y OPDo / DSV)
 
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |

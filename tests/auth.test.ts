@@ -171,7 +171,7 @@ describe("doble factor", () => {
     await expect(verifyMfa(t2, first)).rejects.toThrow(/incorrecto/); // ya usado
     expect(await remainingRecoveryCodes(u.id)).toBe(9);
 
-    const uctx = { userId: u.id, clinicId: c.clinic.id, role: u.role };
+    const uctx = { userId: u.id, clinicId: c.clinic.id, role: u.role, edition: c.clinic.edition };
     // Sin la contraseña no se generan códigos nuevos (sesión desatendida).
     await expect(regenerateRecoveryCodes(uctx, sid, "no-es-la-mia")).rejects.toThrow(/no es correcta/);
     expect(await remainingRecoveryCodes(u.id)).toBe(9);
@@ -224,7 +224,7 @@ describe("gestión de usuarios", () => {
     await expect(createUser(c.ctx.OWNER, { name: "Común", email: `d-${email}`, role: "NURSE", initialPassword: "contraseña123" })).rejects.toThrow();
     await expect(createUser(c.ctx.OWNER, { name: "Rol", email: `e-${email}`, role: "ADMIN" as never, initialPassword: INITIAL })).rejects.toThrow();
 
-    const ctx = { userId: u.id, clinicId: c.clinic.id, role: u.role };
+    const ctx = { userId: u.id, clinicId: c.clinic.id, role: u.role, edition: c.clinic.edition };
     await expect(changeOwnPassword(ctx, "mal", "nueva-contraseña-larga")).rejects.toThrow(/actual no es correcta/);
     await changeOwnPassword(ctx, INITIAL, "nueva-contraseña-larga");
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).mustChangePassword).toBe(false);
@@ -260,10 +260,10 @@ describe("gestión de usuarios", () => {
 describe("alta de la primera persona de dirección (script de operaciones)", () => {
   it("crea clínica y dirección con contraseña inicial y código de activación, y lo registra", async () => {
     const email = `owner-${Date.now()}@test.ch`;
-    await expect(bootstrapOwner({ clinicName: "Clínica X", canton: "ZH", name: "Dra. Primera", email, operator: "" })).rejects.toThrow();
-    const r = await bootstrapOwner({ clinicName: "Clínica X", canton: "zh", name: "Dra. Primera", email, operator: "Operador Test" });
+    await expect(bootstrapOwner({ clinicName: "Clínica X", canton: "ZH", name: "Dra. Primera", email, operator: "", edition: "medica" })).rejects.toThrow();
+    const r = await bootstrapOwner({ clinicName: "Clínica X", canton: "zh", name: "Dra. Primera", email, operator: "Operador Test", edition: "medica" });
     const log = await db.auditLog.findFirstOrThrow({ where: { entityId: r.userId, action: "ops.owner_bootstrap" } });
-    expect(log.detail).toEqual({ operator: "Operador Test" });
+    expect(log.detail).toEqual({ operator: "Operador Test", edition: "MEDICAL" });
 
     const { token, needsEnrollment } = await login(email, r.initialPassword);
     expect(needsEnrollment).toBe(true);
@@ -272,7 +272,7 @@ describe("alta de la primera persona de dirección (script de operaciones)", () 
     const s = (await sessionFromToken(full))!;
     expect(s.user.role).toBe("OWNER");
     expect(s.user.mustChangePassword).toBe(true);
-    await expect(bootstrapOwner({ clinicName: "Otra", canton: "ZH", name: "Dra. Primera", email, operator: "Operador Test" })).rejects.toThrow(/ya tiene cuenta/);
+    await expect(bootstrapOwner({ clinicName: "Otra", canton: "ZH", name: "Dra. Primera", email, operator: "Operador Test", edition: "medica" })).rejects.toThrow(/ya tiene cuenta/);
   });
 
   it("reemitir acceso solo si no hay otra dirección que pueda hacerlo desde la aplicación", async () => {

@@ -3,7 +3,7 @@ import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { db } from "./db";
 import { audit } from "./audit";
-import { assertCan } from "./rbac";
+import { assertCan, EDITION_ROLES } from "./rbac";
 import { BusinessError, NotFoundError } from "./errors";
 import { hashPassword, newActivation } from "./auth";
 import { clearAttempts, reserveAttempt, throttleKey } from "./throttle";
@@ -12,7 +12,7 @@ import type { Ctx } from "./context";
 const roleSchema = z.enum(["OWNER", "DOCTOR", "NURSE", "THERAPIST", "RECEPTION"]);
 
 export async function listUsers(ctx: Ctx) {
-  assertCan(ctx.role, "settings.edit");
+  assertCan(ctx, "settings.edit");
   return db.user.findMany({
     where: { clinicId: ctx.clinicId },
     select: { id: true, name: true, email: true, role: true, gln: true, active: true, totpSecret: true, activationExpiresAt: true, createdAt: true },
@@ -34,8 +34,9 @@ export const newUserInput = z.object({
  * un móvil, aunque se conozca la contraseña.
  */
 export async function createUser(ctx: Ctx, input: z.input<typeof newUserInput>) {
-  assertCan(ctx.role, "settings.edit");
+  assertCan(ctx, "settings.edit");
   const d = newUserInput.parse(input);
+  if (!EDITION_ROLES[ctx.edition].includes(d.role)) throw new BusinessError("Ese rol no existe en esta edición");
   // El email es el identificador de acceso en toda la plataforma: mensaje neutro, sin decir de qué clínica es.
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email no se puede usar. Usa otro.");
   const passwordHash = await hashPassword(d.initialPassword, [d.email, d.name]);
@@ -59,7 +60,7 @@ async function clinicUser(ctx: Ctx, userId: string) {
 
 /** Dar de baja no borra (el historial y la auditoría siguen apuntando a la persona): desactiva y cierra sus sesiones. */
 export async function setUserActive(ctx: Ctx, userId: string, active: boolean) {
-  assertCan(ctx.role, "settings.edit");
+  assertCan(ctx, "settings.edit");
   if (userId === ctx.userId) throw new BusinessError("No puedes desactivarte a ti misma/o");
   const u = await clinicUser(ctx, userId);
   if (!active && u.role === "OWNER") {
@@ -74,9 +75,9 @@ export async function setUserActive(ctx: Ctx, userId: string, active: boolean) {
 }
 
 export async function setUserRole(ctx: Ctx, userId: string, role: string) {
-  assertCan(ctx.role, "settings.edit");
+  assertCan(ctx, "settings.edit");
   const parsed = roleSchema.safeParse(role);
-  if (!parsed.success) throw new BusinessError("Rol no válido");
+  if (!parsed.success || !EDITION_ROLES[ctx.edition].includes(parsed.data)) throw new BusinessError("Rol no válido");
   if (userId === ctx.userId) throw new BusinessError("No puedes cambiar tu propio rol");
   const u = await clinicUser(ctx, userId);
   if (u.role === "OWNER" && parsed.data !== "OWNER") {
@@ -95,7 +96,7 @@ export async function setUserRole(ctx: Ctx, userId: string, role: string) {
  * NUEVA + código de activación nuevo (ambos entregados en persona y con caducidad de 72 h).
  */
 export async function resetUserMfa(ctx: Ctx, userId: string, newInitialPassword: string) {
-  assertCan(ctx.role, "settings.edit");
+  assertCan(ctx, "settings.edit");
   const u = await clinicUser(ctx, userId);
   if (userId === ctx.userId) throw new BusinessError("Otra persona de dirección tiene que restablecer tu doble factor");
   const passwordHash = await hashPassword(newInitialPassword, [u.email, u.name]);
@@ -117,7 +118,7 @@ export async function resetUserMfa(ctx: Ctx, userId: string, newInitialPassword:
 
 /** Contraseña olvidada: contraseña inicial nueva (72 h). El doble factor se mantiene. */
 export async function resetUserPassword(ctx: Ctx, userId: string, newPassword: string) {
-  assertCan(ctx.role, "settings.edit");
+  assertCan(ctx, "settings.edit");
   const u = await clinicUser(ctx, userId);
   await db.$transaction([
     db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(newPassword, [u.email, u.name]), mustChangePassword: true, passwordSetAt: new Date() } }),

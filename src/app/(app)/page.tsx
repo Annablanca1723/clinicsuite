@@ -17,10 +17,10 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
   const mine = user.role === "DOCTOR" || user.role === "NURSE" || user.role === "THERAPIST";
   const shown = mine ? appts.filter((a) => a.practitionerId === user.id) : appts;
 
-  const stock = can(ctx.role, "stock.view") ? await listStock(ctx) : [];
+  const stock = can(ctx, "stock.view") ? await listStock(ctx) : [];
   const low = stock.filter((p) => p.low);
   const expiring = stock.flatMap((p) => p.lots.filter((l) => l.expiringSoon).map((l) => ({ p, l })));
-  const billing = can(ctx.role, "billing.view");
+  const billing = can(ctx, "billing.view");
   const pending = billing ? (await listInvoices(ctx)).filter((i) => i.status === "DRAFT" || i.status === "ISSUED") : [];
   const cash = billing ? await dailyCash(ctx, new Date()) : null;
 
@@ -62,7 +62,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
               <p className="text-sm text-stone-500">{cash.count} cobros · {pending.length} facturas por cerrar</p>
             </section>
           )}
-          {can(ctx.role, "stock.view") && (
+          {can(ctx, "stock.view") && (
             <section className="card">
               <h2 className="h2">Avisos de stock</h2>
               {low.length === 0 && expiring.length === 0 && <p className="text-sm text-stone-500">Todo en orden.</p>}

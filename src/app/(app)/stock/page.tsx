@@ -39,8 +39,8 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
   const { ctx } = await requireCtx("stock.view");
   const sp = await searchParams;
   const products = await listStock(ctx);
-  const edit = can(ctx.role, "stock.edit");
-  const recall = can(ctx.role, "clinical.view");
+  const edit = can(ctx, "stock.edit");
+  const recall = can(ctx, "clinical.view");
 
   return (
     <div className="space-y-6">
@@ -100,7 +100,7 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
               <option value="UNIT">Unidades (toxina)</option><option value="ML">ml (rellenos)</option><option value="PIECE">Piezas</option>
             </select>
             <input name="minStock" placeholder="Stock mínimo" inputMode="decimal" className="input" />
-            <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="isInjectable" /> Es inyectable (exige lote)</label>
+            {ctx.edition === "MEDICAL" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="isInjectable" /> Es inyectable (exige lote)</label>}
             <button className="btn md:col-span-2">Crear producto</button>
           </form>
         </div>

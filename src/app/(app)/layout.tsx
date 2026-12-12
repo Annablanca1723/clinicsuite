@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireCtx, COOKIE } from "@/lib/session";
 import { logout } from "@/lib/auth";
 import { can, ROLE_LABEL, type Permission } from "@/lib/rbac";
+import { EDITION_INFO } from "@/lib/edition";
 
 const NAV: { href: string; label: string; perm: Permission }[] = [
   { href: "/", label: "Hoy", perm: "agenda.view" },
@@ -28,14 +29,15 @@ async function doLogout() {
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   // Las páginas exigen además el cambio de contraseña pendiente; el marco no, para poder mostrar /cuenta.
   const { user } = await requireCtx(undefined, { allowPasswordChangePending: true });
+  const ed = EDITION_INFO[user.clinic.edition];
   return (
     <div className="flex min-h-screen">
       <aside className="no-print flex w-56 shrink-0 flex-col border-r border-stone-200 bg-white">
-        <div className="px-5 py-5 text-lg font-semibold text-brand-900">ClinicSuite</div>
+        <div className="px-5 py-5"><div className="text-lg font-semibold text-brand-900">{ed.brand}</div><div className="text-xs text-stone-500">{user.clinic.name}</div></div>
         <nav className="flex-1 space-y-0.5 px-2">
-          {NAV.filter((n) => can(user.role, n.perm)).map((n) => (
+          {NAV.filter((n) => can({ role: user.role, edition: user.clinic.edition }, n.perm)).map((n) => (
             <Link key={n.href} href={n.href} className="block rounded-lg px-3 py-2 text-sm text-stone-700 hover:bg-brand-50 hover:text-brand-900">
-              {n.label}
+              {n.href === "/pacientes" ? ed.clients : n.label}
             </Link>
           ))}
         </nav>

@@ -13,6 +13,14 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// Edición contratada por la clínica. BEAUTY (institutos de estética y peluquerías) no guarda datos de
+/// salud: sin historia clínica, inyecciones, fotos clínicas, anamnesis, AVS/seguro ni TARDOC. La base de
+/// datos lo impide con triggers (migración «ediciones»), no solo la aplicación.
+enum Edition {
+  MEDICAL
+  BEAUTY
+}
+
 enum Role {
   OWNER // dirección: todo
   DOCTOR // médico: clínico completo, firma notas, inyecta
@@ -25,8 +33,9 @@ model Clinic {
   id             String   @id @default(cuid())
   name           String
   canton         String   @default("ZH")
+  edition        Edition  @default(MEDICAL)
   vatNumber      String? // CHE-xxx.xxx.xxx MWST
-  /// Años de conservación de la documentación clínica tras la última anotación (según cantón; FMH recomienda 20).
+  /// Años de conservación tras la última actividad. MEDICAL: mínimo 20 (art. 128a CO). BEAUTY: mínimo 10 (art. 958f CO).
   retentionYears Int      @default(20)
   createdAt      DateTime @default(now())
 
