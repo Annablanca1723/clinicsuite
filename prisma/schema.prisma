@@ -122,6 +122,9 @@ model Patient {
   phone            String?
   email            String?
   address          String?
+  /// ¿Se le facturan actos al seguro básico (TARDOC)? Solo entonces se guardan caja, nº de asegurado y AVS
+  /// (art. 153c LAVS: el uso sistemático del AVS necesita una base legal; la de la LAMal es facturar a la caja).
+  basicInsurance   Boolean   @default(false)
   insurer          String? // caja de seguro básico (para TARDOC)
   insuranceNumber  String? // enc
   ahvNumber        String? // enc; número AVS

@@ -76,7 +76,9 @@ async function main() {
       data: {
         clinicId: clinic.id, firstName, lastName, phone, email: `${firstName.toLowerCase()}@ejemplo.ch`,
         birthDate: new Date(1985 + patients.length * 3, patients.length, 10), alerts: alerts ? encrypt(alerts) : null,
-        insurer: "CSS", marketingConsent: true,
+        marketingConsent: true,
+        // Solo quien factura al seguro básico tiene caja y AVS (art. 153c LAVS): aquí, Julia Fischer (consulta TARDOC).
+        ...(lastName === "Fischer" && { basicInsurance: true, insurer: "CSS", ahvNumber: encrypt("756.9217.0769.85") }),
       },
     }));
   }

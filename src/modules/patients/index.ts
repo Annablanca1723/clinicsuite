@@ -9,6 +9,7 @@ export {
   addAnamnesis,
   listAnamneses,
   assertPatient,
+  billsBasicInsurance,
   patientsWithActivitySince,
   type PatientInput,
 } from "./service";

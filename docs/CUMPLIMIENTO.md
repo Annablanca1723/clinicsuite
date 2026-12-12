@@ -18,6 +18,7 @@ La **edición estética** (SalonSuite, para institutos de estética y peluquerí
 
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |
 |---|---|---|---|
+| Número AVS (art. 153c LAVS) | Uso sistemático solo con base legal: la de la LAMal es facturar a la caja | La ficha solo guarda caja, nº de asegurado y AVS si está marcada «factura al seguro básico» (CHECK en base de datos); quitar la marca los borra; sin ella no hay factura TARDOC | ✅ ⚖️ confirmar con el abogado |
 | Datos de salud = datos sensibles (art. 5 lit. c) | Protección reforzada | Cifrado AES-256-GCM de alertas, nº AVS, nº de asegurado, anamnesis, notas, firmas y secreto de doble factor, con clave separada | 🟡 falta: fotos, cifrado de disco de la base y copias, clave en gestor de claves (HSM/KMS) en Suiza |
 | Seguridad adecuada (art. 8, OPDo art. 1-6) | Medidas técnicas y organizativas | Roles y permisos, doble factor obligatorio, sesiones revocables, bloqueo tras 5 intentos, cabeceras de seguridad, aislamiento entre clínicas probado | 🟡 falta: pruebas de intrusión externas, política de contraseñas revisada, caducidad por inactividad |
 | Registro de accesos (OPDo art. 4) | Para datos sensibles a gran escala: registrar lectura, escritura y borrado | Registro inalterable (trigger en base de datos) de vistas de ficha e historia, exportaciones, inyecciones, firmas, facturas, inicios de sesión | ✅ ⚖️ confirmar plazo de conservación del propio registro (OPDo: al menos 1 año) |

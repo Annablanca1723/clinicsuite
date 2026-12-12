@@ -7,7 +7,7 @@ import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
-import { assertPatient } from "@/modules/patients";
+import { assertPatient, billsBasicInsurance } from "@/modules/patients";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
@@ -92,6 +92,9 @@ export async function createInvoice(ctx: Ctx, patientId: string, billingType: Bi
   assertCan(ctx, "billing.edit");
   if (billingType === "TARDOC" && ctx.edition !== "MEDICAL") throw new BusinessError("Esta edición no factura por TARDOC");
   await assertPatient(ctx, patientId);
+  if (billingType === "TARDOC" && !(await billsBasicInsurance(ctx, patientId))) {
+    throw new BusinessError("Para facturar por TARDOC marca en la ficha que factura al seguro básico y completa caja y AVS");
+  }
   const inv = await db.invoice.create({ data: { clinicId: ctx.clinicId, patientId, billingType } });
   await audit(ctx, "invoice.create", "Invoice", inv.id);
   return inv;

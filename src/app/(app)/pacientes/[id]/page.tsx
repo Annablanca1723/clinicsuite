@@ -35,6 +35,7 @@ async function saveData(form: FormData) {
     updatePatient(ctx, id, {
       firstName: str(form, "firstName"), lastName: str(form, "lastName"), birthDate: optStr(form, "birthDate"),
       sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), address: optStr(form, "address"),
+      basicInsurance: form.get("basicInsurance") === "on",
       insurer: optStr(form, "insurer"), insuranceNumber: optStr(form, "insuranceNumber"), ahvNumber: optStr(form, "ahvNumber"),
       alerts: optStr(form, "alerts"),
       marketingConsent: form.get("marketingConsent") === "on"
@@ -333,11 +334,21 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <Field label="Móvil" name="phone" v={p.phone} />
             <Field label="Email" name="email" v={p.email} />
             <div className="md:col-span-2"><Field label="Dirección" name="address" v={p.address} /></div>
-            {medical && <>
-              <Field label="Caja de seguro" name="insurer" v={p.insurer} />
-              <Field label="Nº de asegurado" name="insuranceNumber" v={p.insuranceNumber} />
-              <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
-            </>}
+            {medical && (
+              <div className="md:col-span-2 space-y-2 rounded-lg border border-stone-200 p-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="basicInsurance" defaultChecked={p.basicInsurance} /> Se le facturan actos al seguro básico (TARDOC)
+                </label>
+                <p className="text-xs text-stone-500">Solo entonces se piden caja, nº de asegurado y AVS (la ley solo permite usar el AVS para facturar a la caja). Al desmarcarla se borran.</p>
+                {p.basicInsurance && (
+                  <div className="grid gap-2 md:grid-cols-3">
+                    <Field label="Caja de seguro" name="insurer" v={p.insurer} />
+                    <Field label="Nº de asegurado" name="insuranceNumber" v={p.insuranceNumber} />
+                    <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
+                  </div>
+                )}
+              </div>
+            )}
             {can(ctx, "clinical.edit") && <div className="md:col-span-2"><Field label="Alertas médicas" name="alerts" v={p.alerts} /></div>}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="marketingConsent" defaultChecked={p.marketingConsent} /> Acepta comunicaciones</label>
             {can(ctx, "patient.edit") && <button className="btn md:col-span-2">Guardar datos</button>}
