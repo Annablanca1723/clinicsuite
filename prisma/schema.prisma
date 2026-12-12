@@ -13,6 +13,14 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+/// Edición contratada por la clínica. BEAUTY (institutos de estética y peluquerías) no guarda datos de
+/// salud: sin historia clínica, inyecciones, fotos clínicas, anamnesis, AVS/seguro ni TARDOC. La base de
+/// datos lo impide con triggers (migración «ediciones»), no solo la aplicación.
+enum Edition {
+  MEDICAL
+  BEAUTY
+}
+
 enum Role {
   OWNER // dirección: todo
   DOCTOR // médico: clínico completo, firma notas, inyecta
@@ -25,8 +33,10 @@ model Clinic {
   id             String   @id @default(cuid())
   name           String
   canton         String   @default("ZH")
+  edition        Edition  @default(MEDICAL)
   vatNumber      String? // CHE-xxx.xxx.xxx MWST
-  /// Años de conservación de la documentación clínica tras la última anotación (según cantón; FMH recomienda 20).
+  /// MEDICAL: años de conservación de la historia tras la última actividad (mínimo 20, art. 128a CO).
+  /// BEAUTY: solo libros y facturas (mínimo 10, art. 958f CO); los datos de la clienta se borran antes (art. 6.4 nLPD).
   retentionYears Int      @default(20)
   createdAt      DateTime @default(now())
 
@@ -113,6 +123,9 @@ model Patient {
   phone            String?
   email            String?
   address          String?
+  /// ¿Se le facturan actos al seguro básico (TARDOC)? Solo entonces se guardan caja, nº de asegurado y AVS
+  /// (art. 153c LAVS: el uso sistemático del AVS necesita una base legal; la de la LAMal es facturar a la caja).
+  basicInsurance   Boolean   @default(false)
   insurer          String? // caja de seguro básico (para TARDOC)
   insuranceNumber  String? // enc
   ahvNumber        String? // enc; número AVS
@@ -406,6 +419,11 @@ model Invoice {
   totalRappen    Int           @default(0)
   issuedAt       DateTime?
   externalRef    String? // id en el servicio TARDOC externo
+  /// Copia, al emitir una factura TARDOC, de los datos de seguro con los que se envió (cifrados). La factura
+  /// se conserva 10 años (art. 958f CO) aunque después se quite la marca de seguro básico de la ficha.
+  billedInsurer         String? // enc
+  billedInsuranceNumber String? // enc
+  billedAhvNumber       String? // enc
   createdAt      DateTime      @default(now())
 
   lines    InvoiceLine[]

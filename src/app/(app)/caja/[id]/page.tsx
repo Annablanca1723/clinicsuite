@@ -48,7 +48,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const inv = await getInvoice(ctx, id);
-  const edit = can(ctx.role, "billing.edit");
+  const edit = can(ctx, "billing.edit");
   const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
   const due = inv.totalRappen - paid;
 
@@ -79,7 +79,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         <div className="text-sm">
           <div className="font-medium">{inv.patient.firstName} {inv.patient.lastName}</div>
           <div className="text-stone-600">{inv.patient.address}</div>
-          {inv.billingType === "TARDOC" && <div className="text-stone-600">Caja: {inv.patient.insurer ?? "falta"}</div>}
+          {inv.billingType === "TARDOC" && <div className="text-stone-600">Caja: {inv.status === "DRAFT" ? (inv.patient.insurer ?? "falta") : inv.billedInsurer}</div>}
           {inv.appointment && <div className="text-stone-500">Tratamiento del {fDate(inv.appointment.startsAt)} con {inv.appointment.practitioner.name}</div>}
         </div>
         <table className="table">

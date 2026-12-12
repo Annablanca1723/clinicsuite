@@ -15,6 +15,8 @@ const bootstrapInput = z.object({
   name: z.string().trim().min(2),
   email: z.string().trim().toLowerCase().email(),
   operator: operatorSchema,
+  // Obligatoria y sin valor por defecto: una clínica médica dada de alta como estética no podría guardar su historia.
+  edition: z.enum(["medica", "estetica"], { message: "Edición: medica o estetica" }),
 });
 
 /** Contraseña inicial aleatoria y legible (≈80 bits), válida 72 h. */
@@ -22,12 +24,19 @@ const initialPassword = () => readableCode(4);
 
 export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
   const d = bootstrapInput.parse(input);
+  // Candado: en producción no se da de alta ningún instituto (edición estética) hasta que exista el borrado
+  // de datos de clientas (art. 6.4 nLPD; revisión PR 9, M1). Quitarlo es parte de la PR que lo construya.
+  if (d.edition === "estetica" && process.env.NODE_ENV === "production") {
+    throw new BusinessError("La edición estética aún no admite clientas reales: falta el borrado de datos de clientas (ver CUMPLIMIENTO.md, sección 0)");
+  }
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email ya tiene cuenta. Usa --reemitir.");
   const password = initialPassword();
   const passwordHash = await hashPassword(password, [d.email, d.name]);
   const act = newActivation();
   const { clinic, user } = await db.$transaction(async (tx) => {
-    const clinic = await tx.clinic.create({ data: { name: d.clinicName, canton: d.canton } });
+    const edition = d.edition === "medica" ? "MEDICAL" : "BEAUTY";
+    // Conservación: médica 20 años (art. 128a CO); estética 10 (libros y facturas, art. 958f CO).
+    const clinic = await tx.clinic.create({ data: { name: d.clinicName, canton: d.canton, edition, retentionYears: edition === "MEDICAL" ? 20 : 10 } });
     const user = await tx.user.create({
       data: {
         clinicId: clinic.id, name: d.name, email: d.email, role: "OWNER",
@@ -36,7 +45,7 @@ export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
       },
     });
     await tx.auditLog.create({
-      data: { clinicId: clinic.id, userId: null, action: "ops.owner_bootstrap", entity: "User", entityId: user.id, detail: { operator: d.operator } },
+      data: { clinicId: clinic.id, userId: null, action: "ops.owner_bootstrap", entity: "User", entityId: user.id, detail: { operator: d.operator, edition: clinic.edition } },
     });
     return { clinic, user };
   });

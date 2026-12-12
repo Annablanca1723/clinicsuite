@@ -1,9 +1,10 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decrypt, decryptOpt, encrypt, encryptOpt } from "@/lib/crypto";
 import { assertCan, can } from "@/lib/rbac";
-import { NotFoundError } from "@/lib/errors";
+import { BusinessError, NotFoundError } from "@/lib/errors";
 import type { Ctx } from "@/lib/context";
 
 export const patientInput = z.object({
@@ -14,6 +15,7 @@ export const patientInput = z.object({
   phone: z.string().trim().optional().nullable(),
   email: z.string().trim().email().optional().nullable().or(z.literal("").transform(() => null)),
   address: z.string().optional().nullable(),
+  basicInsurance: z.boolean().default(false),
   insurer: z.string().optional().nullable(),
   insuranceNumber: z.string().optional().nullable(),
   ahvNumber: z.string().optional().nullable(),
@@ -23,7 +25,7 @@ export const patientInput = z.object({
 export type PatientInput = z.input<typeof patientInput>;
 
 export async function listPatients(ctx: Ctx, q = "") {
-  assertCan(ctx.role, "patient.view");
+  assertCan(ctx, "patient.view");
   const term = q.trim();
   const rows = await db.patient.findMany({
     where: {
@@ -48,11 +50,11 @@ export async function listPatients(ctx: Ctx, q = "") {
 }
 
 export async function getPatient(ctx: Ctx, id: string) {
-  assertCan(ctx.role, "patient.view");
+  assertCan(ctx, "patient.view");
   const p = await db.patient.findFirst({ where: { id, clinicId: ctx.clinicId } });
   if (!p) throw new NotFoundError("Paciente");
   await audit(ctx, "patient.view", "Patient", id);
-  const clinical = can(ctx.role, "clinical.view");
+  const clinical = can(ctx, "clinical.view");
   return {
     ...p,
     insuranceNumber: decryptOpt(p.insuranceNumber),
@@ -63,8 +65,18 @@ export async function getPatient(ctx: Ctx, id: string) {
   };
 }
 
-function toData(input: PatientInput) {
+/** Campos médicos o de seguro: la edición estética no los guarda (tampoco lo admite la base de datos). */
+const MEDICAL_FIELDS = ["insurer", "insuranceNumber", "ahvNumber", "alerts"] as const;
+
+function toData(ctx: Ctx, input: PatientInput) {
   const d = patientInput.parse(input);
+  if (ctx.edition === "BEAUTY") {
+    if (d.basicInsurance || MEDICAL_FIELDS.some((f) => d[f]?.trim())) throw new BusinessError("Esta edición no guarda datos de salud ni de seguro");
+    for (const f of MEDICAL_FIELDS) d[f] = null;
+  }
+  // AVS, nº de asegurado y caja solo si se factura al seguro básico (art. 153c LAVS). Sin esa marca no se
+  // guardan, y quitarla los borra.
+  if (!d.basicInsurance) d.insurer = d.insuranceNumber = d.ahvNumber = null;
   return {
     ...d,
     insuranceNumber: encryptOpt(d.insuranceNumber),
@@ -74,28 +86,29 @@ function toData(input: PatientInput) {
 }
 
 export async function createPatient(ctx: Ctx, input: PatientInput) {
-  assertCan(ctx.role, "patient.edit");
-  const p = await db.patient.create({ data: { ...toData(input), clinicId: ctx.clinicId } });
+  assertCan(ctx, "patient.edit");
+  const p = await db.patient.create({ data: { ...toData(ctx, input), clinicId: ctx.clinicId } });
   await audit(ctx, "patient.create", "Patient", p.id);
   return p;
 }
 
 export async function updatePatient(ctx: Ctx, id: string, input: PatientInput) {
-  assertCan(ctx.role, "patient.edit");
+  assertCan(ctx, "patient.edit");
   const existing = await db.patient.findFirst({ where: { id, clinicId: ctx.clinicId } });
   if (!existing) throw new NotFoundError("Paciente");
-  const data = toData(input);
+  const data = toData(ctx, input);
   // Quien no ve alertas médicas no puede borrarlas sin querer al guardar el formulario.
-  if (!can(ctx.role, "clinical.edit")) data.alerts = existing.alerts;
+  if (!can(ctx, "clinical.edit")) data.alerts = existing.alerts;
   const p = await db.patient.update({ where: { id }, data });
   await audit(ctx, "patient.update", "Patient", id, { fields: Object.keys(input) });
+  if (existing.basicInsurance && !data.basicInsurance) await audit(ctx, "patient.insurance_cleared", "Patient", id);
   return p;
 }
 
 // ---------- Anamnesis con versiones ----------
 
 export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>) {
-  assertCan(ctx.role, "clinical.edit");
+  assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);
   const last = await db.anamnesis.findFirst({ where: { patientId }, orderBy: { version: "desc" } });
   const a = await db.anamnesis.create({
@@ -106,7 +119,7 @@ export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<
 }
 
 export async function listAnamneses(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "clinical.view");
+  assertCan(ctx, "clinical.view");
   await assertPatient(ctx, patientId);
   const rows = await db.anamnesis.findMany({ where: { patientId }, orderBy: { version: "desc" } });
   await audit(ctx, "anamnesis.view", "Patient", patientId, { versions: rows.length });
@@ -124,4 +137,15 @@ export async function assertPatient(ctx: Ctx, patientId: string) {
 export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
   const rows = await db.anamnesis.findMany({ where: { patient: { clinicId }, createdAt: { gte: since } }, select: { patientId: true }, distinct: ["patientId"] });
   return rows.map((r) => r.patientId);
+}
+
+/** ¿Se le factura al seguro básico? (para TARDOC; sin esa marca la ficha no guarda caja ni AVS). */
+export async function billsBasicInsurance(ctx: Ctx, patientId: string) {
+  return (await db.patient.count({ where: { id: patientId, clinicId: ctx.clinicId, basicInsurance: true } })) > 0;
+}
+
+/** Datos de seguro (descifrados) para copiarlos en una factura TARDOC al emitirla. Solo para el módulo de caja. */
+export async function insuranceForInvoice(patientId: string, tx: Prisma.TransactionClient = db) {
+  const p = await tx.patient.findUniqueOrThrow({ where: { id: patientId }, select: { insurer: true, insuranceNumber: true, ahvNumber: true } });
+  return { insurer: p.insurer, insuranceNumber: decryptOpt(p.insuranceNumber), ahvNumber: decryptOpt(p.ahvNumber) };
 }

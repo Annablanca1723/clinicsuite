@@ -76,7 +76,7 @@ export async function login(email: string, password: string, ip?: string | null)
 /** Sesión válida (completa o pendiente del doble factor). Las completas caducan por inactividad. */
 export async function sessionFromToken(token: string | undefined | null) {
   if (!token) return null;
-  const s = await db.session.findUnique({ where: { tokenHash: sha256(token) }, include: { user: true } });
+  const s = await db.session.findUnique({ where: { tokenHash: sha256(token) }, include: { user: { include: { clinic: { select: { edition: true, name: true } } } } } });
   if (!s || s.expiresAt < new Date() || !s.user.active) return null;
   if (s.mfaVerified && s.lastSeenAt < new Date(Date.now() - IDLE_MINUTES * 60_000)) {
     await db.session.deleteMany({ where: { id: s.id } });
@@ -266,7 +266,7 @@ export async function logout(token: string) {
 }
 
 export function ctxFromSession(s: PendingSession, ip?: string | null): Ctx {
-  return { userId: s.user.id, clinicId: s.user.clinicId, role: s.user.role, ip };
+  return { userId: s.user.id, clinicId: s.user.clinicId, role: s.user.role, edition: s.user.clinic.edition, ip };
 }
 
 /** Un dato que se muestra en pantalla un rato corto: cifrado y con caducidad dentro del propio valor. */

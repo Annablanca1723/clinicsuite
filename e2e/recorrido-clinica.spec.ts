@@ -92,7 +92,7 @@ test("alta de usuario: contraseña inicial, doble factor y cambio de contraseña
   expect(activation).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   await page.click("button:has-text('Ya lo he anotado')");
   await expect(page.getByTestId("activation-code")).toHaveCount(0);
-  await page.click("button:has-text('Cerrar sesión')");
+  await Promise.all([page.waitForURL(/\/login$/), page.click("button:has-text('Cerrar sesión')")]); // esperar a que la sesión se cierre
 
   await login(page, email, "Inicial-provisional-1");
   await expect(page).toHaveURL(/\/login\/configurar/);
@@ -109,7 +109,8 @@ test("alta de usuario: contraseña inicial, doble factor y cambio de contraseña
   // Códigos de recuperación: se ven una vez.
   await expect(page).toHaveURL(/\/cuenta\/recuperacion/);
   await expect(page.getByTestId("recovery-codes").locator("li")).toHaveCount(10);
-  await page.click("button:has-text('Los he guardado')");
+  // Esperar a salir de /cuenta/recuperacion (el patrón /cuenta/ ya coincidía antes de pulsar).
+  await Promise.all([page.waitForURL((u) => !u.pathname.endsWith("/recuperacion")), page.click("button:has-text('Los he guardado')")]);
   await expect(page).toHaveURL(/\/cuenta/);
   await page.goto("/cuenta/recuperacion");
   await expect(page.getByTestId("recovery-codes")).toHaveCount(0);
@@ -220,7 +221,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   expect(booked).toBe(true);
 
   // Recepción: no ve las alertas médicas, cierra la cita, factura y cobra.
-  await page.click("button:has-text('Cerrar sesión')");
+  await Promise.all([page.waitForURL(/\/login$/), page.click("button:has-text('Cerrar sesión')")]); // esperar a que la sesión se cierre
   await loginDemo(page, "recepcion@lumen.demo");
   await page.goto(fichaUrl);
   await expect(page.locator("text=lidocaína")).toHaveCount(0);
@@ -240,5 +241,21 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
 
   // Recepción no puede entrar en stock ni en el registro de accesos.
   await page.goto("/stock");
+  await expect(page).toHaveURL(/denegado=1/);
+});
+
+test("edición estética: sin nada médico en pantalla", async ({ page }) => {
+  await loginDemo(page, "direccion@aura.demo");
+  await expect(page.locator("aside")).toContainText("SalonSuite");
+  await page.click("aside a:has-text('Clientas')");
+  await expect(page.locator("h1")).toHaveText("Clientas");
+  await page.click("a:has-text('Steiner')");
+  await expect(page.locator("h1")).toContainText("Julia Steiner");
+  for (const medical of ["Anamnesis", "Inyectables", "Consentimientos", "Nº AVS", "Alertas médicas", "Fotos"]) {
+    await expect(page.locator(`text=${medical}`)).toHaveCount(0);
+  }
+  await expect(page.locator("a:has-text('Exportar datos')")).toBeVisible();
+  // Una pantalla médica, pedida directamente, no se abre.
+  await page.goto(page.url() + "/fotos-retiradas");
   await expect(page).toHaveURL(/denegado=1/);
 });

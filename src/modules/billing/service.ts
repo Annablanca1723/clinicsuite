@@ -1,4 +1,4 @@
-import type { BillingType, PaymentMethod, Prisma } from "@prisma/client";
+import type { BillingType, Patient, PaymentMethod, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
@@ -7,13 +7,13 @@ import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
-import { assertPatient } from "@/modules/patients";
+import { assertPatient, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
 
 export async function listInvoices(ctx: Ctx, status?: string) {
-  assertCan(ctx.role, "billing.view");
+  assertCan(ctx, "billing.view");
   const rows = await db.invoice.findMany({
     where: { clinicId: ctx.clinicId, ...(status && { status: status as never }) },
     include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
@@ -25,25 +25,25 @@ export async function listInvoices(ctx: Ctx, status?: string) {
 }
 
 export async function getInvoice(ctx: Ctx, id: string) {
-  assertCan(ctx.role, "billing.view");
+  assertCan(ctx, "billing.view");
   const inv = await db.invoice.findFirst({
     where: { id, clinicId: ctx.clinicId },
     include: { lines: true, payments: true, patient: true, appointment: { include: { practitioner: true, service: true } }, clinic: true },
   });
   if (!inv) throw new NotFoundError("Factura");
   await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
-  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
+  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), billedInsurer: decryptOpt(inv.billedInsurer), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
 }
 
 export async function listPatientInvoices(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "billing.view");
+  assertCan(ctx, "billing.view");
   const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } });
   await audit(ctx, "invoice.list_patient", "Patient", patientId, { count: rows.length });
   return rows;
 }
 
 export async function invoiceForAppointment(ctx: Ctx, appointmentId: string) {
-  assertCan(ctx.role, "billing.view");
+  assertCan(ctx, "billing.view");
   const inv = await db.invoice.findFirst({ where: { appointmentId, clinicId: ctx.clinicId } });
   if (inv) await audit(ctx, "invoice.view_appointment", "Invoice", inv.id, { patientId: inv.patientId });
   return inv ? { ...inv, cancelReason: decryptOpt(inv.cancelReason) } : null;
@@ -82,15 +82,22 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
 }
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "billing.view");
+  assertCan(ctx, "billing.view");
   const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
   await audit(ctx, "invoice.export", "Patient", patientId, { count: rows.length });
-  return rows.map((r) => ({ ...r, cancelReason: decryptOpt(r.cancelReason) }));
+  return rows.map((r) => ({
+    ...r, cancelReason: decryptOpt(r.cancelReason),
+    billedInsurer: decryptOpt(r.billedInsurer), billedInsuranceNumber: decryptOpt(r.billedInsuranceNumber), billedAhvNumber: decryptOpt(r.billedAhvNumber),
+  }));
 }
 
 export async function createInvoice(ctx: Ctx, patientId: string, billingType: BillingType = "PRIVATE") {
-  assertCan(ctx.role, "billing.edit");
+  assertCan(ctx, "billing.edit");
+  if (billingType === "TARDOC" && ctx.edition !== "MEDICAL") throw new BusinessError("Esta edición no factura por TARDOC");
   await assertPatient(ctx, patientId);
+  if (billingType === "TARDOC" && !(await billsBasicInsurance(ctx, patientId))) {
+    throw new BusinessError("Para facturar por TARDOC marca en la ficha que factura al seguro básico y completa caja y AVS");
+  }
   const inv = await db.invoice.create({ data: { clinicId: ctx.clinicId, patientId, billingType } });
   await audit(ctx, "invoice.create", "Invoice", inv.id);
   return inv;
@@ -117,7 +124,7 @@ export async function addLine(
   invoiceId: string,
   line: { description: string; quantity: number; unitPriceRappen: number; vatRateBp: number; tardocCode?: string | null },
 ) {
-  assertCan(ctx.role, "billing.edit");
+  assertCan(ctx, "billing.edit");
   await draft(ctx, invoiceId);
   if (!line.description.trim()) throw new BusinessError("Falta la descripción");
   if (!(line.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
@@ -129,7 +136,7 @@ export async function addLine(
 }
 
 export async function removeLine(ctx: Ctx, invoiceId: string, lineId: string) {
-  assertCan(ctx.role, "billing.edit");
+  assertCan(ctx, "billing.edit");
   await draft(ctx, invoiceId);
   await db.$transaction(async (tx) => {
     await tx.invoiceLine.deleteMany({ where: { id: lineId, invoiceId } });
@@ -139,7 +146,7 @@ export async function removeLine(ctx: Ctx, invoiceId: string, lineId: string) {
 
 /** Emitir: asigna número correlativo por año (sin huecos) y, si es TARDOC, la envía al conector. */
 export async function issueInvoice(ctx: Ctx, id: string) {
-  assertCan(ctx.role, "billing.edit");
+  assertCan(ctx, "billing.edit");
   const inv = await draft(ctx, id);
   const lineCount = await db.invoiceLine.count({ where: { invoiceId: id } });
   if (lineCount === 0) throw new BusinessError("La factura no tiene líneas");
@@ -167,7 +174,9 @@ export async function issueInvoice(ctx: Ctx, id: string) {
       update: { last: { increment: 1 } },
     });
     const number = `${year}-${String(counter.last).padStart(5, "0")}`;
-    const out = await tx.invoice.update({ where: { id }, data: { status: "ISSUED", number, issuedAt: new Date() } });
+    // TARDOC: copia de los datos de seguro con los que se emite (la ficha puede cambiar después).
+    const billed = inv.billingType === "TARDOC" ? await billedInsuranceCopy(tx, inv.patientId) : {};
+    const out = await tx.invoice.update({ where: { id }, data: { status: "ISSUED", number, issuedAt: new Date(), ...billed } });
     await audit(ctx, "invoice.issue", "Invoice", id, { number }, tx);
     return out;
   });
@@ -175,7 +184,7 @@ export async function issueInvoice(ctx: Ctx, id: string) {
   if (inv.billingType === "TARDOC") {
     const full = await loadFull();
     const provider = await providerOf(full);
-    const res = await tardocConnector().submit({ invoice: full, patient: full.patient, provider });
+    const res = await tardocConnector().submit({ invoice: full, patient: billedPatient(full), provider });
     await db.invoice.update({ where: { id }, data: { externalRef: res.externalRef } });
     await audit(ctx, "invoice.tardoc_submit", "Invoice", id, res);
   }
@@ -183,7 +192,7 @@ export async function issueInvoice(ctx: Ctx, id: string) {
 }
 
 export async function registerPayment(ctx: Ctx, invoiceId: string, method: PaymentMethod, amountRappen: number) {
-  assertCan(ctx.role, "billing.edit");
+  assertCan(ctx, "billing.edit");
   if (!(amountRappen > 0)) throw new BusinessError("El importe debe ser mayor que cero");
   const inv = await db.invoice.findFirst({ where: { id: invoiceId, clinicId: ctx.clinicId }, include: { payments: true } });
   if (!inv) throw new NotFoundError("Factura");
@@ -199,7 +208,7 @@ export async function registerPayment(ctx: Ctx, invoiceId: string, method: Payme
 
 /** Una factura emitida nunca se borra: se anula y queda en el registro. */
 export async function cancelInvoice(ctx: Ctx, id: string, reason: string) {
-  assertCan(ctx.role, "billing.edit");
+  assertCan(ctx, "billing.edit");
   const inv = await db.invoice.findFirst({ where: { id, clinicId: ctx.clinicId }, include: { payments: true } });
   if (!inv) throw new NotFoundError("Factura");
   if (inv.status === "CANCELLED") return;
@@ -211,7 +220,7 @@ export async function cancelInvoice(ctx: Ctx, id: string, reason: string) {
 
 /** Cierre de caja del día: cobros por método. */
 export async function dailyCash(ctx: Ctx, day: Date) {
-  assertCan(ctx.role, "billing.view");
+  assertCan(ctx, "billing.view");
   const from = new Date(day); from.setHours(0, 0, 0, 0);
   const to = new Date(from); to.setDate(to.getDate() + 1);
   const payments = await db.payment.findMany({
@@ -230,4 +239,15 @@ export async function patientsWithActivitySince(clinicId: string, since: Date): 
     distinct: ["patientId"],
   });
   return rows.map((r) => r.patientId);
+}
+
+/** Caja, nº de asegurado y AVS de la ficha en el momento de emitir, cifrados para guardarlos en la factura. */
+async function billedInsuranceCopy(tx: Tx, patientId: string) {
+  const p = await insuranceForInvoice(patientId, tx);
+  return { billedInsurer: encryptOpt(p.insurer), billedInsuranceNumber: encryptOpt(p.insuranceNumber), billedAhvNumber: encryptOpt(p.ahvNumber) };
+}
+
+/** Lo que recibe el conector: los datos de seguro de la FACTURA, no los actuales de la ficha. */
+function billedPatient<T extends { patient: Patient; billedInsurer: string | null; billedInsuranceNumber: string | null; billedAhvNumber: string | null }>(full: T): Patient {
+  return { ...full.patient, basicInsurance: true, insurer: decryptOpt(full.billedInsurer), insuranceNumber: full.billedInsuranceNumber, ahvNumber: full.billedAhvNumber };
 }

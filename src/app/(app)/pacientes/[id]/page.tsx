@@ -35,6 +35,7 @@ async function saveData(form: FormData) {
     updatePatient(ctx, id, {
       firstName: str(form, "firstName"), lastName: str(form, "lastName"), birthDate: optStr(form, "birthDate"),
       sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), address: optStr(form, "address"),
+      basicInsurance: form.get("basicInsurance") === "on",
       insurer: optStr(form, "insurer"), insuranceNumber: optStr(form, "insuranceNumber"), ahvNumber: optStr(form, "ahvNumber"),
       alerts: optStr(form, "alerts"),
       marketingConsent: form.get("marketingConsent") === "on"
@@ -117,14 +118,15 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const p = await getPatient(ctx, id);
-  const clinical = can(ctx.role, "clinical.view");
+  const clinical = can(ctx, "clinical.view");
+  const medical = ctx.edition === "MEDICAL";
   const [record, anamneses, lots, templates, appts, invoices, photos] = await Promise.all([
     clinical ? getClinicalRecord(ctx, id) : null,
     clinical ? listAnamneses(ctx, id) : [],
-    can(ctx.role, "injection.create") ? usableLots(ctx) : [],
-    can(ctx.role, "consent.collect") ? listConsentTemplates(ctx) : [],
+    can(ctx, "injection.create") ? usableLots(ctx) : [],
+    can(ctx, "consent.collect") ? listConsentTemplates(ctx) : [],
     listPatientAppointments(ctx, id),
-    can(ctx.role, "billing.view") ? listPatientInvoices(ctx, id) : [],
+    can(ctx, "billing.view") ? listPatientInvoices(ctx, id) : [],
     clinical ? listPhotos(ctx, id) : [],
   ]);
   const photoConsent = clinical ? await hasPhotoConsent(ctx, id) : false;
@@ -142,7 +144,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {p.birthDate ? `Nacimiento ${fDate(p.birthDate)} · ` : ""}{p.phone ?? "sin teléfono"} · {p.email ?? "sin email"}
           </p>
         </div>
-        {clinical && <a className="btn-secondary" href={`/pacientes/${id}/export`}>Exportar datos (nLPD)</a>}
+        {can(ctx, "privacy.export") && <a className="btn-secondary" href={`/pacientes/${id}/export`}>Exportar datos (nLPD)</a>}
       </div>
 
       {p.alerts && <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"><b>Alertas médicas:</b> {p.alerts}</div>}
@@ -168,7 +170,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               </tbody>
             </table>
             {record.injections.length === 0 && <p className="text-sm text-stone-500">Sin registros.</p>}
-            {can(ctx.role, "injection.create") && (
+            {can(ctx, "injection.create") && (
               <form action={inject} className="mt-4 grid gap-2 md:grid-cols-5">
                 <input type="hidden" name="id" value={id} />
                 <select name="lotId" className="input md:col-span-2" required>
@@ -199,7 +201,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                     {n.signedAt ? <span className="text-emerald-700">Firmada {fDateTime(n.signedAt)}</span> : <span className="text-amber-700">Sin firmar</span>}
                   </div>
                   <p className="whitespace-pre-wrap">{n.body}</p>
-                  {!n.signedAt && n.authorId === user.id && can(ctx.role, "clinical.sign") && (
+                  {!n.signedAt && n.authorId === user.id && can(ctx, "clinical.sign") && (
                     <form action={sign} className="mt-2">
                       <input type="hidden" name="id" value={id} /><input type="hidden" name="noteId" value={n.id} />
                       <button className="btn-secondary text-xs">Firmar y bloquear</button>
@@ -208,7 +210,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 </div>
               ))}
             </div>
-            {can(ctx.role, "clinical.edit") && (
+            {can(ctx, "clinical.edit") && (
               <form action={addNote} className="mt-4 space-y-2">
                 <input type="hidden" name="id" value={id} />
                 <textarea name="body" rows={3} className="input" placeholder="Nueva nota clínica…" required />
@@ -238,7 +240,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                       {/* eslint-disable-next-line @next/next/no-img-element */}
                       <a href={`/fotos/${ph.id}`} target="_blank"><img src={`/fotos/${ph.id}`} alt={`${PHOTO_KIND[ph.kind]} ${zone}`} className="h-48 w-48 rounded-lg border border-stone-200 object-cover" loading="lazy" /></a>
                       <figcaption className="mt-1 text-xs text-stone-600"><b>{PHOTO_KIND[ph.kind]}</b> · {fDate(ph.takenAt)}{ph.note ? ` · ${ph.note}` : ""}</figcaption>
-                      {can(ctx.role, "clinical.edit") && (
+                      {can(ctx, "clinical.edit") && (
                         <details className="text-xs text-stone-500"><summary className="cursor-pointer">Retirar</summary>
                           <form action={retract} className="mt-1 flex gap-1"><input type="hidden" name="id" value={id} /><input type="hidden" name="photoId" value={ph.id} /><select name="reason" required defaultValue="" className="input py-0.5 text-xs"><option value="" disabled>Motivo</option>{Object.entries(RETRACT_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="underline">OK</button></form>
                         </details>
@@ -250,7 +252,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             ))}
             {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
             {(ctx.role === "OWNER" || ctx.role === "DOCTOR") && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
-            {can(ctx.role, "clinical.edit") && photoConsent && (
+            {can(ctx, "clinical.edit") && photoConsent && (
               <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
                 <input type="hidden" name="id" value={id} />
                 <input type="file" name="photo" accept="image/jpeg,image/png,image/webp" capture="environment" className="input md:col-span-2" required />
@@ -267,8 +269,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           </section>
         )}
 
-        {/* Consentimientos */}
-        <section className="card">
+        {/* Consentimientos (solo edición médica) */}
+        {medical && <section className="card">
           <h2 className="h2">Consentimientos</h2>
           {record ? (
             <ul className="space-y-2 text-sm">
@@ -286,7 +288,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               {record.consents.length === 0 && <li className="text-stone-500">Ninguno firmado.</li>}
             </ul>
           ) : <p className="text-sm text-stone-500">El detalle de consentimientos lo ve el personal clínico.</p>}
-          {can(ctx.role, "consent.collect") && templates.length > 0 && (
+          {can(ctx, "consent.collect") && templates.length > 0 && (
             <form action={consent} className="mt-4 space-y-2">
               <input type="hidden" name="id" value={id} />
               <select name="templateId" className="input" required>
@@ -300,7 +302,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               <button className="btn">Registrar consentimiento firmado</button>
             </form>
           )}
-        </section>
+        </section>}
 
         {/* Anamnesis */}
         {clinical && (
@@ -311,10 +313,10 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               {ANAMNESIS_QUESTIONS.map((q) => (
                 <div key={q.key}>
                   <label className="label">{q.label}</label>
-                  <input name={q.key} defaultValue={String(last?.data[q.key] ?? "")} className="input" disabled={!can(ctx.role, "clinical.edit")} />
+                  <input name={q.key} defaultValue={String(last?.data[q.key] ?? "")} className="input" disabled={!can(ctx, "clinical.edit")} />
                 </div>
               ))}
-              {can(ctx.role, "clinical.edit") && <button className="btn">Guardar como nueva versión</button>}
+              {can(ctx, "clinical.edit") && <button className="btn">Guardar como nueva versión</button>}
             </form>
             {anamneses.length > 1 && <p className="mt-2 text-xs text-stone-500">{anamneses.length - 1} versiones anteriores guardadas.</p>}
           </section>
@@ -322,7 +324,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
         {/* Datos */}
         <section className="card">
-          <h2 className="h2">Datos personales y seguro</h2>
+          <h2 className="h2">{medical ? "Datos personales y seguro" : "Datos personales"}</h2>
           <form action={saveData} className="grid gap-2 md:grid-cols-2">
             <input type="hidden" name="id" value={id} />
             <Field label="Nombre" name="firstName" v={p.firstName} />
@@ -332,12 +334,24 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <Field label="Móvil" name="phone" v={p.phone} />
             <Field label="Email" name="email" v={p.email} />
             <div className="md:col-span-2"><Field label="Dirección" name="address" v={p.address} /></div>
-            <Field label="Caja de seguro" name="insurer" v={p.insurer} />
-            <Field label="Nº de asegurado" name="insuranceNumber" v={p.insuranceNumber} />
-            <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
-            {can(ctx.role, "clinical.edit") && <div className="md:col-span-2"><Field label="Alertas médicas" name="alerts" v={p.alerts} /></div>}
+            {medical && (
+              <div className="md:col-span-2 space-y-2 rounded-lg border border-stone-200 p-3">
+                <label className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" name="basicInsurance" defaultChecked={p.basicInsurance} /> Se le facturan actos al seguro básico (TARDOC)
+                </label>
+                <p className="text-xs text-stone-500">Solo entonces se piden caja, nº de asegurado y AVS (la ley solo permite usar el AVS para facturar a la caja). Al desmarcarla se borran.</p>
+                {p.basicInsurance && (
+                  <div className="grid gap-2 md:grid-cols-3">
+                    <Field label="Caja de seguro" name="insurer" v={p.insurer} />
+                    <Field label="Nº de asegurado" name="insuranceNumber" v={p.insuranceNumber} />
+                    <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
+                  </div>
+                )}
+              </div>
+            )}
+            {can(ctx, "clinical.edit") && <div className="md:col-span-2"><Field label="Alertas médicas" name="alerts" v={p.alerts} /></div>}
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="marketingConsent" defaultChecked={p.marketingConsent} /> Acepta comunicaciones</label>
-            {can(ctx.role, "patient.edit") && <button className="btn md:col-span-2">Guardar datos</button>}
+            {can(ctx, "patient.edit") && <button className="btn md:col-span-2">Guardar datos</button>}
           </form>
         </section>
 

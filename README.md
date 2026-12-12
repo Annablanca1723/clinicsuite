@@ -47,6 +47,8 @@ npm run dev                     # http://localhost:3000
 Usuarios de demostración (contraseña `Lumen-demo-2026!`; doble factor: añade la clave
 `JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP` en Google o Microsoft Authenticator): `direccion@lumen.demo`,
 `medico@lumen.demo`, `enfermeria@lumen.demo`, `estetica@lumen.demo`, `recepcion@lumen.demo`.
+Edición estética (Instituto Aura, sin datos médicos): `direccion@aura.demo`, `estetica@aura.demo`,
+`recepcion@aura.demo`, con la misma contraseña y la misma clave. Ver «Ediciones» en docs/ARQUITECTURA.md.
 
 Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`; recorrido en navegador: `npm run test:e2e`.
 
@@ -57,7 +59,7 @@ Cómo se mantiene estable al añadir módulos: [docs/ARQUITECTURA.md](docs/ARQUI
 La primera persona de dirección se crea desde el servidor, nunca desde la web:
 
 ```bash
-npm run alta:direccion -- --clinica "Clínica X" --canton ZH --nombre "Dra. Ana Pérez" --email ana@clinica.ch --operador "Quien hace el alta"
+npm run alta:direccion -- --clinica "Clínica X" --edicion medica --canton ZH --nombre "Dra. Ana Pérez" --email ana@clinica.ch --operador "Quien hace el alta"
 ```
 
 El script muestra **una vez** la contraseña inicial y el código de activación (caducan en 72 h).

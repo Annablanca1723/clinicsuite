@@ -31,7 +31,7 @@ export async function auditSystem(
 }
 
 export async function listAudit(ctx: Ctx, actionPrefix?: string) {
-  assertCan(ctx.role, "audit.view");
+  assertCan(ctx, "audit.view");
   await audit(ctx, "audit.view", "AuditLog", null, { filter: actionPrefix ?? null });
   const [logs, users] = await Promise.all([
     db.auditLog.findMany({

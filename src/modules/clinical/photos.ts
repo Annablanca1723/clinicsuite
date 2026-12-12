@@ -36,7 +36,7 @@ export async function uploadPhoto(
   ctx: Ctx,
   input: { patientId: string; kind: PhotoKind; file: Buffer; zone?: string | null; note?: string | null; appointmentId?: string | null },
 ) {
-  assertCan(ctx.role, "clinical.edit");
+  assertCan(ctx, "clinical.edit");
   if (!(await hasPhotoConsent(ctx, input.patientId))) {
     throw new BusinessError("Falta el consentimiento firmado para fotos clínicas");
   }
@@ -77,7 +77,7 @@ export async function uploadPhoto(
 
 
 export async function listPhotos(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "clinical.view");
+  assertCan(ctx, "clinical.view");
   await assertPatient(ctx, patientId);
   const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null, destroyedAt: null }, orderBy: { takenAt: "desc" } });
   await audit(ctx, "photo.list", "Patient", patientId, { count: rows.length });
@@ -90,7 +90,7 @@ export async function listPhotos(ctx: Ctx, patientId: string) {
 
 /** Devuelve la imagen descifrada para mostrarla; cada visualización queda en el registro de accesos. */
 export async function readPhoto(ctx: Ctx, photoId: string) {
-  assertCan(ctx.role, "clinical.view");
+  assertCan(ctx, "clinical.view");
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, destroyedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
   const data = await verifiedBytes(ctx, p);
@@ -112,7 +112,7 @@ export type RetractReason = keyof typeof RETRACT_REASONS;
  * Una foto de OTRA paciente (WRONG_PATIENT) queda en cuarentena: nunca se entrega a esta paciente.
  */
 export async function retractPhoto(ctx: Ctx, photoId: string, reason: string) {
-  assertCan(ctx.role, "clinical.edit");
+  assertCan(ctx, "clinical.edit");
   if (!Object.hasOwn(RETRACT_REASONS, reason)) throw new BusinessError("Indica por qué se retira la foto");
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");

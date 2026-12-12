@@ -5,8 +5,8 @@ derecho sanitario). **No es asesoramiento jurídico ni sustituye a un abogado.**
 la norma, qué pide, qué hace hoy el programa y qué falta. Estado: ✅ hecho · 🟡 parcial ·
 ⏳ pendiente · ⚖️ a decidir con especialista · 🚫 bloquea la entrada de datos reales.
 
-Última revisión: 11/12/2026 (revisión de especialista en protección de datos y derecho
-sanitario, contrastada con el código de la rama `piloto-2fa-usuarios`).
+Última revisión: 12/12/2026 (revisión de especialista en protección de datos y derecho
+sanitario, contrastada con el código de `main` en el commit 2af5840, PR #2 a #10 incluidas).
 
 ## 0. Quién es quién (aclara todo lo demás)
 
@@ -18,11 +18,39 @@ sanitario, contrastada con el código de la rama `piloto-2fa-usuarios`).
   encargo, seguridad (art. 8), no usar los datos para fines propios, no subcontratar sin
   autorización previa de la clínica (art. 9 al. 3), avisar a la clínica de cualquier brecha lo
   antes posible (art. 24 al. 3) y llevar su propio registro de actividades como encargado
-  (art. 12 al. 2).
+  (art. 12 al. 3).
 - **Riesgo penal personal**: la nLPD multa hasta 250 000 CHF a la persona física responsable
   por, entre otras cosas, no cumplir los requisitos mínimos de seguridad (art. 61 lit. c),
   subcontratar sin cumplir el art. 9 (art. 61 lit. b) o revelar datos personales secretos
-  conocidos por su profesión (art. 62). Esto aplica también al personal de ClinicSuite.
+  conocidos por su profesión (art. 62). Son delitos dolosos y perseguibles a instancia de parte.
+  Esto aplica también al personal de ClinicSuite. Además, la **empresa** puede ser multada con
+  hasta 50 000 CHF cuando identificar a la persona responsable exigiría una investigación
+  desproporcionada (art. 64).
+
+## 0 bis. Ediciones
+
+Este documento trata de la **edición médica** (ClinicSuite).
+
+La **edición estética** (SalonSuite, para institutos de estética y peluquerías) **no tiene módulos ni campos de salud**: ni historia clínica, anamnesis, alertas médicas, inyecciones, fotos clínicas o consentimientos médicos, ni AVS, caja de seguro o TARDOC. La base de datos lo impide con triggers, y una paciente no puede cambiar de clínica.
+
+**Límite honesto: los textos libres no se pueden controlar técnicamente.** Son la nota de la cita, el nombre de un servicio, las líneas de factura, los productos y los motivos. Alguien puede escribir «alergia al tinte, embarazada», y ningún trigger lo distingue. Por eso:
+- la pantalla avisa junto a la nota de la cita: «No anotes datos de salud»;
+- el contrato del instituto prohíbe anotar datos de salud en el programa;
+- si aun así se anotan, **son datos sensibles** (art. 5 lit. c nLPD) y el instituto responde de ellos. Las notas de cita van cifradas igualmente.
+
+Con esa salvedad, a la edición estética no le aplican el secreto médico (art. 321 CP) ni la conservación clínica de la historia. Sí le aplican:
+- la nLPD general: datos personales de clientas, deber de información, derecho de acceso (exportación solo por dirección) y de supresión;
+- el deber de discreción profesional del art. 62 nLPD (⚖️ mencionarlo en el contrato);
+- las reglas de marketing (consentimiento para comunicaciones).
+
+| Conservación en la edición estética | Plazo | Estado |
+|---|---|---|
+| Libros y justificantes contables, facturas incluidas (art. 958f CO; art. 70 LIVA) | 10 años desde el cierre del ejercicio (`retentionYears`, CHECK ≥ 10) | ✅ el plazo; ⏳ el proceso |
+| Ficha, citas, notas y consentimiento de marketing de la clienta (art. 6 apdo. 4 nLPD) | Se borran o anonimizan cuando dejan de ser necesarios. ⚖️ Propuesta: 3 años desde la última visita, o antes si la clienta lo pide (art. 30 y 32 nLPD), conservando la factura | ⏳ 🚫 **bloqueante antes de la primera clienta real de un instituto** (M1 de la revisión de la PR 9). Candado: en producción, `alta:direccion --edicion estetica` se rechaza hasta que exista |
+
+⚖️ Para revisar: anotar alergias o contraindicaciones (p. ej. la prueba del tinte o de la cera) es tratar datos de salud. Si un instituto lo necesita, habrá que diseñarlo aparte, por ejemplo con una casilla «prueba de alergia hecha» sin detalle.
+
+Producción (B1): los triggers solo protegen si el usuario de base de datos de la aplicación no es superusuario ni dueño de las tablas. Si lo fuera, podría desactivarlos. Lo mismo vale para el registro inalterable. Hay que comprobarlo al preparar el servidor.
 
 ## Bloqueantes antes de meter datos de pacientes reales 🚫
 
@@ -38,7 +66,8 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 3. **Evaluación de impacto (DSFA)** del piloto hecha por la clínica con apoyo de ClinicSuite,
    o al menos el análisis escrito de por qué no es necesaria (art. 22).
 4. **Registro de accesos guardado aparte** (OPDo art. 4 al. 5): las lecturas ya se registran
-   (PR #7); falta copiar el registro fuera del sistema principal y conservarlo al menos un año.
+   (PR #7); falta copiar el registro fuera del sistema principal, conservarlo al menos un año
+   y limitar su consulta a quien controla la protección de datos o la seguridad.
 5. **Información al paciente y consentimientos** listos (información nLPD, consentimiento
    para enviar datos al servicio de facturación o a la caja, fotos, marketing).
 6. **Procedimiento de brechas de seguridad** escrito, con responsables en ClinicSuite y en la
@@ -48,6 +77,19 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
    por todo el personal y proveedores con acceso.
 8. ~~Texto libre sin cifrar~~ ✅ hecho: notas de cita, zona de inyección y motivos de stock cifrados (PR #7).
 9. ~~Caducidad de sesión por inactividad~~ ✅ hecho (30 minutos, PR #2).
+10. **Usuario de base de datos sin privilegios** (B1 de la revisión de la PR 9): el usuario con
+    el que se conecta la aplicación no puede ser superusuario ni dueño de las tablas. Si lo fuera,
+    podría desactivar los triggers que protegen el registro, las notas firmadas y las ediciones.
+11. **Seguros de responsabilidad civil profesional y de ciberriesgos** contratados por ClinicSuite.
+    No es una obligación legal, pero el contrato de encargo y la responsabilidad sin límite por
+    negligencia grave (art. 100 CO) lo hacen imprescindible antes del piloto.
+12. **Copias de seguridad alcanzadas por la destrucción** (clave por fichero en KMS) o, mientras
+    tanto, retención corta y documentada en el contrato (ver sección 3).
+
+Bloqueante de la edición estética, antes de la primera clienta real de un instituto:
+
+13. **Plazo y proceso de borrado de los datos de clientas** (M1 de la revisión de la PR 9, ver
+    sección 0 bis). Hoy un candado impide dar de alta institutos en producción hasta que exista.
 
 ## 1. Protección de datos (nLPD / revDSG, en vigor desde el 1/9/2023, y OPDo / DSV)
 
@@ -55,18 +97,18 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 |---|---|---|---|
 | Datos de salud = datos sensibles (art. 5 lit. c) | Protección reforzada | Cifrado AES-256-GCM de alertas, nº AVS, nº de asegurado, anamnesis, notas clínicas, firmas, secreto de doble factor y fotos clínicas (sin metadatos EXIF/GPS, zona cifrada), con clave separada | 🟡 **en claro también revelan salud**: nombre y contacto del paciente junto a servicios de la agenda (p. ej. «toxina botulínica»), dosis de inyecciones, líneas de factura (las notas de cita y la zona de inyección ya van cifradas). Falta: cifrado de disco de base y copias, clave en KMS/HSM en Suiza 🚫, almacén de fotos en Suiza |
 | Seguridad adecuada (art. 8, OPDo art. 1-3) | Medidas técnicas y organizativas según el riesgo: confidencialidad, disponibilidad, integridad, trazabilidad | Roles y permisos, doble factor obligatorio, sesiones revocables, bloqueo 15 min tras 5 intentos, contraseña mínima de 12 caracteres (bcrypt), cabeceras de seguridad, aislamiento entre clínicas probado | 🟡 hecho: caducidad por inactividad (30 min), IP del registro solo de proxies de confianza (`TRUSTED_PROXY_HOPS`). Falta: copias de seguridad probadas y plan de recuperación; errores desconocidos se escriben en el log del servidor (`console.error`) y podrían contener datos; pruebas de intrusión externas antes de producción |
-| Registro de accesos (OPDo art. 4) | Para datos sensibles a gran escala: registrar como mínimo las operaciones y los accesos (quién, qué, fecha y hora, destinatario). **Guardar al menos 1 año, separado del sistema**, y solo consultable para fines de control | Registro de solo inserción (trigger) de lecturas y vista de ficha e historia, exportaciones, inyecciones, firmas, facturas, usuarios e inicios de sesión | 🟡 **corregido**: antes figuraba ✅. Hecho (PR #7): lecturas de listado de pacientes, agenda, facturas, anamnesis y fotos, guardando solo identificadores. Falta: copia fuera del sistema principal 🚫 (el trigger impide cambios desde la aplicación, pero no a un administrador de la base); acceso al registro limitado a quien controla; ⚖️ si el piloto es «gran escala» (si no lo es, mantenerlo igualmente) |
-| Reglamento de tratamiento (OPDo art. 5) | Responsable y encargado privados con datos sensibles a gran escala: documento con organización interna, procedimientos y medidas de seguridad | — | ⏳ **faltaba en la lista**. ⚖️ aplicabilidad al piloto; redactar el de ClinicSuite de todos modos |
-| Privacidad desde el diseño y por defecto (art. 7) | Minimizar datos y accesos | Recepción no ve historia médica; esteticista no ve caja; marketing desactivado por defecto; fotos solo con consentimiento firmado y no revocado | 🟡 recepción sí ve la agenda con el servicio (dato de salud): ⚖️ aceptable por necesidad; **nº AVS**: ver fila propia |
-| Número AVS (LAVS/AHVG art. 153b-153d) | Su uso sistemático fuera de la AVS solo está permitido a quien una ley autoriza | Campo cifrado y opcional en la ficha | ⏳ ⚖️ **nuevo**: no recogerlo para pacientes privados; solo si hace falta para facturar al seguro básico y con base legal confirmada |
+| Registro de accesos (OPDo art. 4, versión en vigor desde el 1/12/2025) | Para datos sensibles a gran escala: registrar como mínimo las operaciones y los accesos. Contenido mínimo (al. 4): quién, qué operación, fecha, hora y, si procede, destinatario. **Guardar al menos 1 año, separado del sistema**, y solo consultable para fines de control | Registro de solo inserción (trigger) de lecturas y vista de ficha e historia, exportaciones, inyecciones, firmas, facturas, usuarios e inicios de sesión | 🟡 **corregido**: antes figuraba ✅. Hecho (PR #7): lecturas de listado de pacientes, agenda, facturas, anamnesis y fotos, guardando solo identificadores. Falta: copia fuera del sistema principal 🚫 (el trigger impide cambios desde la aplicación, pero no a un administrador de la base); acceso al registro limitado a quien controla; ⚖️ si el piloto es «gran escala» (si no lo es, mantenerlo igualmente) |
+| Reglamento de tratamiento (OPDo art. 5) | Responsable y encargado privados con datos sensibles a gran escala: documento con organización interna, procedimientos y medidas de seguridad | — | ⏳ **faltaba en la lista**. ⚖️ aceptable sin él en un piloto con una sola clínica; obligatorio para ClinicSuite en cuanto haya varias clínicas. Redactarlo ya |
+| Privacidad desde el diseño y por defecto (art. 7) | Minimizar datos y accesos | Recepción no ve historia médica; esteticista no ve caja; marketing desactivado por defecto; fotos solo con consentimiento firmado y no revocado | 🟡 **dirección (OWNER) puede leer y firmar historias y registrar inyecciones aunque no sea profesional sanitaria** (ver sección 4); recepción ve la agenda con el servicio (dato de salud): ⚖️ aceptable por necesidad; **nº AVS**: ver fila propia |
+| Número AVS (art. 153c LAVS) | Uso sistemático solo con base legal: la de la LAMal es facturar a la caja | La ficha solo guarda caja, nº de asegurado y AVS si está marcada «factura al seguro básico» (CHECK en base de datos); quitar la marca los borra; sin ella no hay factura TARDOC. Al emitir una factura TARDOC se copian en ella, cifrados, caja, nº de asegurado y AVS (trigger: obligatorios al emitir e inalterables después), para conservarla 10 años (art. 958f CO) aunque la ficha pierda la marca; esa copia se destruye con la factura al final de su plazo (⏳ proceso de destrucción de facturas) | ✅ ⚖️ confirmar con el abogado (también LAA/LAI/LAM) |
 | Deber de informar (art. 19-21) | Informar al recoger los datos: identidad de la clínica, finalidad, destinatarios (incl. ClinicSuite, servicio de facturación, caja), países extranjeros | — | ⏳ 🚫 texto de información al paciente (recepción, web y app) |
-| Consentimiento para comunicar a terceros (art. 6 al. 7, art. 321 CP) | La clínica solo puede enviar datos a un servicio de facturación o cobro con consentimiento previo del paciente (salvo obligación legal) | — | ⏳ 🚫 **nuevo**: formulario de consentimiento (modelo PFPDT/FMH) y registrar en la ficha que se firmó y para qué |
-| Derecho de acceso (art. 25, OPDo art. 16-19) | Entregar los datos y la información del art. 25 al. 2 (finalidad, plazo, destinatarios…), en 30 días, en principio gratis | Exportación completa (JSON) con registro | 🟡 falta: formato legible (PDF), autor de cada nota, carta con la información del art. 25 al. 2 |
+| Consentimiento para comunicar a terceros (art. 6 al. 7, art. 321 CP) | Si el servicio de facturación trabaja **como encargado** de la clínica (solo envío técnico), la base es el art. 9 nLPD más un contrato con cláusula de secreto. Si actúa **por su cuenta** (factoring, cobro, cesión del crédito), hace falta el consentimiento previo del paciente | — | ⏳ 🚫 ⚖️ **nuevo**: determinar qué caso es el servicio de la clínica piloto; si hace falta, formulario de consentimiento (modelo PFPDT/FMH) y registrar en la ficha que se firmó y para qué |
+| Derecho de acceso (art. 25, OPDo art. 16-19) | Entregar los datos y la información del art. 25 al. 2 (finalidad, plazo, destinatarios…), en 30 días, en principio gratis | Exportación completa (JSON, con los ficheros de las fotos clínicas desde la PR #8) con registro | 🟡 falta: formato legible (PDF), autor de cada nota, carta con la información del art. 25 al. 2 |
 | Portabilidad (art. 28) | Entrega en formato electrónico usual | Exportación JSON | 🟡 |
 | Rectificación y supresión (art. 32) | Corregir datos inexactos; suprimir salvo obligación legal de conservar | Ficha editable; anamnesis por versiones; notas firmadas no se alteran (se añade nota nueva) | ✅ ⚖️ confirmar que la nota de corrección es suficiente y cómo responder a peticiones de borrado dentro del plazo de conservación |
 | Encargado del tratamiento (art. 9) | Contrato; subencargados solo con autorización previa de la clínica | ClinicSuite actúa como encargado | ⏳ 🚫 contrato de encargo y cláusula de secreto con cada clínica; lista de subencargados (alojamiento, copias, email, SMS, WhatsApp, TARDOC); devolución completa de datos de la clínica al terminar (hoy solo existe exportación por paciente) |
 | Comunicación al extranjero (art. 16-17, OPDo anexo 1) | Solo a países con protección adecuada o con garantías. EE. UU.: solo empresas certificadas en el Swiss-US DPF (desde el 15/9/2024) | Diseño: todo alojado en Suiza | ⏳ elegir proveedor suizo; WhatsApp (Meta), email y SMS: ⚖️ incluso con DPF, el secreto médico exige además que el proveedor no conozca la relación paciente-clínica sin consentimiento |
-| Registro de actividades (art. 12, OPDo art. 24) | Inventario; exentas las empresas de menos de 250 empleados salvo datos sensibles a gran escala | — | ⏳ el de ClinicSuite como encargado (art. 12 al. 2) y un modelo para la clínica |
+| Registro de actividades (art. 12, OPDo art. 24) | Inventario; exentas las empresas de menos de 250 empleados salvo datos sensibles a gran escala | — | ⏳ el de ClinicSuite como encargado (art. 12 al. 3) y un modelo para la clínica |
 | Evaluación de impacto (art. 22-23) | Si hay alto riesgo; si el riesgo residual sigue alto, consultar al PFPDT | — | ⏳ 🚫 hacerla (o documentar por qué no) antes del piloto |
 | Violaciones de seguridad (art. 24) | Clínica: avisar al PFPDT lo antes posible si hay alto riesgo. **ClinicSuite: avisar a la clínica lo antes posible** (al. 3) | El registro de accesos permite investigar | ⏳ 🚫 procedimiento, responsable y plazo interno (p. ej. 24 h a la clínica) |
 
@@ -84,7 +126,7 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |
 |---|---|---|---|
 | Deber de documentar (leyes cantonales de salud) | Historia completa, fechada y atribuible | Notas con autor y fecha; firma que bloquea (trigger); anamnesis por versiones; consentimiento con copia del texto y huella sha256 | ✅ |
-| Conservación mínima | 20 años desde el fin del tratamiento (art. 128a y 60 al. 1bis CO, en vigor desde 2020; FMH; PFPDT). Algunos cantones fijan 10, pero el plazo civil manda | `Clinic.retentionYears` por defecto 20 y la base de datos impide bajarlo (CHECK ≥ 20). El plazo se cuenta desde la ÚLTIMA actividad de la paciente de cualquier tipo: anamnesis, citas (cualquier estado), facturas y pagos, notas (creación, edición, firma), inyecciones, fotos, consentimientos | ✅ fotos · ⏳ resto de la historia · ⚖️ confirmar con el cantón de la clínica piloto que no exige otro plazo |
+| Conservación mínima | El mínimo legal lo fija la ley de salud del cantón (a menudo 10 años). ClinicSuite aplica **20 años por prudencia**: es el plazo de prescripción por daños corporales (art. 128a y 60 al. 1bis CO, desde 2020) y lo recomienda la FMH, pero no es un deber legal de conservar | `Clinic.retentionYears` por defecto 20; la base de datos impide bajarlo de 20 en la edición médica y de 10 en la estética (CHECK). El plazo se cuenta desde la ÚLTIMA actividad de la paciente de cualquier tipo: anamnesis, citas (cualquier estado), facturas y pagos, notas (creación, edición, firma), inyecciones, fotos, consentimientos | ✅ fotos · ⏳ resto de la historia · ⚖️ confirmar el plazo del cantón de la clínica piloto y que no fija un máximo inferior a 20 años |
 | Bloqueo legal (reclamación, requerimiento) | No destruir nada mientras haya una reclamación o un requerimiento abiertos | `ClinicalHold`: se activa solo al consultar fotos retiradas por «reclamación» o «autoridad»; solo dirección lo levanta; cualquier bloqueo activo impide la destrucción | ✅ |
 | Destrucción al vencer (nLPD art. 6 al. 4) | Destruir o anonimizar, con registro, y sin errores irreversibles | `npm run conservacion`: primero lista por clínica las pacientes y fotos afectadas con una huella; solo destruye con `--clinica <id> --confirmar <huella>` y si la lista no ha cambiado. Marca y registra en la misma transacción (`photo.destroyed` con operador y plazo); borra el fichero después y reintenta si falla. Un error en una clínica no detiene las demás | ✅ fotos |
 | Alcance actual de la destrucción (M3) | — | **Por ahora solo se destruyen las imágenes** de fotos clínicas. Notas, anamnesis, consentimientos, inyecciones y datos de la paciente se conservan; su destrucción o anonimización se hará en una fase posterior con la misma regla (última actividad + bloqueo legal + huella) | ⏳ |
@@ -98,7 +140,7 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 |---|---|---|---|
 | Trazabilidad (LPTh / HMG) | Saber qué lote recibió cada paciente y actuar ante una alerta o retirada | Punto de inyección con producto, lote, zona y dosis; lista de pacientes por lote; bloqueo de lotes caducados | ✅ |
 | Farmacovigilancia (LPTh art. 59) | Los profesionales deben notificar a Swissmedic efectos adversos graves o desconocidos (p. ej. toxina botulínica) | — | ⏳ **nuevo**: registrar efectos adversos en la historia y procedimiento de aviso |
-| Toxina botulínica y rellenos: acto médico | Solo personal autorizado | Servicios «requiere médico» solo se asignan a médicos; enfermería inyecta bajo delegación; esteticistas no pueden registrar inyecciones | ✅ ⚖️ confirmar delegación a enfermería en el cantón del piloto |
+| Toxina botulínica y rellenos: acto médico | Solo personal autorizado | Servicios «requiere médico» solo se asignan a médicos en la agenda; esteticistas y recepción no pueden registrar inyecciones. **Pero** dirección (OWNER) tiene `clinical.view/edit/sign` e `injection.create` sea o no médico, y el programa **no controla la delegación a enfermería**: NURSE puede registrar inyecciones sin comprobar ninguna delegación; de eso responde la clínica | 🟡 ⏳ código: dar los permisos clínicos a dirección solo si es profesional sanitaria (p. ej. con GLN); ⚖️ delegación a enfermería en el cantón del piloto |
 | Ácido hialurónico (MepV / ODim, incluye productos sin finalidad médica del anexo XVI MDR) | Notificar incidentes graves a Swissmedic y al proveedor | Trazabilidad por lote | 🟡 ⏳ registro de incidencias y aviso |
 
 ## 5. Facturación y seguro básico
@@ -118,6 +160,7 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 |---|---|---|---|
 | Publicidad por email/SMS/WhatsApp (LCD/UWG art. 3 lit. o) | Consentimiento previo y baja fácil | Casilla de consentimiento, desactivada por defecto | 🟡 ⏳ registrar fecha, origen y texto del consentimiento; baja en cada mensaje; ⚖️ segmentar por tratamientos usa datos de salud: consentimiento expreso |
 | Recordatorios de cita | Comunicación de servicio sin datos de salud; el proveedor de SMS/email es subencargado | — | ⏳ plantillas sin servicio ni datos clínicos; proveedor suizo |
+| Publicidad de medicamentos con receta (LPTh art. 32) | Prohibida la publicidad al público de medicamentos sujetos a receta: los mensajes no pueden nombrar la toxina botulínica (ni marcas como Botox) | — | ⏳ **nuevo**: plantillas de recordatorio y marketing sin nombres de medicamentos con receta; aviso al redactar campañas. Bloqueante cuando existan recordatorios o campañas |
 | Envío de documentos | Historia, exportaciones o facturas con datos clínicos no por email sin cifrar | — | ⏳ **nuevo**: entrega en mano, portal seguro o email cifrado (p. ej. HIN) |
 | Fotos clínicas | Consentimiento específico para cualquier uso fuera de la historia | Fotos solo con consentimiento firmado (plantilla de fotos), cifradas, sin metadatos, visibles solo para personal clínico y con registro de cada vista; retirar no borra | 🟡 ⏳ separación uso clínico/publicidad (consentimiento aparte para publicidad); almacén suizo |
 
@@ -125,7 +168,7 @@ Mientras no estén todos resueltos, el piloto solo puede usar datos ficticios.
 
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |
 |---|---|---|---|
-| ¿Es producto sanitario? (ODim / MepV, MDR) | Software con finalidad médica (diagnóstico, cálculo de dosis…) requiere conformidad | Solo gestión y documentación; no calcula dosis ni sugiere diagnósticos | ⚖️ confirmar y mantener esta línea; cualquier función de ayuda clínica o IA reabre la cuestión |
+| ¿Es producto sanitario? (ODim / MepV, MDR) | Software con finalidad médica (diagnóstico, cálculo de dosis…) requiere conformidad | Solo gestión y documentación; no calcula dosis ni sugiere diagnósticos | ⚖️ confirmar y mantener esta línea: **mostrar** lo anotado (p. ej. alergias al inyectar) sí; **interpretar** o cruzar la anamnesis con el producto para avisar de contraindicaciones, no. Cualquier función de ayuda clínica o IA (p. ej. los avisos clínicos de la PR #11) necesita su propia revisión de calificación antes de integrarse |
 
 ## 8. Pacientes de la UE (RGPD)
 
@@ -139,6 +182,7 @@ Abogado/a de protección de datos y derecho sanitario:
 
 1. ¿El piloto (una clínica, pocos médicos) es «gran escala» a efectos de OPDo art. 4 y 5 y de
    la evaluación de impacto? ¿Basta con un análisis escrito o hay que hacer la DSFA completa?
+   Con varias clínicas, ClinicSuite como encargado sí trataría datos de salud a gran escala.
 2. ¿Es suficiente el cifrado de campos con clave en un KMS suizo para que el proveedor de
    alojamiento no sea un riesgo de secreto profesional, o hace falta cifrar también nombres y
    agenda?
@@ -146,8 +190,9 @@ Abogado/a de protección de datos y derecho sanitario:
    auditoría, subencargados, devolución y borrado al terminar)? ¿Sirven los modelos FMH?
 4. ¿Puede la clínica guardar el número AVS de pacientes privados? ¿Y de pacientes del seguro
    básico?
-5. ¿Qué consentimiento exacto necesita el paciente para que la clínica envíe datos al servicio
-   de facturación (p. ej. Ärztekasse) y a las cajas? ¿Basta el modelo del PFPDT/FMH?
+5. El servicio de facturación de la clínica piloto (p. ej. Ärztekasse), ¿actúa como encargado
+   (basta el contrato) o por su cuenta, con cesión o cobro (hace falta consentimiento)? En el
+   segundo caso, ¿basta el modelo del PFPDT/FMH?
 6. ¿Se pueden usar WhatsApp, SMS o email para recordatorios y marketing? ¿Con qué consentimiento
    y qué proveedores?
 7. ¿Cómo se responde a una petición de borrado dentro del plazo de conservación?

@@ -35,6 +35,27 @@ Cada cambio pasa, antes de integrarse: comprobación de tipos, lint (incluye la 
 pruebas de reglas de negocio contra PostgreSQL real, pruebas de arquitectura, compilación y un
 recorrido completo en navegador real (`e2e/`). Si algo falla, el cambio no entra.
 
+## Ediciones: una sola base, dos productos
+
+Cada clínica tiene una edición (`Clinic.edition`), y con ella se decide qué módulos y permisos existen. No hay código duplicado.
+
+| | MEDICAL (ClinicSuite, clínicas con médico) | BEAUTY (SalonSuite, institutos de estética y peluquerías) |
+|---|---|---|
+| Módulos | todos | agenda, clientas, stock, caja, privacidad (sin `clinical`) |
+| Roles | dirección, médico, enfermería, esteticista, recepción | dirección, esteticista/estilista, recepción |
+| Datos de salud | sí: historia, anamnesis, inyecciones, fotos, consentimientos, alertas, AVS y caja | **ninguno** |
+| Facturación | privada con IVA + TARDOC | privada con IVA |
+| Conservación mínima | 20 años (art. 128a CO) | 10 años (art. 958f CO) |
+
+Cómo se impone, en tres capas:
+1. **Permisos** (`src/lib/rbac.ts`). `can(ctx, permiso)` exige que el permiso lo tengan a la vez el rol y la edición. Toda función de negocio ya llama a `assertCan`, así que un módulo médico no responde en una clínica estética aunque alguien llame directamente a la acción.
+2. **Reglas de negocio**: AVS, alertas y caja de seguro en la ficha; TARDOC; inyectables; roles.
+3. **Base de datos** (migración `ediciones`). Los triggers rechazan cualquier escritura de datos de salud en una clínica BEAUTY, y que una clínica médica pase a estética. Aunque la aplicación tuviera un fallo, la edición estética no puede guardar datos de salud.
+
+La edición se elige al dar de alta la clínica (`npm run alta:direccion -- --edicion medica|estetica`) y no tiene valor por defecto en el script. Una estética puede ampliarse a médica. Una médica no puede pasar a estética.
+
+Un módulo nuevo indica en qué ediciones existe añadiendo sus permisos a `MEDICAL_ONLY` en `rbac.ts` si es solo médico.
+
 ## Añadir un módulo nuevo (p. ej. nóminas)
 
 1. Crear `src/modules/payroll/` con su `index.ts`.

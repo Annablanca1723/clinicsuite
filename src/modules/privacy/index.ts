@@ -2,7 +2,7 @@
 // No tiene tablas propias: solo usa las entradas públicas de los demás.
 import type { Ctx } from "@/lib/context";
 import { audit } from "@/lib/audit";
-import { assertCan, can } from "@/lib/rbac";
+import { can } from "@/lib/rbac";
 import { sha256 } from "@/lib/crypto";
 import { BusinessError } from "@/lib/errors";
 import * as patients from "@/modules/patients";
@@ -17,29 +17,28 @@ const { exportBilling } = billing;
 
 /** Derecho de acceso (nLPD art. 25): exporta todos los datos de un paciente. */
 export async function exportPatientData(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "clinical.view");
-  if (ctx.role !== "OWNER" && ctx.role !== "DOCTOR") {
+  if (!can(ctx, "privacy.export")) {
     await audit(ctx, "patient.export_denied", "Patient", patientId);
     throw new BusinessError("Solo dirección o un médico pueden exportar los datos de una paciente");
   }
+  const medical = ctx.edition === "MEDICAL";
   const [patient, anamneses, clinical, appointments, invoices, photoFiles] = await Promise.all([
     getPatient(ctx, patientId),
-    listAnamneses(ctx, patientId),
-    exportClinical(ctx, patientId),
+    medical ? listAnamneses(ctx, patientId) : [],
+    medical ? exportClinical(ctx, patientId) : null,
     listPatientAppointments(ctx, patientId),
-    can(ctx.role, "billing.view") ? exportBilling(ctx, patientId) : [],
-    exportPhotoFiles(ctx, patientId),
+    can(ctx, "billing.view") ? exportBilling(ctx, patientId) : [],
+    medical ? exportPhotoFiles(ctx, patientId) : [],
   ]);
   await audit(ctx, "patient.export", "Patient", patientId);
   return {
     exportedAt: new Date().toISOString(),
     patient,
-    anamneses,
-    ...clinical,
+    ...(medical && { anamneses, ...clinical }),
     appointments: appointments.map((a) => ({ startsAt: a.startsAt, service: a.service.name, status: a.status, notes: a.notes })),
     invoices,
     // Imágenes (JPEG en base64), incluidas las retiradas, salvo las que eran de OTRA paciente.
-    photoFiles,
+    ...(medical && { photoFiles }),
   };
 }
 

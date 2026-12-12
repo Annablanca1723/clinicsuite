@@ -40,10 +40,10 @@ describe("importes e IVA", () => {
 
 describe("permisos", () => {
   it("recepción no ve historia clínica; esteticista no ve caja", () => {
-    expect(can("RECEPTION", "clinical.view")).toBe(false);
-    expect(can("RECEPTION", "billing.edit")).toBe(true);
-    expect(can("THERAPIST", "billing.view")).toBe(false);
-    expect(can("NURSE", "clinical.sign")).toBe(false);
-    expect(can("DOCTOR", "clinical.sign")).toBe(true);
+    expect(can({ role: "RECEPTION", edition: "MEDICAL" }, "clinical.view")).toBe(false);
+    expect(can({ role: "RECEPTION", edition: "MEDICAL" }, "billing.edit")).toBe(true);
+    expect(can({ role: "THERAPIST", edition: "MEDICAL" }, "billing.view")).toBe(false);
+    expect(can({ role: "NURSE", edition: "MEDICAL" }, "clinical.sign")).toBe(false);
+    expect(can({ role: "DOCTOR", edition: "MEDICAL" }, "clinical.sign")).toBe(true);
   });
 });
