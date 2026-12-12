@@ -10,6 +10,8 @@ export {
   listAnamneses,
   assertPatient,
   clinicalWarnings,
+  billsBasicInsurance,
+  insuranceForInvoice,
   patientsWithActivitySince,
   type PatientInput,
 } from "./service";

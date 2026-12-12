@@ -1,4 +1,4 @@
-import type { BillingType, PaymentMethod, Prisma } from "@prisma/client";
+import type { BillingType, Patient, PaymentMethod, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
@@ -7,7 +7,7 @@ import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
-import { assertPatient } from "@/modules/patients";
+import { assertPatient, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
@@ -32,7 +32,7 @@ export async function getInvoice(ctx: Ctx, id: string) {
   });
   if (!inv) throw new NotFoundError("Factura");
   await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
-  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
+  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), billedInsurer: decryptOpt(inv.billedInsurer), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
 }
 
 export async function listPatientInvoices(ctx: Ctx, patientId: string) {
@@ -85,13 +85,19 @@ export async function exportBilling(ctx: Ctx, patientId: string) {
   assertCan(ctx, "billing.view");
   const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
   await audit(ctx, "invoice.export", "Patient", patientId, { count: rows.length });
-  return rows.map((r) => ({ ...r, cancelReason: decryptOpt(r.cancelReason) }));
+  return rows.map((r) => ({
+    ...r, cancelReason: decryptOpt(r.cancelReason),
+    billedInsurer: decryptOpt(r.billedInsurer), billedInsuranceNumber: decryptOpt(r.billedInsuranceNumber), billedAhvNumber: decryptOpt(r.billedAhvNumber),
+  }));
 }
 
 export async function createInvoice(ctx: Ctx, patientId: string, billingType: BillingType = "PRIVATE") {
   assertCan(ctx, "billing.edit");
   if (billingType === "TARDOC" && ctx.edition !== "MEDICAL") throw new BusinessError("Esta edición no factura por TARDOC");
   await assertPatient(ctx, patientId);
+  if (billingType === "TARDOC" && !(await billsBasicInsurance(ctx, patientId))) {
+    throw new BusinessError("Para facturar por TARDOC marca en la ficha que factura al seguro básico y completa caja y AVS");
+  }
   const inv = await db.invoice.create({ data: { clinicId: ctx.clinicId, patientId, billingType } });
   await audit(ctx, "invoice.create", "Invoice", inv.id);
   return inv;
@@ -168,7 +174,9 @@ export async function issueInvoice(ctx: Ctx, id: string) {
       update: { last: { increment: 1 } },
     });
     const number = `${year}-${String(counter.last).padStart(5, "0")}`;
-    const out = await tx.invoice.update({ where: { id }, data: { status: "ISSUED", number, issuedAt: new Date() } });
+    // TARDOC: copia de los datos de seguro con los que se emite (la ficha puede cambiar después).
+    const billed = inv.billingType === "TARDOC" ? await billedInsuranceCopy(tx, inv.patientId) : {};
+    const out = await tx.invoice.update({ where: { id }, data: { status: "ISSUED", number, issuedAt: new Date(), ...billed } });
     await audit(ctx, "invoice.issue", "Invoice", id, { number }, tx);
     return out;
   });
@@ -176,7 +184,7 @@ export async function issueInvoice(ctx: Ctx, id: string) {
   if (inv.billingType === "TARDOC") {
     const full = await loadFull();
     const provider = await providerOf(full);
-    const res = await tardocConnector().submit({ invoice: full, patient: full.patient, provider });
+    const res = await tardocConnector().submit({ invoice: full, patient: billedPatient(full), provider });
     await db.invoice.update({ where: { id }, data: { externalRef: res.externalRef } });
     await audit(ctx, "invoice.tardoc_submit", "Invoice", id, res);
   }
@@ -231,4 +239,15 @@ export async function patientsWithActivitySince(clinicId: string, since: Date): 
     distinct: ["patientId"],
   });
   return rows.map((r) => r.patientId);
+}
+
+/** Caja, nº de asegurado y AVS de la ficha en el momento de emitir, cifrados para guardarlos en la factura. */
+async function billedInsuranceCopy(tx: Tx, patientId: string) {
+  const p = await insuranceForInvoice(patientId, tx);
+  return { billedInsurer: encryptOpt(p.insurer), billedInsuranceNumber: encryptOpt(p.insuranceNumber), billedAhvNumber: encryptOpt(p.ahvNumber) };
+}
+
+/** Lo que recibe el conector: los datos de seguro de la FACTURA, no los actuales de la ficha. */
+function billedPatient<T extends { patient: Patient; billedInsurer: string | null; billedInsuranceNumber: string | null; billedAhvNumber: string | null }>(full: T): Patient {
+  return { ...full.patient, basicInsurance: true, insurer: decryptOpt(full.billedInsurer), insuranceNumber: full.billedInsuranceNumber, ahvNumber: full.billedAhvNumber };
 }

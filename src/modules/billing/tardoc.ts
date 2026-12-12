@@ -5,6 +5,10 @@
 // exportar (XML/JSON) y subirla a mano en el portal del servicio.
 import type { Invoice, InvoiceLine, Patient, User } from "@prisma/client";
 
+/**
+ * Lo que recibe el conector. OJO: en `patient`, insuranceNumber y ahvNumber llegan CIFRADOS (copia de la
+ * factura): el conector real (Ärztekasse/MediData, XML) tiene que descifrarlos con decrypt() al generar el envío.
+ */
 export interface TardocSubmission {
   invoice: Invoice & { lines: InvoiceLine[] };
   patient: Patient;
@@ -23,7 +27,9 @@ export function validateTardoc(s: TardocSubmission): string[] {
     if (!l.tardocCode) errors.push(`La línea «${l.description}» no tiene código TARDOC`);
     if (l.vatRateBp !== 0) errors.push(`La línea «${l.description}» lleva IVA; los actos TARDOC van exentos`);
   }
+  if (!s.patient.basicInsurance) errors.push("La ficha no está marcada como «factura al seguro básico»");
   if (!s.patient.insurer) errors.push("El paciente no tiene caja de seguro");
+  if (!s.patient.ahvNumber) errors.push("El paciente no tiene nº AVS");
   if (!s.provider.gln) errors.push("El profesional no tiene GLN");
   return errors;
 }
