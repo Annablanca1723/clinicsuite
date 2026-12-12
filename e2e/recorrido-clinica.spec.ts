@@ -109,7 +109,8 @@ test("alta de usuario: contraseña inicial, doble factor y cambio de contraseña
   // Códigos de recuperación: se ven una vez.
   await expect(page).toHaveURL(/\/cuenta\/recuperacion/);
   await expect(page.getByTestId("recovery-codes").locator("li")).toHaveCount(10);
-  await page.click("button:has-text('Los he guardado')");
+  // Esperar a salir de /cuenta/recuperacion (el patrón /cuenta/ ya coincidía antes de pulsar).
+  await Promise.all([page.waitForURL((u) => !u.pathname.endsWith("/recuperacion")), page.click("button:has-text('Los he guardado')")]);
   await expect(page).toHaveURL(/\/cuenta/);
   await page.goto("/cuenta/recuperacion");
   await expect(page.getByTestId("recovery-codes")).toHaveCount(0);
