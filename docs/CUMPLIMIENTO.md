@@ -25,7 +25,7 @@ Con esa salvedad, a la edición estética no le aplican el secreto médico (art.
 | Conservación en la edición estética | Plazo | Estado |
 |---|---|---|
 | Libros y justificantes contables, facturas incluidas (art. 958f CO; art. 70 LIVA) | 10 años desde el cierre del ejercicio (`retentionYears`, CHECK ≥ 10) | ✅ el plazo; ⏳ el proceso |
-| Ficha, citas, notas y consentimiento de marketing de la clienta (art. 6 apdo. 4 nLPD) | Se borran o anonimizan cuando dejan de ser necesarios. ⚖️ Propuesta: 3 años desde la última visita, o antes si la clienta lo pide (art. 30 y 32 nLPD), conservando la factura | ⏳ **bloqueante antes de la primera clienta real de un instituto** (M1 de la revisión de la PR 9) |
+| Ficha, citas, notas y consentimiento de marketing de la clienta (art. 6 apdo. 4 nLPD) | Se borran o anonimizan cuando dejan de ser necesarios. ⚖️ Propuesta: 3 años desde la última visita, o antes si la clienta lo pide (art. 30 y 32 nLPD), conservando la factura | ⏳ **bloqueante antes de la primera clienta real de un instituto** (M1 de la revisión de la PR 9). Candado: en producción, `alta:direccion --edicion estetica` se rechaza hasta que exista |
 
 ⚖️ Para revisar: anotar alergias o contraindicaciones (p. ej. la prueba del tinte o de la cera) es tratar datos de salud. Si un instituto lo necesita, habrá que diseñarlo aparte, por ejemplo con una casilla «prueba de alergia hecha» sin detalle.
 
