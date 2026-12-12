@@ -235,7 +235,7 @@ model Appointment {
   startsAt       DateTime
   endsAt         DateTime
   status         AppointmentStatus @default(BOOKED)
-  notes          String?
+  notes          String? // enc (puede contener datos de salud)
   createdAt      DateTime          @default(now())
 
   injections    InjectionRecord[]
@@ -274,7 +274,7 @@ model InjectionRecord {
   practitioner   User         @relation(fields: [practitionerId], references: [id])
   lotId          String
   lot            Lot          @relation(fields: [lotId], references: [id])
-  zone           String // p. ej. "glabela", "labio superior"
+  zone           String // enc; p. ej. "glabela", "labio superior"
   quantity       Decimal      @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
   createdAt      DateTime     @default(now())
 
@@ -308,6 +308,7 @@ model ClinicalPhoto {
   takenAt       DateTime     @default(now())
   deletedAt     DateTime? // retirada lógica (p. ej. foto equivocada); el fichero se conserva hasta fin de conservación
   destroyedAt   DateTime? // fichero destruido al acabar el plazo de conservación (queda solo este rastro)
+  retractReason String? // enc; motivo de la retirada
 
   @@index([patientId, takenAt])
 }
@@ -363,7 +364,7 @@ model StockMovement {
   lot         Lot              @relation(fields: [lotId], references: [id])
   type        MovementType
   quantity    Decimal          @db.Decimal(10, 2) // positivo entra, negativo sale
-  reason      String?
+  reason      String? // enc; texto libre (puede nombrar a una paciente)
   userId      String
   injectionId String?          @unique
   injection   InjectionRecord? @relation(fields: [injectionId], references: [id])
@@ -397,6 +398,7 @@ model Invoice {
   appointment    Appointment?  @relation(fields: [appointmentId], references: [id])
   billingType    BillingType   @default(PRIVATE)
   status         InvoiceStatus @default(DRAFT)
+  cancelReason   String? // enc; motivo de la anulación (no va en el registro de accesos)
   subtotalRappen Int           @default(0)
   vatRappen      Int           @default(0)
   totalRappen    Int           @default(0)

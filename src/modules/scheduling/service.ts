@@ -5,6 +5,7 @@ import { audit } from "@/lib/audit";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
+import { decryptOpt, encryptOpt } from "@/lib/crypto";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 
@@ -21,7 +22,7 @@ const ACTIVE: AppointmentStatus[] = ["BOOKED", "CONFIRMED", "ARRIVED", "DONE"];
 
 export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
   assertCan(ctx.role, "agenda.view");
-  return db.appointment.findMany({
+  const rows = await db.appointment.findMany({
     where: { clinicId: ctx.clinicId, startsAt: { gte: from, lt: to } },
     include: {
       patient: { select: { id: true, firstName: true, lastName: true } },
@@ -32,16 +33,21 @@ export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
     },
     orderBy: { startsAt: "asc" },
   });
+  // Registro de lecturas (OPDo art. 4): qué periodo de agenda se consultó y cuántas citas.
+  await audit(ctx, "agenda.view", "Appointment", null, { from: from.toISOString(), to: to.toISOString(), count: rows.length });
+  return rows.map((a) => ({ ...a, notes: decryptOpt(a.notes) }));
 }
 
 export async function listPatientAppointments(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "agenda.view");
   await assertPatient(ctx, patientId);
-  return db.appointment.findMany({
+  const rows = await db.appointment.findMany({
     where: { patientId, clinicId: ctx.clinicId },
     include: { service: { select: { name: true } }, practitioner: { select: { name: true } } },
     orderBy: { startsAt: "desc" },
   });
+  await audit(ctx, "appointment.list_patient", "Patient", patientId, { count: rows.length });
+  return rows.map((a) => ({ ...a, notes: decryptOpt(a.notes) }));
 }
 
 /** Profesionales, servicios y salas activos para el formulario de la agenda. */
@@ -103,7 +109,7 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
   }
 
   const a = await db.appointment.create({
-    data: { ...d, roomId: d.roomId || null, clinicId: ctx.clinicId, startsAt, endsAt },
+    data: { ...d, notes: encryptOpt(d.notes?.trim() || null), roomId: d.roomId || null, clinicId: ctx.clinicId, startsAt, endsAt },
   });
   await audit(ctx, "appointment.create", "Appointment", a.id);
   return a;

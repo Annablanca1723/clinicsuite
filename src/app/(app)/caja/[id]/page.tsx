@@ -60,6 +60,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         <div className="flex gap-2">
           <span className="badge bg-stone-100 text-stone-700">{STATUS_LABEL[inv.status]}</span>
           {inv.status !== "DRAFT" && <PrintButton />}
+          {inv.status === "CANCELLED" && inv.cancelReason && <span className="no-print text-xs text-stone-500">Motivo de la anulación: {inv.cancelReason}</span>}
         </div>
       </div>
 

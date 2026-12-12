@@ -80,6 +80,7 @@ export async function listPhotos(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
   const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null, destroyedAt: null }, orderBy: { takenAt: "desc" } });
+  await audit(ctx, "photo.list", "Patient", patientId, { count: rows.length });
   // La clave del almacén no sale del módulo.
   return rows.map((r) => ({
     id: r.id, kind: r.kind, zone: decryptOpt(r.zone), takenAt: r.takenAt, width: r.width, height: r.height,
@@ -103,8 +104,8 @@ export async function retractPhoto(ctx: Ctx, photoId: string, reason: string) {
   if (!reason.trim()) throw new BusinessError("Indica por qué se retira la foto");
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
-  await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date() } });
-  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { reason, patientId: p.patientId });
+  await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date(), retractReason: encryptOpt(reason.trim()) } });
+  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { patientId: p.patientId, hasReason: true });
 }
 
 /** Descifra y comprueba la huella. Un fallo es señal de manipulación o daño: se registra y se avisa. */
