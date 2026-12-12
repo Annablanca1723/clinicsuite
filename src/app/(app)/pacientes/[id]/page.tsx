@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
@@ -240,7 +240,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                       <figcaption className="mt-1 text-xs text-stone-600"><b>{PHOTO_KIND[ph.kind]}</b> · {fDate(ph.takenAt)}{ph.note ? ` · ${ph.note}` : ""}</figcaption>
                       {can(ctx.role, "clinical.edit") && (
                         <details className="text-xs text-stone-500"><summary className="cursor-pointer">Retirar</summary>
-                          <form action={retract} className="mt-1 flex gap-1"><input type="hidden" name="id" value={id} /><input type="hidden" name="photoId" value={ph.id} /><input name="reason" placeholder="Motivo" className="input py-0.5 text-xs" required /><button className="underline">OK</button></form>
+                          <form action={retract} className="mt-1 flex gap-1"><input type="hidden" name="id" value={id} /><input type="hidden" name="photoId" value={ph.id} /><select name="reason" required defaultValue="" className="input py-0.5 text-xs"><option value="" disabled>Motivo</option>{Object.entries(RETRACT_REASONS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select><button className="underline">OK</button></form>
                         </details>
                       )}
                     </figure>

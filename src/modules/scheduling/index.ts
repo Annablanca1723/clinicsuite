@@ -10,4 +10,5 @@ export {
   createAppointment,
   setAppointmentStatus,
   completeAppointment,
+  patientsWithActivitySince,
 } from "./service";

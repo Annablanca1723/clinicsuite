@@ -37,7 +37,11 @@ qué hace hoy el programa y qué falta. Estado: ✅ hecho · 🟡 parcial · ⏳
 | Requisito | Qué pide | Cómo lo cubre ClinicSuite | Estado |
 |---|---|---|---|
 | Deber de documentar (leyes cantonales de salud) | Historia completa, fechada y atribuible | Notas con autor y fecha; firma que bloquea (trigger en base de datos); anamnesis por versiones; consentimiento con copia del texto y huella sha256 | ✅ |
-| Conservación mínima | Cantones: al menos 10 años. FMH recomienda 20 años desde el fin del tratamiento (plazo de prescripción por daños corporales, art. 60 y 128a CO) | No existe borrado de historia clínica | 🟡 ⏳ regla de conservación por cantón (por defecto 20 años) y proceso de destrucción o anonimización al vencer, con registro |
+| Conservación mínima | 20 años desde el fin del tratamiento (art. 128a y 60 al. 1bis CO, en vigor desde 2020; FMH; EDÖB). Algunos cantones fijan 10, pero el plazo civil manda | `Clinic.retentionYears` por defecto 20 y la base de datos impide bajarlo (CHECK ≥ 20). El plazo se cuenta desde la ÚLTIMA actividad de la paciente de cualquier tipo: anamnesis, citas (cualquier estado), facturas y pagos, notas (creación, edición, firma), inyecciones, fotos, consentimientos | ✅ fotos · ⏳ resto de la historia |
+| Bloqueo legal (reclamación, requerimiento) | No destruir nada mientras haya una reclamación o un requerimiento abiertos | `ClinicalHold`: se activa solo al consultar fotos retiradas por «reclamación» o «autoridad»; solo dirección lo levanta; cualquier bloqueo activo impide la destrucción | ✅ |
+| Destrucción al vencer | Destruir o anonimizar, con registro, y sin errores irreversibles | `npm run conservacion`: primero lista por clínica las pacientes y fotos afectadas con una huella; solo destruye con `--clinica <id> --confirmar <huella>` y si la lista no ha cambiado. Marca y registra en la misma transacción (`photo.destroyed` con operador y plazo); borra el fichero después y reintenta si falla. Un error en una clínica no detiene las demás | ✅ fotos |
+| Alcance actual de la destrucción (M3) | — | **Por ahora solo se destruyen las imágenes** de fotos clínicas. Notas, anamnesis, consentimientos, inyecciones y datos de la paciente se conservan; su destrucción o anonimización se hará en una fase posterior con la misma regla (última actividad + bloqueo legal + huella) | ⏳ |
+| Copias de seguridad (M2) | La destrucción debe alcanzar también a las copias | Las copias de seguridad siguen conteniendo los ficheros destruidos hasta que caducan. Solución prevista antes de datos reales: una clave por fichero guardada fuera del almacén (KMS); al destruir se borra la clave y la copia queda ilegible («crypto-shredding»). Mientras tanto, la retención de las copias debe ser corta y documentada en el contrato de encargo | ⏳ antes de datos reales |
 | Conservación de facturas y contabilidad (CO art. 958f) | 10 años | Facturas nunca se borran, solo se anulan | ✅ |
 | Derecho del paciente a consultar su historia | Copia a petición | Exportación nLPD | 🟡 PDF legible |
 
@@ -84,7 +88,7 @@ qué hace hoy el programa y qué falta. Estado: ✅ hecho · 🟡 parcial · ⏳
 2. Contrato de encargo y cláusula de secreto profesional; lista de subencargados.
 3. Elección del alojamiento suizo y gestión de claves.
 4. Textos: información al paciente, consentimientos (tratamiento, fotos, marketing), política de privacidad.
-5. Plazo de conservación por cantón de la clínica piloto y procedimiento de destrucción.
+5. Confirmar con el asesor legal el plazo de 20 años y el procedimiento de destrucción de fotos; clave por fichero (KMS) para que la destrucción alcance a las copias de seguridad.
 6. Procedimiento de incidentes de seguridad.
 
 ## Fuentes consultadas

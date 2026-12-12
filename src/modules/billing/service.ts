@@ -221,3 +221,13 @@ export async function dailyCash(ctx: Ctx, day: Date) {
   for (const p of payments) byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amountRappen;
   return { byMethod, total: payments.reduce((s, p) => s + p.amountRappen, 0), count: payments.length };
 }
+
+/** Para el fin de conservación: pacientes con una factura creada o emitida, o un pago recibido, desde `since`. */
+export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
+  const rows = await db.invoice.findMany({
+    where: { clinicId, OR: [{ createdAt: { gte: since } }, { issuedAt: { gte: since } }, { payments: { some: { receivedAt: { gte: since } } } }] },
+    select: { patientId: true },
+    distinct: ["patientId"],
+  });
+  return rows.map((r) => r.patientId);
+}

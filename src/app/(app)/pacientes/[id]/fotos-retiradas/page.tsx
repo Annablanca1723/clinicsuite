@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
-import { listRetractedPhotos, RETRACTED_ACCESS_REASONS } from "@/modules/clinical";
+import { activeLegalHold, assertRetractedViewer, listRetractedPhotos, releaseLegalHold, RETRACT_REASONS, RETRACTED_ACCESS_REASONS } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { run, str } from "@/lib/actions";
 import { fDate, fDateTime } from "@/lib/format";
@@ -14,13 +14,21 @@ const PREFIX = "retiradas";
 
 async function open(form: FormData) {
   "use server";
-  const { sessionId } = await requireCtx("clinical.view");
+  const { ctx, sessionId } = await requireCtx("clinical.view");
   const id = str(form, "id");
   const reason = str(form, "reason").trim();
   await run(`/pacientes/${id}/fotos-retiradas`, async () => {
+    await assertRetractedViewer(ctx, id);
     if (!Object.hasOwn(RETRACTED_ACCESS_REASONS, reason)) throw new BusinessError("Indica el motivo de la consulta");
     await setNotice(sessionId, `${PREFIX}|${id}|${reason}`);
   }, `/pacientes/${id}/fotos-retiradas`);
+}
+
+async function release(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("clinical.view");
+  const id = str(form, "id");
+  await run(`/pacientes/${id}/fotos-retiradas`, () => releaseLegalHold(ctx, id));
 }
 
 async function close(form: FormData) {
@@ -34,6 +42,11 @@ export default async function RetractedPhotos({ params, searchParams }: { params
   const { ctx, sessionId } = await requireCtx("clinical.view");
   const { id } = await params;
   const sp = await searchParams;
+  if (ctx.role !== "OWNER" && ctx.role !== "DOCTOR") {
+    await assertRetractedViewer(ctx, id).catch(() => undefined); // deja el intento en el registro
+    return <p className="text-sm text-stone-600">Solo dirección o un médico pueden consultar fotos retiradas.</p>;
+  }
+  const hold = await activeLegalHold(ctx, id);
   const notice = await readNotice(sessionId);
   const [prefix, patientId, ...rest] = notice?.split("|") ?? [];
   const reason = prefix === PREFIX && patientId === id ? rest.join("|") : null;
@@ -44,6 +57,14 @@ export default async function RetractedPhotos({ params, searchParams }: { params
       <Flash sp={sp} />
       <Link href={`/pacientes/${id}`} className="text-sm underline">← Volver a la ficha</Link>
       <h1 className="h1">Fotos retiradas</h1>
+      {hold && (
+        <div className="card max-w-lg space-y-2 border-amber-300 bg-amber-50 text-sm">
+          <p><b>Bloqueo legal activo</b> desde {fDate(hold.createdAt)} ({RETRACTED_ACCESS_REASONS[hold.reason as "CLAIM" | "AUTHORITY"]}). No se destruirá ningún dato de esta paciente mientras dure.</p>
+          {ctx.role === "OWNER" && (
+            <form action={release}><input type="hidden" name="id" value={id} /><button className="btn-secondary">Levantar el bloqueo (reclamación o requerimiento cerrado)</button></form>
+          )}
+        </div>
+      )}
       {!photos ? (
         <form action={open} className="card max-w-lg space-y-2">
           <p className="text-sm text-stone-600">Solo dirección o un médico. Indica para qué las consultas: quedará en el registro de accesos.</p>
@@ -62,7 +83,7 @@ export default async function RetractedPhotos({ params, searchParams }: { params
               <figure key={p.id} className="w-56">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src={p.image} alt="Foto retirada" className="h-56 w-56 rounded-lg border border-stone-200 object-cover" />
-                <figcaption className="mt-1 text-xs text-stone-600">Tomada {fDate(p.takenAt)} · retirada {fDateTime(p.retractedAt)}{p.zone ? ` · ${p.zone}` : ""}{p.note ? ` · ${p.note}` : ""}</figcaption>
+                <figcaption className="mt-1 text-xs text-stone-600">{RETRACT_REASONS[p.retractReason]} · tomada {fDate(p.takenAt)} · retirada {fDateTime(p.retractedAt)}{p.zone ? ` · ${p.zone}` : ""}{p.note ? ` · ${p.note}` : ""}</figcaption>
               </figure>
             ))}
           </div>

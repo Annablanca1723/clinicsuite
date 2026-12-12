@@ -128,6 +128,7 @@ model Patient {
   injections   InjectionRecord[]
   invoices     Invoice[]
   photos       ClinicalPhoto[]
+  holds        ClinicalHold[]
 
   @@index([clinicId, lastName])
 }
@@ -308,7 +309,8 @@ model ClinicalPhoto {
   takenAt       DateTime     @default(now())
   deletedAt     DateTime? // retirada lógica (p. ej. foto equivocada); el fichero se conserva hasta fin de conservación
   destroyedAt   DateTime? // fichero destruido al acabar el plazo de conservación (queda solo este rastro)
-  retractReason String? // enc; motivo de la retirada
+  retractReason String? // código de la lista cerrada (RETRACT_REASONS); WRONG_PATIENT = de otra paciente, nunca se entrega a esta
+  blobRemovedAt DateTime? // fichero borrado del almacén tras la destrucción (se reintenta si falló)
 
   @@index([patientId, takenAt])
 }
@@ -460,4 +462,19 @@ model AuditLog {
 
   @@index([clinicId, createdAt])
   @@index([clinicId, entity, entityId])
+}
+
+/// Bloqueo legal (reclamación, requerimiento de una autoridad): mientras esté activo no se destruye
+/// nada de la paciente, aunque haya vencido el plazo de conservación.
+model ClinicalHold {
+  id           String    @id @default(cuid())
+  patientId    String
+  patient      Patient   @relation(fields: [patientId], references: [id])
+  reason       String // CLAIM | AUTHORITY
+  createdById  String
+  createdAt    DateTime  @default(now())
+  releasedAt   DateTime?
+  releasedById String?
+
+  @@index([patientId])
 }

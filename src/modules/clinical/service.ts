@@ -168,7 +168,7 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
   await audit(ctx, "clinical.export", "Patient", patientId);
   return {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
-    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt })),
+    photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt, retractReason: p.retractReason, destroyedAt: p.destroyedAt })),
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
