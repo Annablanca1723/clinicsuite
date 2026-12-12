@@ -2,14 +2,14 @@ import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { addAnamnesis, clinicalWarnings, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { activeLegalHold, releaseLegalHold, collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { sha256 } from "@/lib/crypto";
 import { listActiveDoctors } from "@/lib/users";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
 import { usableLots } from "@/modules/inventory";
-import { can } from "@/lib/rbac";
+import { can, isPhysician } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { chf } from "@/lib/money";
 import { fDate, fDateTime, isoDay, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
@@ -110,6 +110,16 @@ async function retract(form: FormData) {
   await run(back(str(form, "id")), () => retractPhoto(ctx, str(form, "photoId"), str(form, "reason")));
 }
 
+async function releaseHold(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("patient.view");
+  await run(back(str(form, "id")), async () => {
+    // Al levantarlo, los datos pueden destruirse cuando venza su plazo: hace falta confirmarlo.
+    if (form.get("confirm") !== "on") throw new BusinessError("Marca la casilla para confirmar que la reclamación o el requerimiento está cerrado");
+    await releaseLegalHold(ctx, str(form, "id"));
+  });
+}
+
 async function revoke(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("consent.collect");
@@ -140,6 +150,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const warnings = can(ctx, "injection.create") ? (await clinicalWarnings(ctx, id)).items : [];
   const validConsents = can(ctx, "injection.create") ? await validTreatmentConsents(ctx, id) : [];
   const doctors = can(ctx, "injection.create") || can(ctx, "consent.collect") ? await listActiveDoctors(ctx) : [];
+  // Bloqueo legal: dirección lo ve y lo levanta aquí, sin ver datos de salud (sea o no médica).
+  const hold = ctx.role === "OWNER" && medical ? await activeLegalHold(ctx, id) : null;
   const productName = new Map(lots.map((l) => [l.product.id, l.product.name]));
   // Consentimiento elegido para firmar: su texto completo se muestra antes de la firma.
   const toSign = templates.find((t) => t.id === sp.consentimiento) ?? null;
@@ -210,7 +222,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 </select>
                 <input name="zone" placeholder="Zona" className="input" required />
                 <input name="quantity" placeholder="Dosis" inputMode="decimal" className="input" required />
-                {ctx.role !== "DOCTOR" && (
+                {!isPhysician(ctx) && (
                   <select name="supervisingDoctorId" className="input md:col-span-2" required aria-label="Médico responsable">
                     <option value="">Médico responsable (delegación)…</option>
                     {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
@@ -288,7 +300,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               </div>
             ))}
             {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
-            {(ctx.role === "OWNER" || ctx.role === "DOCTOR") && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
+            {isPhysician(ctx) && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
             {can(ctx, "clinical.edit") && photoConsent && (
               <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
                 <input type="hidden" name="id" value={id} />
@@ -303,6 +315,21 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <button className="btn md:col-span-6">Guardar foto (se cifra y se le quitan los metadatos)</button>
               </form>
             )}
+          </section>
+        )}
+
+        {hold && (
+          <section className="card border-amber-300 bg-amber-50" data-testid="legal-hold">
+            <h2 className="h2">Bloqueo legal activo</h2>
+            <p className="text-sm text-amber-900">
+              Desde el {fDate(hold.createdAt)} ({hold.reason === "CLAIM" ? "reclamación o seguro de responsabilidad" : "requerimiento judicial o de una autoridad"}).
+              Mientras esté activo no se destruye nada de esta paciente, aunque venza el plazo de conservación.
+            </p>
+            <form action={releaseHold} className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              <input type="hidden" name="id" value={id} />
+              <label className="flex items-center gap-1"><input type="checkbox" name="confirm" required /> La reclamación o el requerimiento está cerrado</label>
+              <button className="btn-secondary">Levantar el bloqueo</button>
+            </form>
           </section>
         )}
 
@@ -341,7 +368,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                   {/* El texto entero, a la vista, antes de firmar. */}
                   <div data-testid="consent-text" className="whitespace-pre-wrap rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm"><b>{toSign.title} (v{toSign.version})</b>{"\n\n"}{toSign.body}</div>
                   {toSign.kind === "TREATMENT" && (
-                    <select name="informedById" className="input" required defaultValue={ctx.role === "DOCTOR" ? ctx.userId : ""} aria-label="Médico que ha informado">
+                    <select name="informedById" className="input" required defaultValue={isPhysician(ctx) ? ctx.userId : ""} aria-label="Médico que ha informado">
                       <option value="">Médico que ha informado a la paciente…</option>
                       {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
                     </select>

@@ -19,7 +19,9 @@ const { exportBilling } = billing;
 export async function exportPatientData(ctx: Ctx, patientId: string) {
   if (!can(ctx, "privacy.export")) {
     await audit(ctx, "patient.export_denied", "Patient", patientId);
-    throw new BusinessError("Solo dirección o un médico pueden exportar los datos de una paciente");
+    throw new BusinessError(ctx.edition === "MEDICAL"
+      ? "Solo un médico (o dirección con GLN) puede exportar los datos de una paciente"
+      : "Solo dirección puede exportar los datos de una clienta");
   }
   const medical = ctx.edition === "MEDICAL";
   const [patient, anamneses, clinical, appointments, invoices, photoFiles] = await Promise.all([

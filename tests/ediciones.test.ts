@@ -15,7 +15,7 @@ describe("ediciones: la estética (BEAUTY) no tiene nada médico", () => {
   it("permisos: los módulos médicos no existen en la edición estética", () => {
     for (const p of ["clinical.view", "clinical.edit", "clinical.sign", "injection.create", "consent.collect"] as const) {
       expect(can({ role: "OWNER", edition: "BEAUTY" }, p)).toBe(false);
-      expect(can({ role: "OWNER", edition: "MEDICAL" }, p)).toBe(true);
+      expect(can({ role: "OWNER", edition: "MEDICAL", physician: true }, p)).toBe(true);
     }
     expect(can({ role: "OWNER", edition: "BEAUTY" }, "billing.edit")).toBe(true);
     expect(can({ role: "THERAPIST", edition: "BEAUTY" }, "agenda.edit")).toBe(true);

@@ -266,7 +266,7 @@ export async function logout(token: string) {
 }
 
 export function ctxFromSession(s: PendingSession, ip?: string | null): Ctx {
-  return { userId: s.user.id, clinicId: s.user.clinicId, role: s.user.role, edition: s.user.clinic.edition, ip };
+  return { userId: s.user.id, clinicId: s.user.clinicId, role: s.user.role, edition: s.user.clinic.edition, physician: !!s.user.gln, ip };
 }
 
 /** Un dato que se muestra en pantalla un rato corto: cifrado y con caducidad dentro del propio valor. */

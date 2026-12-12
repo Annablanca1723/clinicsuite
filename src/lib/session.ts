@@ -56,6 +56,6 @@ export async function requireCtx(perm?: Permission, opts: { allowPasswordChangeP
   if (!s.mfaVerified) redirect(s.user.totpSecret ? "/login/codigo" : "/login/configurar");
   await touchSession(s);
   if (s.user.mustChangePassword && !opts.allowPasswordChangePending) redirect("/cuenta?cambiar=1");
-  if (perm && !can({ role: s.user.role, edition: s.user.clinic.edition }, perm)) redirect("/?denegado=1");
+  if (perm && !can({ role: s.user.role, edition: s.user.clinic.edition, physician: !!s.user.gln }, perm)) redirect("/?denegado=1");
   return { ctx: ctxFromSession(s, await clientIp()), user: s.user, sessionId: s.id };
 }

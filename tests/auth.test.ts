@@ -263,7 +263,7 @@ describe("alta de la primera persona de dirección (script de operaciones)", () 
     await expect(bootstrapOwner({ clinicName: "Clínica X", canton: "ZH", name: "Dra. Primera", email, operator: "", edition: "medica" })).rejects.toThrow();
     const r = await bootstrapOwner({ clinicName: "Clínica X", canton: "zh", name: "Dra. Primera", email, operator: "Operador Test", edition: "medica" });
     const log = await db.auditLog.findFirstOrThrow({ where: { entityId: r.userId, action: "ops.owner_bootstrap" } });
-    expect(log.detail).toEqual({ operator: "Operador Test", edition: "MEDICAL" });
+    expect(log.detail).toEqual({ operator: "Operador Test", edition: "MEDICAL", physician: false });
 
     const { token, needsEnrollment } = await login(email, r.initialPassword);
     expect(needsEnrollment).toBe(true);

@@ -53,13 +53,27 @@ export const EDITION_ROLES: Record<Edition, Role[]> = {
   BEAUTY: ["OWNER", "THERAPIST", "RECEPTION"],
 };
 
-/** Quién actúa: su rol y la edición de su clínica. */
+/** Quién actúa: su rol, la edición de su clínica y si es profesional sanitario registrado (GLN). */
 export interface Actor {
   role: Role;
   edition: Edition;
+  physician?: boolean;
+}
+
+/**
+ * Datos de salud en la edición médica: solo personal sanitario. Dirección (OWNER) solo los tiene si es médico
+ * (cuenta con GLN); si no, gestiona agenda, caja, stock, usuarios y registro, pero no ve historias, no inyecta,
+ * no recoge consentimientos ni exporta datos de salud (secreto médico; revisión PR 4).
+ */
+const HEALTH_DATA: Permission[] = [...MEDICAL_ONLY, "privacy.export"];
+
+/** Médico a efectos clínicos: rol médico, o dirección con GLN (médico-director). */
+export function isPhysician(actor: { role: Role; physician?: boolean }): boolean {
+  return actor.role === "DOCTOR" || (actor.role === "OWNER" && !!actor.physician);
 }
 
 export function can(actor: Actor, perm: Permission): boolean {
+  if (actor.edition === "MEDICAL" && actor.role === "OWNER" && !actor.physician && HEALTH_DATA.includes(perm)) return false;
   return EDITION_ROLES[actor.edition].includes(actor.role) && MATRIX[actor.role].includes(perm) && EDITION[actor.edition].has(perm);
 }
 
