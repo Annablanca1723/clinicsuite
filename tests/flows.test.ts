@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { createPatient, getPatient, updatePatient, addAnamnesis, listAnamneses } from "@/modules/patients";
 import { completeAppointment, createAppointment } from "@/modules/scheduling";
-import { collectConsent, createNote, getClinicalRecord, recordInjection, signNote, updateNote } from "@/modules/clinical";
+import { createNote, getClinicalRecord, recordInjection, signNote, updateNote } from "@/modules/clinical";
 import { adjustLot, lotRecall, receiveLot } from "@/modules/inventory";
 import { addLine, cancelInvoice, createInvoice, invoiceForAppointment, issueInvoice, registerPayment } from "@/modules/billing";
-import { makeClinic } from "./helpers";
+import { makeClinic, SIGNATURE, signTreatmentConsent, collect } from "./helpers";
 
 const at = (h: number, m = 0) => {
   const d = new Date(Date.now() + 86400_000);
@@ -78,22 +78,22 @@ describe("agenda", () => {
 describe("cita completa: inyectable con lote, nota, consentimiento y factura", () => {
   it("descuenta el lote, permite la retirada y factura", async () => {
     const c = await makeClinic();
-    const tpl = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, title: "Toxina botulínica", body: "Riesgos..." } });
-    await collectConsent(c.ctx.NURSE, { patientId: c.patient.id, templateId: tpl.id, signedByName: "Laura Meier" });
+    const tpl = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "Toxina botulínica", body: "Riesgos..." } });
+    await collect(c.ctx.NURSE, { patientId: c.patient.id, templateId: tpl.id, signedByName: "Laura Meier", signatureData: SIGNATURE });
 
     const appt = await createAppointment(c.ctx.RECEPTION, {
       patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: c.services.botox.id, startsAt: at(9),
     });
-    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, appointmentId: appt.id, lotId: c.lot.id, zone: "glabela", quantity: 20 });
-    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, appointmentId: appt.id, lotId: c.lot.id, zone: "frente", quantity: 10 });
+    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, appointmentId: appt.id, lotId: c.lot.id, zone: "glabela", quantity: 20, warningsReviewed: true });
+    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, appointmentId: appt.id, lotId: c.lot.id, zone: "frente", quantity: 10, warningsReviewed: true });
 
     const lot = await db.lot.findUniqueOrThrow({ where: { id: c.lot.id } });
     expect(lot.quantity.toNumber()).toBe(70);
     await expect(
-      recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "patas de gallo", quantity: 80 }),
+      recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "patas de gallo", quantity: 80, warningsReviewed: true }),
     ).rejects.toThrow(/No queda suficiente/);
     await expect(
-      recordInjection(c.ctx.RECEPTION, { patientId: c.patient.id, lotId: c.lot.id, zone: "x", quantity: 1 }),
+      recordInjection(c.ctx.RECEPTION, { patientId: c.patient.id, lotId: c.lot.id, zone: "x", quantity: 1, warningsReviewed: true }),
     ).rejects.toThrow(/Sin permiso/);
 
     const recall = await lotRecall(c.ctx.DOCTOR, c.lot.id);
@@ -125,11 +125,12 @@ describe("cita completa: inyectable con lote, nota, consentimiento y factura", (
 
   it("no deja inyectar de un lote caducado y registra entradas y ajustes", async () => {
     const c = await makeClinic();
+    await signTreatmentConsent(c);
     const old = await db.lot.create({
       data: { productId: c.product.id, lotNumber: "OLD", expiresAt: new Date(Date.now() - 86400_000), quantity: 50 },
     });
     await expect(
-      recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: old.id, zone: "glabela", quantity: 5 }),
+      recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: old.id, zone: "glabela", quantity: 5, warningsReviewed: true }),
     ).rejects.toThrow(/caducado/);
 
     const lot = await receiveLot(c.ctx.NURSE, { productId: c.product.id, lotNumber: c.lot.lotNumber, expiresAt: new Date(), quantity: 100 });
@@ -210,7 +211,7 @@ describe("eventos entre módulos", () => {
     const a = await makeClinic();
     const b = await makeClinic();
     await expect(
-      recordInjection(b.ctx.DOCTOR, { patientId: b.patient.id, lotId: a.lot.id, zone: "glabela", quantity: 1 }),
+      recordInjection(b.ctx.DOCTOR, { patientId: b.patient.id, lotId: a.lot.id, zone: "glabela", quantity: 1, warningsReviewed: true }),
     ).rejects.toThrow(/Lote no encontrado/);
     expect(await db.injectionRecord.count({ where: { patientId: b.patient.id } })).toBe(0);
   });

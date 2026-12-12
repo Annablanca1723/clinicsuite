@@ -1,6 +1,9 @@
+import { crc32, deflateSync } from "node:zlib";
 import type { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Ctx } from "@/lib/context";
+import { sha256 } from "@/lib/crypto";
+import { collectConsent, consentText } from "@/modules/clinical";
 
 let n = 0;
 
@@ -57,4 +60,43 @@ export async function makeBeautyClinic() {
   const product = await db.product.create({ data: { clinicId: clinic.id, name: "Mascarilla hidratante", unit: "UNIT", minStock: 5 } });
   const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Sara", lastName: "Keller" } });
   return { clinic, ctx, room, services: { facial }, product, patient };
+}
+
+/** PNG RGBA como el del lienzo de la tablet: fondo transparente y, si `strokes`, una línea dibujada. */
+export function signaturePng(strokes = true, width = 120, height = 40): string {
+  const raw = Buffer.alloc((width * 4 + 1) * height);
+  if (strokes) {
+    for (let x = 5; x < width - 5; x++) {
+      const y = Math.round(height / 2 + Math.sin(x / 8) * 8);
+      for (const dy of [0, 1]) raw[(y + dy) * (width * 4 + 1) + 1 + x * 4 + 3] = 255;
+    }
+  }
+  const chunk = (type: string, data: Buffer) => {
+    const len = Buffer.alloc(4); len.writeUInt32BE(data.length);
+    const td = Buffer.concat([Buffer.from(type, "latin1"), data]);
+    const crc = Buffer.alloc(4); crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  };
+  const ihdr = Buffer.alloc(13);
+  ihdr.writeUInt32BE(width, 0); ihdr.writeUInt32BE(height, 4); ihdr[8] = 8; ihdr[9] = 6;
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), chunk("IHDR", ihdr), chunk("IDAT", deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]);
+  return `data:image/png;base64,${png.toString("base64")}`;
+}
+
+export const SIGNATURE = signaturePng();
+
+/**
+ * Recoge un consentimiento como lo hace la pantalla: con la huella del texto mostrado y, por defecto,
+ * el primer médico de la clínica como quien informó.
+ */
+export async function collect(ctx: Ctx, input: Omit<Parameters<typeof collectConsent>[1], "shownSha256"> & { shownSha256?: string }) {
+  const t = await db.consentTemplate.findUniqueOrThrow({ where: { id: input.templateId } });
+  const doctor = await db.user.findFirst({ where: { clinicId: ctx.clinicId, role: "DOCTOR" } });
+  return collectConsent(ctx, { shownSha256: sha256(consentText(t)), informedById: doctor?.id ?? null, ...input });
+}
+
+/** La paciente firma en la tablet el consentimiento de tratamiento que cubre el inyectable de la clínica de prueba. */
+export async function signTreatmentConsent(c: Awaited<ReturnType<typeof makeClinic>>, signedAt?: Date) {
+  const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "Toxina botulínica", body: "Riesgos..." } });
+  return db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "Laura Meier", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id, informedById: c.users.DOCTOR.id, signedAt } });
 }

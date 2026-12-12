@@ -3,7 +3,7 @@
 //  · «Instituto Aura»: edición estética sin datos de salud (SalonSuite).
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
-import { encrypt } from "../src/lib/crypto";
+import { encrypt, sha256 } from "../src/lib/crypto";
 
 const db = new PrismaClient();
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
@@ -57,8 +57,8 @@ async function main() {
 
   await db.consentTemplate.createMany({
     data: [
-      { clinicId: clinic.id, title: "Tratamiento con toxina botulínica", body: "He sido informada de la naturaleza del tratamiento, sus alternativas, efectos esperados y riesgos (hematomas, asimetría, ptosis palpebral transitoria, cefalea). He podido hacer preguntas. Texto de ejemplo: revisar con asesoría legal." },
-      { clinicId: clinic.id, title: "Relleno con ácido hialurónico", body: "He sido informada de los riesgos (inflamación, hematomas, nódulos, oclusión vascular muy infrecuente) y de los cuidados posteriores. Texto de ejemplo: revisar con asesoría legal." },
+      { clinicId: clinic.id, productIds: [tox.id], title: "Tratamiento con toxina botulínica", body: "He sido informada de la naturaleza del tratamiento, sus alternativas, efectos esperados y riesgos (hematomas, asimetría, ptosis palpebral transitoria, cefalea). He podido hacer preguntas. Texto de ejemplo: revisar con asesoría legal." },
+      { clinicId: clinic.id, productIds: [ha.id], title: "Relleno con ácido hialurónico", body: "He sido informada de los riesgos (inflamación, hematomas, nódulos, oclusión vascular muy infrecuente) y de los cuidados posteriores. Texto de ejemplo: revisar con asesoría legal." },
       { clinicId: clinic.id, kind: "PHOTOS", title: "Uso de fotografías clínicas", body: "Autorizo la toma de fotografías para mi historia clínica. Su uso con otros fines requiere un consentimiento aparte." },
     ],
   });
@@ -95,9 +95,17 @@ async function main() {
   await appt(3, owner.id, consult, 11, 0);
   await appt(4, doctor.id, botox, 14, 0, sala1.id);
 
-  // Historial: una inyección de hace un mes con el lote que caduca pronto.
+  // Historial: una inyección de hace un mes con el lote que caduca pronto, con el consentimiento que firmó ese día.
+  const toxTemplate = await db.consentTemplate.findFirstOrThrow({ where: { clinicId: clinic.id, title: "Tratamiento con toxina botulínica" } });
+  const toxText = `${toxTemplate.title} (v${toxTemplate.version})\n\n${toxTemplate.body}`;
+  const pastConsent = await db.consent.create({
+    data: {
+      patientId: patients[1].id, templateId: toxTemplate.id, textSnapshot: toxText, textSha256: sha256(toxText), signedByName: "Sofia Keller",
+      signatureData: encrypt("firma de demostración"), witnessUserId: nurse.id, informedById: doctor.id, signedAt: new Date(Date.now() - 30 * day - 3600_000),
+    },
+  });
   const past = await db.injectionRecord.create({
-    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: encrypt("glabela"), quantity: 20, createdAt: new Date(Date.now() - 30 * day) },
+    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: encrypt("glabela"), quantity: 20, consentId: pastConsent.id, createdAt: new Date(Date.now() - 30 * day) },
   });
   await db.lot.update({ where: { id: lotA.id }, data: { quantity: { decrement: 20 } } });
   await db.stockMovement.create({ data: { lotId: lotA.id, type: "INJECTION", quantity: -20, userId: doctor.id, injectionId: past.id } });

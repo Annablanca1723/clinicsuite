@@ -139,6 +139,42 @@ export async function patientsWithActivitySince(clinicId: string, since: Date): 
   return rows.map((r) => r.patientId);
 }
 
+/** Preguntas de la anamnesis que se muestran antes de inyectar (texto tal cual, sin interpretarlo). */
+const WARNING_KEYS: Record<string, string> = {
+  alergias: "Alergias", anticoagulantes: "Anticoagulantes", medicacion: "Medicación", embarazo: "Embarazo o lactancia",
+  autoinmunes: "Enfermedades autoinmunes o neuromusculares", herpes: "Herpes labial recurrente", previos: "Tratamientos estéticos previos",
+};
+
+const fDay = new Intl.DateTimeFormat("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", year: "numeric" });
+
+/**
+ * Lo que el personal clínico tiene que ver antes de inyectar: la alerta de la ficha, las respuestas anotadas de la
+ * última anamnesis y su fecha, o que no hay ninguna. Solo reproduce lo registrado: no valora ni cruza datos
+ * (finalidad prevista, ver CUMPLIMIENTO.md: no es apoyo a decisiones clínicas).
+ */
+export async function clinicalWarnings(ctx: Ctx, patientId: string): Promise<{ items: string[]; anamnesisVersion: number | null }> {
+  assertCan(ctx, "clinical.view");
+  const [p, last] = await Promise.all([
+    db.patient.findFirst({ where: { id: patientId, clinicId: ctx.clinicId }, select: { alerts: true } }),
+    db.anamnesis.findFirst({ where: { patientId, patient: { clinicId: ctx.clinicId } }, orderBy: { version: "desc" } }),
+  ]);
+  if (!p) throw new NotFoundError("Paciente");
+  const items: string[] = [];
+  const alerts = decryptOpt(p.alerts)?.trim();
+  if (alerts) items.push(`Alerta: ${alerts}`);
+  if (!last) {
+    items.push("No hay anamnesis registrada");
+  } else {
+    items.push(`Última anamnesis: ${fDay.format(last.createdAt)} (versión ${last.version})`);
+    const data = JSON.parse(decrypt(last.data)) as Record<string, unknown>;
+    for (const [k, label] of Object.entries(WARNING_KEYS)) {
+      const v = String(data[k] ?? "").trim();
+      if (v && !/^(no|ninguna?|-)$/i.test(v)) items.push(`${label}: ${v}`);
+    }
+  }
+  return { items, anamnesisVersion: last?.version ?? null };
+}
+
 /** ¿Se le factura al seguro básico? (para TARDOC; sin esa marca la ficha no guarda caja ni AVS). */
 export async function billsBasicInsurance(ctx: Ctx, patientId: string) {
   return (await db.patient.count({ where: { id: patientId, clinicId: ctx.clinicId, basicInsurance: true } })) > 0;

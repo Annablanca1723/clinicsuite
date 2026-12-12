@@ -144,3 +144,14 @@ export async function changeOwnPassword(ctx: Ctx, current: string, next: string,
   ]);
   await audit(ctx, "user.password_change", "User", u.id);
 }
+
+/** Médicos activos de la clínica (para elegir quién informó a la paciente o quién supervisa una inyección). */
+export async function listActiveDoctors(ctx: Ctx) {
+  return db.user.findMany({ where: { clinicId: ctx.clinicId, role: "DOCTOR", active: true }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+}
+
+/** Comprueba que `userId` es un médico activo de esta clínica (la base de datos lo vuelve a comprobar). */
+export async function assertActiveDoctor(ctx: Ctx, userId: string | null | undefined, what: string) {
+  const ok = userId ? await db.user.count({ where: { id: userId, clinicId: ctx.clinicId, role: "DOCTOR", active: true } }) : 0;
+  if (!ok) throw new BusinessError(`Falta ${what}`);
+}

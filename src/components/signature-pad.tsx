@@ -12,13 +12,15 @@ export function SignaturePad({ name }: { name: string }) {
     ctx.lineWidth = 2;
     ctx.lineCap = "round";
     let drawing = false;
+    let points = 0; // un toque suelto no es una firma: hace falta un trazo mínimo
     const pos = (e: PointerEvent) => {
       const r = c.getBoundingClientRect();
       return [((e.clientX - r.left) * c.width) / r.width, ((e.clientY - r.top) * c.height) / r.height] as const;
     };
     const down = (e: PointerEvent) => { drawing = true; ctx.beginPath(); ctx.moveTo(...pos(e)); c.setPointerCapture(e.pointerId); };
-    const move = (e: PointerEvent) => { if (!drawing) return; ctx.lineTo(...pos(e)); ctx.stroke(); };
-    const up = () => { if (!drawing) return; drawing = false; input.current!.value = c.toDataURL("image/png"); };
+    const move = (e: PointerEvent) => { if (!drawing) return; points++; ctx.lineTo(...pos(e)); ctx.stroke(); };
+    const up = () => { if (!drawing) return; drawing = false; input.current!.value = points >= 8 ? c.toDataURL("image/png") : ""; };
+    c.addEventListener("signature:clear", () => { points = 0; });
     c.addEventListener("pointerdown", down);
     c.addEventListener("pointermove", move);
     c.addEventListener("pointerup", up);
@@ -28,6 +30,7 @@ export function SignaturePad({ name }: { name: string }) {
   const clear = () => {
     const c = canvas.current!;
     c.getContext("2d")!.clearRect(0, 0, c.width, c.height);
+    c.dispatchEvent(new Event("signature:clear"));
     input.current!.value = "";
   };
 

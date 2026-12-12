@@ -9,6 +9,7 @@ export {
   addAnamnesis,
   listAnamneses,
   assertPatient,
+  clinicalWarnings,
   billsBasicInsurance,
   insuranceForInvoice,
   patientsWithActivitySince,

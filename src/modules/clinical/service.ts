@@ -5,10 +5,13 @@ import { decrypt, decryptOpt, encrypt, encryptOpt, sha256 } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
+import { addMonths, consentValidityMonths } from "@/lib/clinic";
+import { assertDrawnSignature } from "@/lib/signature";
+import { assertActiveDoctor } from "@/lib/users";
 import type { Ctx } from "@/lib/context";
-import { assertPatient } from "@/modules/patients";
+import { assertPatient, clinicalWarnings } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
-import { consumeForInjection } from "@/modules/inventory";
+import { consumeForInjection, lotProductId } from "@/modules/inventory";
 
 // ---------- Historia clínica ----------
 
@@ -23,10 +26,10 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
     }),
     db.injectionRecord.findMany({
       where: { patientId },
-      include: { lot: { include: { product: true } }, practitioner: { select: { name: true } } },
+      include: { lot: { include: { product: true } }, practitioner: { select: { name: true } }, supervisingDoctor: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
     }),
-    db.consent.findMany({ where: { patientId }, include: { template: true }, orderBy: { signedAt: "desc" } }),
+    db.consent.findMany({ where: { patientId }, include: { template: true, informedBy: { select: { name: true } } }, orderBy: { signedAt: "desc" } }),
   ]);
   await audit(ctx, "clinical.view", "Patient", patientId);
   return {
@@ -79,32 +82,62 @@ export async function listConsentTemplates(ctx: Ctx) {
   return db.consentTemplate.findMany({ where: { clinicId: ctx.clinicId, active: true }, orderBy: { title: "asc" } });
 }
 
+/** Texto exacto que se muestra y se firma (su huella se manda con el formulario para comprobar que no cambió). */
+export function consentText(t: { title: string; version: number; body: string }) {
+  return `${t.title} (v${t.version})\n\n${t.body}`;
+}
+
 export async function collectConsent(
   ctx: Ctx,
-  input: { patientId: string; templateId: string; signedByName: string; signatureData?: string | null },
+  input: {
+    patientId: string; templateId: string; signedByName: string; signatureData?: string | null;
+    /** Huella del texto que se mostró en la tablet (obligatoria). */
+    shownSha256: string;
+    /** Médico que informó a la paciente: obligatorio en consentimientos de tratamiento. */
+    informedById?: string | null;
+  },
 ) {
   assertCan(ctx, "consent.collect");
   await assertPatient(ctx, input.patientId);
   const t = await db.consentTemplate.findFirst({ where: { id: input.templateId, clinicId: ctx.clinicId, active: true } });
   if (!t) throw new NotFoundError("Plantilla de consentimiento");
-  if (!input.signedByName.trim()) throw new BusinessError("Falta el nombre de quien firma");
-  // Las fotos clínicas necesitan prueba de la firma: trazo en la tablet (o, más adelante, el papel escaneado).
-  if (t.kind === "PHOTOS" && !input.signatureData?.startsWith("data:image/")) {
-    throw new BusinessError("El consentimiento de fotos necesita la firma de la paciente en la tablet");
+  const name = input.signedByName.trim();
+  if (!name) throw new BusinessError("Falta el nombre de quien firma");
+  // Todo consentimiento necesita prueba de la firma: un trazo real en la tablet (la base exige que exista).
+  assertDrawnSignature(input.signatureData);
+  const text = consentText(t);
+  const textSha256 = sha256(text);
+  // El texto que vio la paciente tiene que ser el que se guarda (revisión B2).
+  if (input.shownSha256 !== textSha256) {
+    throw new BusinessError("La plantilla ha cambiado mientras se firmaba: vuelve a abrirla y firma otra vez");
   }
-  const text = `${t.title} (v${t.version})\n\n${t.body}`;
-  const c = await db.consent.create({
-    data: {
-      patientId: input.patientId,
-      templateId: t.id,
-      textSnapshot: text,
-      textSha256: sha256(text),
-      signedByName: input.signedByName.trim(),
-      signatureData: encryptOpt(input.signatureData),
-      witnessUserId: ctx.userId,
-    },
+  // Quien recoge la firma puede ser recepción; quien informa de riesgos tiene que ser un médico (revisión M1).
+  const informedById = t.kind === "TREATMENT" ? input.informedById : input.informedById || null;
+  if (t.kind === "TREATMENT") await assertActiveDoctor(ctx, informedById, "el médico que ha informado a la paciente");
+  else if (informedById) await assertActiveDoctor(ctx, informedById, "un médico válido");
+  const signedAt = new Date();
+  // Huella de la prueba completa: si cambia cualquier parte, deja de coincidir con la del registro inalterable.
+  const proofSha256 = sha256(JSON.stringify([input.patientId, text, name, signedAt.toISOString(), input.signatureData]));
+  const c = await db.$transaction(async (tx) => {
+    const c = await tx.consent.create({
+      data: {
+        patientId: input.patientId,
+        templateId: t.id,
+        textSnapshot: text,
+        textSha256,
+        signedByName: name,
+        signatureData: encryptOpt(input.signatureData),
+        signedAt,
+        proofSha256,
+        witnessUserId: ctx.userId,
+        informedById,
+      },
+    });
+    await audit(ctx, "consent.sign", "Consent", c.id, {
+      patientId: input.patientId, templateId: t.id, templateVersion: t.version, sha256: textSha256, proofSha256, productIds: c.productIds, informedById,
+    }, tx);
+    return c;
   });
-  await audit(ctx, "consent.sign", "Consent", c.id, { patientId: input.patientId, templateId: t.id, sha256: c.textSha256 });
   return c;
 }
 
@@ -112,18 +145,65 @@ export async function revokeConsent(ctx: Ctx, consentId: string) {
   assertCan(ctx, "consent.collect");
   const c = await db.consent.findFirst({ where: { id: consentId, patient: { clinicId: ctx.clinicId } } });
   if (!c) throw new NotFoundError("Consentimiento");
-  await db.consent.update({ where: { id: consentId }, data: { revokedAt: new Date() } });
+  if (c.revokedAt) throw new BusinessError("Este consentimiento ya está revocado");
+  // updateMany con revokedAt null: si dos personas revocan a la vez, solo cuenta una (y la base impide cambiarlo después).
+  const r = await db.consent.updateMany({ where: { id: consentId, revokedAt: null }, data: { revokedAt: new Date() } });
+  if (r.count === 0) throw new BusinessError("Este consentimiento ya está revocado");
   await audit(ctx, "consent.revoke", "Consent", consentId);
+}
+
+export type ValidTreatmentConsent = {
+  id: string; title: string; version: number; signedAt: Date; expiresAt: Date; productIds: string[];
+};
+
+/**
+ * Consentimientos de tratamiento que valen hoy: firmados, no revocados, dentro del plazo de la clínica y sin una
+ * versión posterior de la plantilla marcada como cambio importante. Cubren los productos copiados al firmar.
+ * La base de datos aplica la misma regla al registrar la inyección.
+ */
+export async function validTreatmentConsents(ctx: Ctx, patientId: string, tx: Prisma.TransactionClient = db): Promise<ValidTreatmentConsent[]> {
+  assertCan(ctx, "injection.create");
+  const months = await consentValidityMonths(ctx);
+  const now = new Date();
+  const rows = await tx.consent.findMany({
+    where: { patientId, patient: { clinicId: ctx.clinicId }, revokedAt: null, signatureData: { not: null }, template: { clinicId: ctx.clinicId, kind: "TREATMENT" } },
+    include: { template: { select: { title: true, familyId: true, version: true } } },
+    orderBy: { signedAt: "desc" },
+  });
+  const families = [...new Set(rows.map((r) => r.template.familyId).filter((f): f is string => !!f))];
+  const changes = families.length
+    ? await tx.consentTemplate.findMany({ where: { familyId: { in: families }, materialChange: true }, select: { familyId: true, version: true } })
+    : [];
+  return rows
+    .map((r) => ({ r, expiresAt: addMonths(r.signedAt, months), version: r.templateVersion ?? r.template.version }))
+    .filter(({ r, expiresAt, version }) => expiresAt >= now && !changes.some((c) => c.familyId === r.template.familyId && c.version > version))
+    .map(({ r, expiresAt, version }) => ({ id: r.id, title: r.template.title, version, signedAt: r.signedAt, expiresAt, productIds: r.productIds }));
 }
 
 // ---------- Inyectables con lote ----------
 
 export async function recordInjection(
   ctx: Ctx,
-  input: { patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null },
+  input: {
+    patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null; warningsReviewed?: boolean;
+    /** Médico responsable: obligatorio si quien inyecta no es médico (enfermería por delegación). */
+    supervisingDoctorId?: string | null;
+  },
 ) {
   assertCan(ctx, "injection.create");
   await assertPatient(ctx, input.patientId);
+  // Seguridad clínica: consentimiento firmado y vigente que cubra este producto, y avisos revisados.
+  const productId = await lotProductId(ctx, input.lotId);
+  const consent = (await validTreatmentConsents(ctx, input.patientId)).find((c) => c.productIds.includes(productId));
+  if (!consent) throw new BusinessError("Falta el consentimiento firmado y vigente de la paciente para este producto");
+  // Siempre hay algo que mirar (como mínimo, la fecha de la anamnesis o que no hay ninguna): acuse de lectura obligatorio.
+  const warnings = await clinicalWarnings(ctx, input.patientId);
+  if (!input.warningsReviewed) {
+    throw new BusinessError("Revisa la anamnesis, las alergias y la medicación de la paciente y marca que las has revisado");
+  }
+  // Revisión B5: la aplicación por enfermería solo vale por delegación y bajo supervisión médica.
+  const supervisingDoctorId = ctx.role === "DOCTOR" ? null : input.supervisingDoctorId ?? null;
+  if (ctx.role !== "DOCTOR") await assertActiveDoctor(ctx, supervisingDoctorId, "el médico responsable de la inyección");
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);
@@ -138,6 +218,8 @@ export async function recordInjection(
         lotId: input.lotId,
         zone: encrypt(input.zone.trim()),
         quantity: qty,
+        consentId: consent.id,
+        supervisingDoctorId,
       },
     });
     // El stock lo gestiona su módulo; si no hay existencias o está caducado, se deshace todo.
@@ -146,11 +228,17 @@ export async function recordInjection(
       injectionId: inj.id, patientId: input.patientId, lotId: input.lotId, quantity: qty.toString(),
     });
     // Solo identificadores: qué producto recibió qué paciente es un dato de salud y ya está en la historia.
-    await audit(ctx, "injection.create", "InjectionRecord", inj.id, { patientId: input.patientId, lotId: input.lotId }, tx);
+    await audit(ctx, "injection.create", "InjectionRecord", inj.id, {
+      patientId: input.patientId, lotId: input.lotId, consentId: consent.id, warningsReviewed: true, anamnesisVersion: warnings.anamnesisVersion, supervisingDoctorId,
+    }, tx);
     return inj;
   }).catch((e) => {
     // Lote inexistente u otra clínica: la FK falla antes de llegar a stock.
     if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") throw new NotFoundError("Lote");
+    // La base vuelve a comprobar el consentimiento con bloqueo: p. ej. si se ha revocado justo ahora.
+    if (e instanceof Error && e.message.includes("Consentimiento no válido para esta inyección")) {
+      throw new BusinessError("El consentimiento ya no es válido (revocado o caducado justo ahora): pide una firma nueva");
+    }
     throw e;
   });
 }

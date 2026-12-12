@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
-import { addAnamnesis, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
+import { addAnamnesis, clinicalWarnings, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { collectConsent, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
+import { sha256 } from "@/lib/crypto";
+import { listActiveDoctors } from "@/lib/users";
 import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
 import { usableLots } from "@/modules/inventory";
@@ -72,6 +74,7 @@ async function inject(form: FormData) {
     recordInjection(ctx, {
       patientId: id, lotId: str(form, "lotId"), zone: str(form, "zone"),
       quantity: Number(str(form, "quantity").replace(",", ".")), appointmentId: optStr(form, "appointmentId"),
+      warningsReviewed: form.get("warningsReviewed") === "on", supervisingDoctorId: optStr(form, "supervisingDoctorId"),
     }),
   );
 }
@@ -81,7 +84,7 @@ async function consent(form: FormData) {
   const { ctx } = await requireCtx("consent.collect");
   const id = str(form, "id");
   await run(back(id), () =>
-    collectConsent(ctx, { patientId: id, templateId: str(form, "templateId"), signedByName: str(form, "signedByName"), signatureData: optStr(form, "signature") }),
+    collectConsent(ctx, { patientId: id, templateId: str(form, "templateId"), signedByName: str(form, "signedByName"), signatureData: optStr(form, "signature"), shownSha256: optStr(form, "shownSha256") ?? "", informedById: optStr(form, "informedById") }),
   );
 }
 
@@ -110,7 +113,11 @@ async function retract(form: FormData) {
 async function revoke(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("consent.collect");
-  await run(back(str(form, "id")), () => revokeConsent(ctx, str(form, "consentId")));
+  await run(back(str(form, "id")), async () => {
+    // Revocar no se puede deshacer: hace falta confirmarlo.
+    if (form.get("confirm") !== "on") throw new BusinessError("Marca la casilla para confirmar la revocación (no se puede deshacer)");
+    await revokeConsent(ctx, str(form, "consentId"));
+  });
 }
 
 export default async function PatientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
@@ -130,6 +137,12 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     clinical ? listPhotos(ctx, id) : [],
   ]);
   const photoConsent = clinical ? await hasPhotoConsent(ctx, id) : false;
+  const warnings = can(ctx, "injection.create") ? (await clinicalWarnings(ctx, id)).items : [];
+  const validConsents = can(ctx, "injection.create") ? await validTreatmentConsents(ctx, id) : [];
+  const doctors = can(ctx, "injection.create") || can(ctx, "consent.collect") ? await listActiveDoctors(ctx) : [];
+  const productName = new Map(lots.map((l) => [l.product.id, l.product.name]));
+  // Consentimiento elegido para firmar: su texto completo se muestra antes de la firma.
+  const toSign = templates.find((t) => t.id === sp.consentimiento) ?? null;
   const photoZones = [...new Set(photos.map((ph) => ph.zone ?? "Sin zona"))];
   const todayAppts = appts.filter((a) => isoDay(a.startsAt) === isoDay(new Date()));
   const last = anamneses[0];
@@ -164,7 +177,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                     <td>{i.lot.product.name}<div className="text-xs text-stone-500">Lote <Link className="underline" href={`/stock/lote/${i.lot.id}`}>{i.lot.lotNumber}</Link> · cad. {fDate(i.lot.expiresAt)}</div></td>
                     <td>{i.zone}</td>
                     <td>{i.quantity.toString()} {UNIT_LABEL[i.lot.product.unit]}</td>
-                    <td className="text-stone-500">{i.practitioner.name}</td>
+                    <td className="text-stone-500">{i.practitioner.name}{i.supervisingDoctor ? <div className="text-xs">bajo supervisión de {i.supervisingDoctor.name}</div> : null}</td>
                   </tr>
                 ))}
               </tbody>
@@ -173,12 +186,36 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {can(ctx, "injection.create") && (
               <form action={inject} className="mt-4 grid gap-2 md:grid-cols-5">
                 <input type="hidden" name="id" value={id} />
+                {/* En qué consentimiento se basa: el médico decide si vuelve a informar. */}
+                <div className="md:col-span-5 text-sm" data-testid="valid-consents">
+                  {validConsents.length === 0 ? (
+                    <p className="rounded-lg bg-amber-50 px-3 py-2 text-amber-900">Sin consentimiento de tratamiento vigente: la paciente tiene que firmarlo antes (sección Consentimientos).</p>
+                  ) : (
+                    <ul className="text-stone-600">
+                      {validConsents.map((c) => (
+                        <li key={c.id}>Consentimiento «{c.title}» (v{c.version}) firmado el {fDate(c.signedAt)}, vale hasta el {fDate(c.expiresAt)}{c.productIds.length ? ` · ${c.productIds.map((pid) => productName.get(pid) ?? "otro producto").join(", ")}` : ""}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                {/* Reproduce lo anotado, sin interpretarlo; la casilla es un acuse de lectura. */}
+                <div className="md:col-span-5 rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-900" data-testid="injection-warnings">
+                  <b>Antes de inyectar, revisa:</b>
+                  <ul className="ml-4 list-disc">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                  <label className="mt-1 flex items-center gap-2"><input type="checkbox" name="warningsReviewed" required /> He revisado la anamnesis, las alergias y la medicación</label>
+                </div>
                 <select name="lotId" className="input md:col-span-2" required>
                   <option value="">Producto y lote…</option>
                   {lots.map((l) => <option key={l.id} value={l.id}>{l.product.name} · {l.lotNumber} (quedan {l.quantity.toString()}, cad. {fDate(l.expiresAt)})</option>)}
                 </select>
                 <input name="zone" placeholder="Zona" className="input" required />
                 <input name="quantity" placeholder="Dosis" inputMode="decimal" className="input" required />
+                {ctx.role !== "DOCTOR" && (
+                  <select name="supervisingDoctorId" className="input md:col-span-2" required aria-label="Médico responsable">
+                    <option value="">Médico responsable (delegación)…</option>
+                    {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                  </select>
+                )}
                 <select name="appointmentId" className="input">
                   <option value="">Sin cita</option>
                   {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
@@ -277,11 +314,11 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               {record.consents.map((c) => (
                 <li key={c.id} className="flex items-center justify-between rounded-lg border border-stone-200 px-3 py-2">
                   <span>
-                    {c.template.title} <span className="text-xs text-stone-500">firmado por {c.signedByName}, {fDateTime(c.signedAt)}{c.hasSignature ? " · con firma" : ""}</span>
+                    {c.template.title} <span className="text-xs text-stone-500">firmado por {c.signedByName}, {fDateTime(c.signedAt)}{c.hasSignature ? " · con firma" : ""}{c.informedBy ? ` · informó ${c.informedBy.name}` : ""}</span>
                     {c.revokedAt && <span className="badge ml-2 bg-red-100 text-red-800">Revocado</span>}
                   </span>
                   {!c.revokedAt && (
-                    <form action={revoke}><input type="hidden" name="id" value={id} /><input type="hidden" name="consentId" value={c.id} /><button className="text-xs text-stone-500 underline">Revocar</button></form>
+                    <form action={revoke} className="flex items-center gap-2 text-xs text-stone-500"><input type="hidden" name="id" value={id} /><input type="hidden" name="consentId" value={c.id} /><label className="flex items-center gap-1"><input type="checkbox" name="confirm" required /> Revocar (no se puede deshacer)</label><button className="underline">Confirmar</button></form>
                   )}
                 </li>
               ))}
@@ -289,18 +326,32 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             </ul>
           ) : <p className="text-sm text-stone-500">El detalle de consentimientos lo ve el personal clínico.</p>}
           {can(ctx, "consent.collect") && templates.length > 0 && (
-            <form action={consent} className="mt-4 space-y-2">
-              <input type="hidden" name="id" value={id} />
-              <select name="templateId" className="input" required>
-                {templates.map((t) => <option key={t.id} value={t.id}>{t.title} (v{t.version})</option>)}
-              </select>
-              <details className="text-sm text-stone-600"><summary className="cursor-pointer">Ver textos</summary>
-                {templates.map((t) => <div key={t.id} className="mt-2 whitespace-pre-wrap rounded bg-stone-50 p-2"><b>{t.title}</b>{"\n"}{t.body}</div>)}
-              </details>
-              <input name="signedByName" placeholder="Nombre de quien firma" defaultValue={`${p.firstName} ${p.lastName}`} className="input" required />
-              <SignaturePad name="signature" />
-              <button className="btn">Registrar consentimiento firmado</button>
-            </form>
+            <div className="mt-4 space-y-2">
+              <div className="flex flex-wrap gap-2 text-sm">
+                <span className="text-stone-600">Firmar:</span>
+                {templates.map((t) => (
+                  <Link key={t.id} href={`/pacientes/${id}?consentimiento=${t.id}#firma`} className={t.id === toSign?.id ? "font-semibold underline" : "underline"}>{t.title}</Link>
+                ))}
+              </div>
+              {toSign && (
+                <form action={consent} id="firma" className="space-y-2">
+                  <input type="hidden" name="id" value={id} />
+                  <input type="hidden" name="templateId" value={toSign.id} />
+                  <input type="hidden" name="shownSha256" value={sha256(consentText(toSign))} />
+                  {/* El texto entero, a la vista, antes de firmar. */}
+                  <div data-testid="consent-text" className="whitespace-pre-wrap rounded-lg border border-stone-200 bg-stone-50 p-3 text-sm"><b>{toSign.title} (v{toSign.version})</b>{"\n\n"}{toSign.body}</div>
+                  {toSign.kind === "TREATMENT" && (
+                    <select name="informedById" className="input" required defaultValue={ctx.role === "DOCTOR" ? ctx.userId : ""} aria-label="Médico que ha informado">
+                      <option value="">Médico que ha informado a la paciente…</option>
+                      {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+                    </select>
+                  )}
+                  <input name="signedByName" placeholder="Nombre de quien firma" defaultValue={`${p.firstName} ${p.lastName}`} className="input" required />
+                  <SignaturePad name="signature" />
+                  <button className="btn">Registrar consentimiento firmado</button>
+                </form>
+              )}
+            </div>
           )}
         </section>}
 
