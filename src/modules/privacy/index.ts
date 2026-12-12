@@ -25,7 +25,7 @@ export async function exportPatientData(ctx: Ctx, patientId: string) {
     patient,
     anamneses,
     ...clinical,
-    appointments: appointments.map((a) => ({ startsAt: a.startsAt, service: a.service.name, status: a.status })),
+    appointments: appointments.map((a) => ({ startsAt: a.startsAt, service: a.service.name, status: a.status, notes: a.notes })),
     invoices,
   };
 }

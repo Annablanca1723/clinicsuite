@@ -182,6 +182,7 @@ describe("fotos clínicas", () => {
     const ph = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "BEFORE", file: await sampleJpeg() });
     await retractPhoto(c.ctx.DOCTOR, ph.id, "Foto movida");
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "photo.retract", entityId: ph.id } });
-    expect(log.detail).toMatchObject({ patientId: c.patient.id, reason: "Foto movida" });
+    expect(log.detail).toEqual({ patientId: c.patient.id, hasReason: true });
+    expect((await db.clinicalPhoto.findUniqueOrThrow({ where: { id: ph.id } })).retractReason).toMatch(/^v1:/);
   });
 });

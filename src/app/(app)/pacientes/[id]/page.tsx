@@ -346,7 +346,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           <table className="table">
             <tbody>
               {appts.map((a) => (
-                <tr key={a.id}><td>{fDateTime(a.startsAt)}</td><td>{a.service.name}</td><td className="text-stone-500">{a.practitioner.name}</td><td>{STATUS_LABEL[a.status]}</td></tr>
+                <tr key={a.id}><td>{fDateTime(a.startsAt)}</td><td>{a.service.name}{a.notes && <div data-testid="appointment-note" className="text-xs text-stone-500">{a.notes}</div>}</td><td className="text-stone-500">{a.practitioner.name}</td><td>{STATUS_LABEL[a.status]}</td></tr>
               ))}
             </tbody>
           </table>
