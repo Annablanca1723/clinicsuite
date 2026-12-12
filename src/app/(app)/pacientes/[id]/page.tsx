@@ -252,13 +252,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <input type="hidden" name="id" value={id} />
                 <textarea name="body" rows={3} className="input" placeholder="Nueva nota clínica…" required />
                 <div className="flex gap-2">
-                  {ctx.role !== "DOCTOR" && (
-                  <select name="supervisingDoctorId" className="input md:col-span-2" required aria-label="Médico responsable">
-                    <option value="">Médico responsable (delegación)…</option>
-                    {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                  </select>
-                )}
-                <select name="appointmentId" className="input">
+                  <select name="appointmentId" className="input">
                     <option value="">Sin cita</option>
                     {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
                   </select>
@@ -302,12 +296,6 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <select name="kind" className="input">{Object.entries(PHOTO_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select>
                 <input name="zone" placeholder="Zona (p. ej. labios)" className="input" />
                 <input name="note" placeholder="Nota" className="input" />
-                {ctx.role !== "DOCTOR" && (
-                  <select name="supervisingDoctorId" className="input md:col-span-2" required aria-label="Médico responsable">
-                    <option value="">Médico responsable (delegación)…</option>
-                    {doctors.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-                  </select>
-                )}
                 <select name="appointmentId" className="input">
                   <option value="">Sin cita</option>
                   {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
