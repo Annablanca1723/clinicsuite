@@ -29,6 +29,10 @@ END $$ LANGUAGE plpgsql;
 -- (justificante contable, 10 años, art. 958f CO; aunque la ficha pierda la marca de seguro básico).
 CREATE OR REPLACE FUNCTION invoice_billed_insurance() RETURNS trigger AS $$
 BEGIN
+  -- Una factura emitida no vuelve a borrador (así su copia no se puede cambiar por esa vía).
+  IF TG_OP = 'UPDATE' AND OLD."status" <> 'DRAFT' AND NEW."status" = 'DRAFT' THEN
+    RAISE EXCEPTION 'Una factura emitida no puede volver a borrador';
+  END IF;
   IF TG_OP = 'UPDATE' AND OLD."status" <> 'DRAFT' AND (
        NEW."billedInsurer" IS DISTINCT FROM OLD."billedInsurer"
     OR NEW."billedInsuranceNumber" IS DISTINCT FROM OLD."billedInsuranceNumber"

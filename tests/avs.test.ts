@@ -51,5 +51,6 @@ describe("AVS solo para facturar al seguro básico (art. 153c LAVS)", () => {
     const [exp] = await exportBilling(c.ctx.RECEPTION, c.patient.id);
     expect([exp.billedInsurer, exp.billedInsuranceNumber, exp.billedAhvNumber]).toEqual(["CSS", "80756", "756.1234.5678.97"]);
     await expect(db.invoice.update({ where: { id: inv.id }, data: { billedAhvNumber: null } })).rejects.toThrow(/no se pueden cambiar/);
+    await expect(db.invoice.update({ where: { id: inv.id }, data: { status: "DRAFT" } })).rejects.toThrow(/volver a borrador/);
   });
 });

@@ -5,6 +5,10 @@
 // exportar (XML/JSON) y subirla a mano en el portal del servicio.
 import type { Invoice, InvoiceLine, Patient, User } from "@prisma/client";
 
+/**
+ * Lo que recibe el conector. OJO: en `patient`, insuranceNumber y ahvNumber llegan CIFRADOS (copia de la
+ * factura): el conector real (Ärztekasse/MediData, XML) tiene que descifrarlos con decrypt() al generar el envío.
+ */
 export interface TardocSubmission {
   invoice: Invoice & { lines: InvoiceLine[] };
   patient: Patient;
