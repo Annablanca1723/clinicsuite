@@ -58,6 +58,9 @@ describe("ediciones: la estética (BEAUTY) no tiene nada médico", () => {
 
   it("una clínica médica no puede pasar a estética; una estética sí puede ampliarse a médica", async () => {
     const m = await makeClinic();
+    // Tampoco por la vía de mover a una paciente con historia a otra clínica (revisión C2).
+    const other = await makeBeautyClinic();
+    await expect(db.patient.update({ where: { id: m.patient.id }, data: { clinicId: other.clinic.id } })).rejects.toThrow(/no puede cambiar de clínica/);
     await expect(db.clinic.update({ where: { id: m.clinic.id }, data: { edition: "BEAUTY" } })).rejects.toThrow(/no puede pasar/);
     const b = await makeBeautyClinic();
     await db.clinic.update({ where: { id: b.clinic.id }, data: { edition: "MEDICAL", retentionYears: 20 } });

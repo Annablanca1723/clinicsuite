@@ -85,6 +85,17 @@ CREATE TRIGGER beauty_guard_invoice BEFORE INSERT OR UPDATE ON "Invoice" FOR EAC
 CREATE TRIGGER beauty_guard_product BEFORE INSERT OR UPDATE ON "Product" FOR EACH ROW EXECUTE FUNCTION beauty_guard_product();
 CREATE TRIGGER beauty_guard_user BEFORE INSERT OR UPDATE ON "User" FOR EACH ROW EXECUTE FUNCTION beauty_guard_user();
 
+-- Una paciente nunca cambia de clínica: así su historia no puede acabar en otra clínica ni en un
+-- instituto de estética (y se refuerza el aislamiento entre clínicas).
+CREATE OR REPLACE FUNCTION patient_clinic_immutable() RETURNS trigger AS $$
+BEGIN
+  IF NEW."clinicId" <> OLD."clinicId" THEN
+    RAISE EXCEPTION 'Una paciente no puede cambiar de clínica';
+  END IF;
+  RETURN NEW;
+END $$ LANGUAGE plpgsql;
+CREATE TRIGGER patient_clinic_fixed BEFORE UPDATE OF "clinicId" ON "Patient" FOR EACH ROW EXECUTE FUNCTION patient_clinic_immutable();
+
 -- Cambio de edición: de estética a médica se puede (ampliar). De médica a estética, nunca: los datos de
 -- salud ya guardados quedarían fuera del régimen que les corresponde.
 CREATE OR REPLACE FUNCTION clinic_edition_change() RETURNS trigger AS $$
@@ -96,7 +107,9 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER clinic_edition_no_downgrade BEFORE UPDATE OF "edition" ON "Clinic" FOR EACH ROW EXECUTE FUNCTION clinic_edition_change();
 
--- Conservación: la médica, mínimo 20 años (art. 128a CO); la estética, 10 (libros y facturas, art. 958f CO).
+-- Conservación: la médica, mínimo 20 años para la historia (art. 128a CO). En la estética, retentionYears
+-- se refiere SOLO a libros y facturas (10 años, art. 958f CO); la ficha y las citas de una clienta se borran
+-- antes, cuando dejan de ser necesarias (art. 6.4 nLPD), con un plazo propio (pendiente, ver CUMPLIMIENTO.md).
 ALTER TABLE "Clinic" DROP CONSTRAINT "Clinic_retentionYears_min20";
 ALTER TABLE "Clinic" ADD CONSTRAINT "Clinic_retentionYears_min" CHECK (
   "retentionYears" >= CASE WHEN "edition" = 'BEAUTY' THEN 10 ELSE 20 END

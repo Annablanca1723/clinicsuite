@@ -35,7 +35,8 @@ model Clinic {
   canton         String   @default("ZH")
   edition        Edition  @default(MEDICAL)
   vatNumber      String? // CHE-xxx.xxx.xxx MWST
-  /// Años de conservación tras la última actividad. MEDICAL: mínimo 20 (art. 128a CO). BEAUTY: mínimo 10 (art. 958f CO).
+  /// MEDICAL: años de conservación de la historia tras la última actividad (mínimo 20, art. 128a CO).
+  /// BEAUTY: solo libros y facturas (mínimo 10, art. 958f CO); los datos de la clienta se borran antes (art. 6.4 nLPD).
   retentionYears Int      @default(20)
   createdAt      DateTime @default(now())
 
