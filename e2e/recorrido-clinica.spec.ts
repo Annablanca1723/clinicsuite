@@ -92,7 +92,7 @@ test("alta de usuario: contraseña inicial, doble factor y cambio de contraseña
   expect(activation).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
   await page.click("button:has-text('Ya lo he anotado')");
   await expect(page.getByTestId("activation-code")).toHaveCount(0);
-  await page.click("button:has-text('Cerrar sesión')");
+  await Promise.all([page.waitForURL(/\/login$/), page.click("button:has-text('Cerrar sesión')")]); // esperar a que la sesión se cierre
 
   await login(page, email, "Inicial-provisional-1");
   await expect(page).toHaveURL(/\/login\/configurar/);
@@ -220,7 +220,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   expect(booked).toBe(true);
 
   // Recepción: no ve las alertas médicas, cierra la cita, factura y cobra.
-  await page.click("button:has-text('Cerrar sesión')");
+  await Promise.all([page.waitForURL(/\/login$/), page.click("button:has-text('Cerrar sesión')")]); // esperar a que la sesión se cierre
   await loginDemo(page, "recepcion@lumen.demo");
   await page.goto(fichaUrl);
   await expect(page.locator("text=lidocaína")).toHaveCount(0);
