@@ -419,6 +419,11 @@ model Invoice {
   totalRappen    Int           @default(0)
   issuedAt       DateTime?
   externalRef    String? // id en el servicio TARDOC externo
+  /// Copia, al emitir una factura TARDOC, de los datos de seguro con los que se envió (cifrados). La factura
+  /// se conserva 10 años (art. 958f CO) aunque después se quite la marca de seguro básico de la ficha.
+  billedInsurer         String? // enc
+  billedInsuranceNumber String? // enc
+  billedAhvNumber       String? // enc
   createdAt      DateTime      @default(now())
 
   lines    InvoiceLine[]

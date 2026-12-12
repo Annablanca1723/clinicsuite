@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { createPatient, getPatient, updatePatient } from "@/modules/patients";
-import { createInvoice } from "@/modules/billing";
+import { addLine, createInvoice, exportBilling, getInvoice, issueInvoice } from "@/modules/billing";
 import { makeClinic } from "./helpers";
 
 describe("AVS solo para facturar al seguro básico (art. 153c LAVS)", () => {
@@ -28,5 +28,28 @@ describe("AVS solo para facturar al seguro básico (art. 153c LAVS)", () => {
     await expect(db.patient.update({ where: { id: c.patient.id }, data: { ahvNumber: "v1:x" } })).rejects.toThrow();
     await expect(createInvoice(c.ctx.RECEPTION, c.patient.id, "TARDOC")).rejects.toThrow(/seguro básico/);
     expect((await createInvoice(c.ctx.RECEPTION, c.patient.id)).billingType).toBe("PRIVATE");
+  });
+
+  it("la factura TARDOC emitida conserva su copia de caja y AVS aunque la ficha pierda la marca (revisión PR 10)", async () => {
+    const c = await makeClinic();
+    const base = { firstName: "Laura", lastName: "Meier" };
+    await updatePatient(c.ctx.RECEPTION, c.patient.id, { ...base, basicInsurance: true, insurer: "CSS", insuranceNumber: "80756", ahvNumber: "756.1234.5678.97" });
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id, "TARDOC");
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Consulta", quantity: 1, unitPriceRappen: 9000, vatRateBp: 0, tardocCode: "AA.00.0010" });
+    // El borrador no lleva copia; la emisión sí, y cifrada.
+    await expect(db.invoice.update({ where: { id: inv.id }, data: { status: "ISSUED" } })).rejects.toThrow(/copia de caja y AVS/);
+    await db.user.update({ where: { id: c.users.RECEPTION.id }, data: { gln: "7601000000009" } }); // emite sin cita: GLN de quien emite
+    await issueInvoice(c.ctx.RECEPTION, inv.id);
+    const raw = await db.invoice.findUniqueOrThrow({ where: { id: inv.id } });
+    expect(raw.billedAhvNumber).toMatch(/^v1:/);
+    expect(raw.billedInsurer).toMatch(/^v1:/);
+
+    await updatePatient(c.ctx.RECEPTION, c.patient.id, { ...base, basicInsurance: false });
+    expect((await db.patient.findUniqueOrThrow({ where: { id: c.patient.id } })).ahvNumber).toBeNull();
+    expect(await db.auditLog.count({ where: { action: "patient.insurance_cleared", entityId: c.patient.id } })).toBe(1);
+    expect((await getInvoice(c.ctx.RECEPTION, inv.id)).billedInsurer).toBe("CSS");
+    const [exp] = await exportBilling(c.ctx.RECEPTION, c.patient.id);
+    expect([exp.billedInsurer, exp.billedInsuranceNumber, exp.billedAhvNumber]).toEqual(["CSS", "80756", "756.1234.5678.97"]);
+    await expect(db.invoice.update({ where: { id: inv.id }, data: { billedAhvNumber: null } })).rejects.toThrow(/no se pueden cambiar/);
   });
 });

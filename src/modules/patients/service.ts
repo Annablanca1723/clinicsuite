@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -100,6 +101,7 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput) {
   if (!can(ctx, "clinical.edit")) data.alerts = existing.alerts;
   const p = await db.patient.update({ where: { id }, data });
   await audit(ctx, "patient.update", "Patient", id, { fields: Object.keys(input) });
+  if (existing.basicInsurance && !data.basicInsurance) await audit(ctx, "patient.insurance_cleared", "Patient", id);
   return p;
 }
 
@@ -140,4 +142,10 @@ export async function patientsWithActivitySince(clinicId: string, since: Date): 
 /** ¿Se le factura al seguro básico? (para TARDOC; sin esa marca la ficha no guarda caja ni AVS). */
 export async function billsBasicInsurance(ctx: Ctx, patientId: string) {
   return (await db.patient.count({ where: { id: patientId, clinicId: ctx.clinicId, basicInsurance: true } })) > 0;
+}
+
+/** Datos de seguro (descifrados) para copiarlos en una factura TARDOC al emitirla. Solo para el módulo de caja. */
+export async function insuranceForInvoice(patientId: string, tx: Prisma.TransactionClient = db) {
+  const p = await tx.patient.findUniqueOrThrow({ where: { id: patientId }, select: { insurer: true, insuranceNumber: true, ahvNumber: true } });
+  return { insurer: p.insurer, insuranceNumber: decryptOpt(p.insuranceNumber), ahvNumber: decryptOpt(p.ahvNumber) };
 }
