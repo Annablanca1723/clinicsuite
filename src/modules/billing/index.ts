@@ -23,3 +23,4 @@ export {
   exportBilling,
   patientsWithActivitySince,
 } from "./service";
+export { qrPayload, formatReference, referenceFor, qrReference, scorReference, mod10Recursive, type QrAddress, type QrBillData } from "./qrbill";

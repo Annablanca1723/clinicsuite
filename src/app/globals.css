@@ -28,7 +28,10 @@ body {
   .badge { @apply inline-block rounded-full px-2 py-0.5 text-xs font-medium; }
 }
 
+.print-only { display: none; }
+
 @media print {
   .no-print { display: none !important; }
+  .print-only { display: block !important; }
   body { background: white; }
 }

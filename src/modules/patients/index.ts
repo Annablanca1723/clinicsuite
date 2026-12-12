@@ -12,6 +12,7 @@ export {
   clinicalWarnings,
   billsBasicInsurance,
   insuranceForInvoice,
+  billingAddress,
   patientsWithActivitySince,
   type PatientInput,
 } from "./service";

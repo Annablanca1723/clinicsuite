@@ -34,7 +34,16 @@ model Clinic {
   name                  String
   canton                String   @default("ZH")
   edition               Edition  @default(MEDICAL)
-  vatNumber             String? // CHE-xxx.xxx.xxx MWST
+  vatNumber             String? // CHE-xxx.xxx.xxx MWST (con dígito de control)
+  /// Datos de facturación (QR-factura: dirección estructurada, IBAN o QR-IBAN suizo).
+  street                String?
+  houseNumber           String?
+  postalCode            String?
+  town                  String?
+  country               String   @default("CH")
+  iban                  String?
+  /// Días para pagar desde la emisión (0–120).
+  paymentTermDays       Int      @default(30)
   /// MEDICAL: años de conservación de la historia tras la última actividad (mínimo 20, art. 128a CO).
   /// BEAUTY: solo libros y facturas (mínimo 10, art. 958f CO); los datos de la clienta se borran antes (art. 6.4 nLPD).
   retentionYears        Int      @default(20)
@@ -126,7 +135,12 @@ model Patient {
   sex              String?
   phone            String?
   email            String?
-  address          String?
+  /// Dirección estructurada (factura y QR-factura). No es un dato de salud.
+  street           String?
+  houseNumber      String?
+  postalCode       String?
+  town             String?
+  country          String    @default("CH")
   /// ¿Se le facturan actos al seguro básico (TARDOC)? Solo entonces se guardan caja, nº de asegurado y AVS
   /// (art. 153c LAVS: el uso sistemático del AVS necesita una base legal; la de la LAMal es facturar a la caja).
   basicInsurance   Boolean   @default(false)
@@ -457,6 +471,12 @@ model Invoice {
   billedInsurer         String? // enc
   billedInsuranceNumber String? // enc
   billedAhvNumber       String? // enc
+  /// Al emitir (y ya inmutables): vencimiento, referencia de pago y copia de quién factura y a quién
+  /// (art. 26 LIVA; la ficha o los ajustes pueden cambiar después). Ver migración «facturas_validas».
+  dueAt                 DateTime?
+  paymentReference      String?
+  creditorSnapshot      Json?
+  debtorSnapshot        Json?
   createdAt             DateTime      @default(now())
 
   lines    InvoiceLine[]

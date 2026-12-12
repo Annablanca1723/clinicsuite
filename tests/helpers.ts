@@ -11,7 +11,9 @@ let n = 0;
 export async function makeClinic() {
   n++;
   const tag = `${Date.now()}-${n}`;
-  const clinic = await db.clinic.create({ data: { name: `Clínica test ${tag}` } });
+  const clinic = await db.clinic.create({
+    data: { name: `Clínica test ${tag}`, street: "Bahnhofstrasse", houseNumber: "1", postalCode: "8001", town: "Zürich", iban: "CH9300762011623852957", vatNumber: "CHE-123.456.788 MWST" },
+  });
   const roles: Role[] = ["OWNER", "DOCTOR", "NURSE", "THERAPIST", "RECEPTION"];
   const ctx = {} as Record<Role, Ctx>;
   const users = {} as Record<Role, { id: string }>;
@@ -41,7 +43,7 @@ export async function makeClinic() {
   const lot = await db.lot.create({
     data: { productId: product.id, lotNumber: `L-${tag}`, expiresAt: new Date(Date.now() + 200 * 86400_000), quantity: 100 },
   });
-  const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Laura", lastName: "Meier" } });
+  const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Laura", lastName: "Meier", street: "Musterweg", houseNumber: "3", postalCode: "8004", town: "Zürich" } });
   return { clinic, ctx, users, room, services: { botox, facial, consult }, product, lot, patient };
 }
 

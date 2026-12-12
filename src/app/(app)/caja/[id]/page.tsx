@@ -8,6 +8,7 @@ import { chf, parseChf, vatLabel } from "@/lib/money";
 import { fDate, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { PrintButton } from "@/components/print-button";
+import { PrintedInvoice, type Creditor, type Debtor } from "./printed-invoice";
 
 const back = (id: string) => `/caja/${id}`;
 
@@ -51,6 +52,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const edit = can(ctx, "billing.edit");
   const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
   const due = inv.totalRappen - paid;
+  // Emitida: se muestra lo copiado al emitir (inmutable). Borrador: lo que hay ahora en la ficha.
+  const creditor = inv.creditorSnapshot as unknown as Creditor | null;
+  const debtor = inv.debtorSnapshot as unknown as Debtor | null;
+  const p = inv.patient;
+  const liveAddress = [[p.street, p.houseNumber].filter(Boolean).join(" "), [p.postalCode, p.town].filter(Boolean).join(" ")].filter(Boolean).join(", ");
+  const shownAddress = debtor ? (debtor.address ? `${[debtor.address.street, debtor.address.houseNumber].filter(Boolean).join(" ")}, ${debtor.address.postalCode} ${debtor.address.town}` : "") : liveAddress;
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
@@ -64,7 +71,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         </div>
       </div>
 
-      <section className="card space-y-6">
+      <section className={`card space-y-6 ${creditor ? "no-print" : ""}`}>
         <div className="flex justify-between">
           <div>
             <div className="text-lg font-semibold">{inv.clinic.name}</div>
@@ -74,11 +81,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <div className="text-lg font-semibold">{inv.billingType === "TARDOC" ? "Factura TARDOC" : "Factura"} {inv.number ?? "(borrador)"}</div>
             <div>{fDate(inv.issuedAt ?? inv.createdAt)}</div>
             {inv.externalRef && <div className="text-xs text-stone-500">Ref. envío: {inv.externalRef}</div>}
+            {inv.dueAt && <div className="text-xs text-stone-500" data-testid="due-date">Vence el {fDate(inv.dueAt)}</div>}
           </div>
         </div>
         <div className="text-sm">
           <div className="font-medium">{inv.patient.firstName} {inv.patient.lastName}</div>
-          <div className="text-stone-600">{inv.patient.address}</div>
+          <div className="text-stone-600">{shownAddress || <span className="text-amber-700">Sin dirección (obligatoria en facturas de más de 400 CHF)</span>}</div>
           {inv.billingType === "TARDOC" && <div className="text-stone-600">Caja: {inv.status === "DRAFT" ? (inv.patient.insurer ?? "falta") : inv.billedInsurer}</div>}
           {inv.appointment && <div className="text-stone-500">Tratamiento del {fDate(inv.appointment.startsAt)} con {inv.appointment.practitioner.name}</div>}
         </div>
@@ -110,6 +118,20 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <div className="text-xs text-stone-500">Cobros: {inv.payments.map((p) => `${METHOD_LABEL[p.method]} ${chf(p.amountRappen)} (${fDate(p.receivedAt)})`).join(" · ")}</div>
         )}
       </section>
+
+      {/* Documento para la paciente (solo al imprimir): factura en el idioma del cantón y QR-factura. */}
+      {creditor && debtor && inv.number && inv.issuedAt && inv.dueAt && inv.paymentReference && (
+        <>
+          <style>{"@media print { @page { size: A4; margin: 0; } }"}</style>
+          <PrintedInvoice
+            number={inv.number} issuedAt={inv.issuedAt} dueAt={inv.dueAt} reference={inv.paymentReference}
+            creditor={creditor} debtor={debtor} treatmentDate={inv.appointment?.startsAt ?? null}
+            lines={inv.lines.map((l) => ({ ...l, quantity: l.quantity.toString() }))}
+            subtotalRappen={inv.subtotalRappen} vatBreakdown={inv.totals.vatBreakdown} totalRappen={inv.totalRappen}
+            payableRappen={inv.status === "ISSUED" && due > 0 ? due : null}
+          />
+        </>
+      )}
 
       {edit && inv.status === "DRAFT" && (
         <div className="no-print space-y-4">

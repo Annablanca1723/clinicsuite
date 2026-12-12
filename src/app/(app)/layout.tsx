@@ -15,6 +15,7 @@ const NAV: { href: string; label: string; perm: Permission }[] = [
   { href: "/caja", label: "Caja y facturas", perm: "billing.view" },
   { href: "/auditoria", label: "Registro de accesos", perm: "audit.view" },
   { href: "/ajustes/usuarios", label: "Usuarios", perm: "settings.edit" },
+  { href: "/ajustes/facturacion", label: "Datos de facturación", perm: "settings.edit" },
 ];
 
 async function doLogout() {

@@ -245,11 +245,23 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await page.goto("/agenda");
   const card = page.locator("div.rounded-lg", { hasText: apellido });
   await Promise.all([page.waitForURL(/\/caja\/c/), card.locator("button:has-text('Cerrar y facturar')").click()]);
+  // Un precio mal escrito no se guarda como 0 CHF (F7).
+  await page.fill("input[name=description]", "Crema reparadora");
+  await page.fill("input[name=price]", "abc");
+  expect(await submitResult(page, "Añadir")).toMatch(/Importe no válido/);
   await page.fill("input[name=description]", "Crema reparadora");
   await page.fill("input[name=price]", "39.00");
   await submit(page, "Añadir");
   await submit(page, "Emitir factura");
   await expect(page.locator("text=/Factura \\d{4}-\\d{5}/")).toBeVisible();
+  await expect(page.getByTestId("due-date")).toBeVisible();
+  // Impresa: factura en alemán (cantón ZH) con QR-factura y referencia QR (la demo usa un QR-IBAN).
+  await page.emulateMedia({ media: "print" });
+  await expect(page.getByTestId("qr-code").locator("svg").first()).toBeVisible();
+  await expect(page.getByTestId("qr-receipt")).toContainText("Empfangsschein");
+  await expect(page.getByTestId("qr-receipt")).toContainText("CH44 3199 9123 0008 8901 2");
+  if (process.env.INVOICE_PDF) await page.pdf({ path: process.env.INVOICE_PDF, format: "A4", printBackground: true, preferCSSPageSize: true });
+  await page.emulateMedia({ media: "screen" });
   await page.selectOption("select[name=method]", "TWINT");
   await submit(page, "Cobrado");
   await expect(page.locator(".badge", { hasText: "Pagada" })).toBeVisible();

@@ -1,3 +1,4 @@
+import { BusinessError } from "./errors";
 // Importes en céntimos (Rappen). IVA en puntos básicos (810 = 8,1 %).
 
 /** Redondeo suizo a 5 céntimos, usado en el total a pagar. */
@@ -42,10 +43,14 @@ export function chf(rappen: number): string {
   return new Intl.NumberFormat("de-CH", { style: "currency", currency: "CHF" }).format(rappen / 100);
 }
 
+/**
+ * Importe escrito por una persona → Rappen. Admite «45», «45.50», «45,50», «1'200.00» y «CHF 45».
+ * Cualquier otra cosa («abc», «-5», «4.5.6») es un error: nunca se convierte en 0 sin avisar (F7).
+ */
 export function parseChf(input: string): number {
-  const n = Number(input.replace(/[^0-9.,-]/g, "").replace(",", "."));
-  if (!Number.isFinite(n)) throw new Error("Importe no válido");
-  return Math.round(n * 100);
+  const s = input.trim().replace(/^CHF\s*/i, "").replace(/['’\s]/g, "");
+  if (!/^\d{1,9}([.,]\d{1,2})?$/.test(s)) throw new BusinessError("Importe no válido: escribe por ejemplo 45 o 45.50");
+  return Math.round(Number(s.replace(",", ".")) * 100);
 }
 
 export const vatLabel = (bp: number) => (bp === 0 ? "exento" : `${(bp / 100).toLocaleString("es-CH")} %`);

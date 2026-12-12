@@ -18,7 +18,11 @@ async function main() {
     console.log("La demo médica ya existe.");
     return;
   }
-  const clinic = await db.clinic.create({ data: { name: "Clínica Lumen", canton: "ZH", vatNumber: "CHE-123.456.789 MWST" } });
+  const clinic = await db.clinic.create({ data: {
+    name: "Clínica Lumen", canton: "ZH", vatNumber: "CHE-123.456.788 MWST",
+    // Datos de ejemplo (IBAN de demostración de la guía de la QR-factura): no es una cuenta real.
+    street: "Bahnhofstrasse", houseNumber: "12", postalCode: "8001", town: "Zürich", iban: "CH4431999123000889012", paymentTermDays: 30,
+  } });
   const hash = await bcrypt.hash(PASSWORD, 12);
   const mk = (name: string, email: string, role: "OWNER" | "DOCTOR" | "NURSE" | "THERAPIST" | "RECEPTION", gln?: string) =>
     db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, gln, totpSecret: encrypt(DEMO_TOTP_SECRET) } });
@@ -75,6 +79,7 @@ async function main() {
     patients.push(await db.patient.create({
       data: {
         clinicId: clinic.id, firstName, lastName, phone, email: `${firstName.toLowerCase()}@ejemplo.ch`,
+        street: "Musterweg", houseNumber: String(patients.length + 1), postalCode: "8004", town: "Zürich",
         birthDate: new Date(1985 + patients.length * 3, patients.length, 10), alerts: alerts ? encrypt(alerts) : null,
         marketingConsent: true,
         // Solo quien factura al seguro básico tiene caja y AVS (art. 153c LAVS): aquí, Julia Fischer (consulta TARDOC).
@@ -117,7 +122,7 @@ async function main() {
 /** Instituto de estética: agenda, clientas, stock y caja. Nada médico (la base de datos no lo admitiría). */
 async function seedBeauty() {
   if (await db.clinic.findFirst({ where: { name: "Instituto Aura" } })) return;
-  const clinic = await db.clinic.create({ data: { name: "Instituto Aura", canton: "ZH", edition: "BEAUTY", retentionYears: 10 } });
+  const clinic = await db.clinic.create({ data: { name: "Instituto Aura", canton: "ZH", edition: "BEAUTY", retentionYears: 10, street: "Seestrasse", houseNumber: "5", postalCode: "8002", town: "Zürich", iban: "CH9300762011623852957" } });
   const hash = await bcrypt.hash(PASSWORD, 12);
   const mk = (name: string, email: string, role: "OWNER" | "THERAPIST" | "RECEPTION") =>
     db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, totpSecret: encrypt(DEMO_TOTP_SECRET) } });

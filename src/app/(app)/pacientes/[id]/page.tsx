@@ -36,7 +36,8 @@ async function saveData(form: FormData) {
   await run(back(id), () =>
     updatePatient(ctx, id, {
       firstName: str(form, "firstName"), lastName: str(form, "lastName"), birthDate: optStr(form, "birthDate"),
-      sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), address: optStr(form, "address"),
+      sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), street: optStr(form, "street"), houseNumber: optStr(form, "houseNumber"),
+      postalCode: optStr(form, "postalCode"), town: optStr(form, "town"), country: optStr(form, "country") ?? "CH",
       basicInsurance: form.get("basicInsurance") === "on",
       insurer: optStr(form, "insurer"), insuranceNumber: optStr(form, "insuranceNumber"), ahvNumber: optStr(form, "ahvNumber"),
       alerts: optStr(form, "alerts"),
@@ -411,7 +412,12 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <Field label="Sexo" name="sex" v={p.sex} />
             <Field label="Móvil" name="phone" v={p.phone} />
             <Field label="Email" name="email" v={p.email} />
-            <div className="md:col-span-2"><Field label="Dirección" name="address" v={p.address} /></div>
+            {/* Dirección para la factura y la QR-factura: completa o vacía. */}
+            <Field label="Calle" name="street" v={p.street} />
+            <Field label="Número" name="houseNumber" v={p.houseNumber} />
+            <Field label="Código postal" name="postalCode" v={p.postalCode} />
+            <Field label="Población" name="town" v={p.town} />
+            <Field label="País (CH, DE, FR…)" name="country" v={p.country} />
             {medical && (
               <div className="md:col-span-2 space-y-2 rounded-lg border border-stone-200 p-3">
                 <label className="flex items-center gap-2 text-sm">

@@ -6,6 +6,7 @@ import { decrypt, decryptOpt, encrypt, encryptOpt } from "@/lib/crypto";
 import { assertCan, can } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import type { Ctx } from "@/lib/context";
+import { isValidPostalCode } from "@/lib/swiss";
 
 export const patientInput = z.object({
   firstName: z.string().trim().min(1),
@@ -14,7 +15,11 @@ export const patientInput = z.object({
   sex: z.string().optional().nullable(),
   phone: z.string().trim().optional().nullable(),
   email: z.string().trim().email().optional().nullable().or(z.literal("").transform(() => null)),
-  address: z.string().optional().nullable(),
+  street: z.string().trim().max(70).optional().nullable(),
+  houseNumber: z.string().trim().max(16).optional().nullable(),
+  postalCode: z.string().trim().max(16).optional().nullable(),
+  town: z.string().trim().max(35).optional().nullable(),
+  country: z.string().trim().toUpperCase().regex(/^[A-Z]{2}$/, "País: código de dos letras (CH, DE…)").default("CH"),
   basicInsurance: z.boolean().default(false),
   insurer: z.string().optional().nullable(),
   insuranceNumber: z.string().optional().nullable(),
@@ -23,6 +28,14 @@ export const patientInput = z.object({
   marketingConsent: z.boolean().default(false),
 });
 export type PatientInput = z.input<typeof patientInput>;
+
+/** Una dirección a medias no sirve para facturar: o completa (calle, CP, población) o vacía. */
+function checkAddress(d: { street?: string | null; postalCode?: string | null; town?: string | null; country: string }) {
+  const any = !!(d.street || d.postalCode || d.town);
+  if (!any) return;
+  if (!d.street || !d.postalCode || !d.town) throw new BusinessError("La dirección necesita calle, código postal y población");
+  if (!isValidPostalCode(d.postalCode, d.country)) throw new BusinessError("El código postal no es válido");
+}
 
 export async function listPatients(ctx: Ctx, q = "") {
   assertCan(ctx, "patient.view");
@@ -70,6 +83,7 @@ const MEDICAL_FIELDS = ["insurer", "insuranceNumber", "ahvNumber", "alerts"] as 
 
 function toData(ctx: Ctx, input: PatientInput) {
   const d = patientInput.parse(input);
+  checkAddress(d);
   if (ctx.edition === "BEAUTY") {
     if (d.basicInsurance || MEDICAL_FIELDS.some((f) => d[f]?.trim())) throw new BusinessError("Esta edición no guarda datos de salud ni de seguro");
     for (const f of MEDICAL_FIELDS) d[f] = null;
@@ -173,6 +187,19 @@ export async function clinicalWarnings(ctx: Ctx, patientId: string): Promise<{ i
     }
   }
   return { items, anamnesisVersion: last?.version ?? null };
+}
+
+/** Nombre y dirección de la paciente para la factura (se copian en la factura al emitirla). Solo para caja. */
+export async function billingAddress(patientId: string, tx: Prisma.TransactionClient = db) {
+  const p = await tx.patient.findUniqueOrThrow({
+    where: { id: patientId },
+    select: { firstName: true, lastName: true, street: true, houseNumber: true, postalCode: true, town: true, country: true },
+  });
+  const complete = !!(p.street && p.postalCode && p.town);
+  return {
+    name: `${p.firstName} ${p.lastName}`,
+    address: complete ? { street: p.street!, houseNumber: p.houseNumber, postalCode: p.postalCode!, town: p.town!, country: p.country } : null,
+  };
 }
 
 /** ¿Se le factura al seguro básico? (para TARDOC; sin esa marca la ficha no guarda caja ni AVS). */

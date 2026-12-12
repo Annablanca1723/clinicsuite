@@ -7,7 +7,9 @@ import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
-import { assertPatient, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
+import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
+import { clinicIssuer, invoiceLanguage } from "@/lib/clinic";
+import { referenceFor } from "./qrbill";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
@@ -127,7 +129,8 @@ export async function addLine(
   assertCan(ctx, "billing.edit");
   await draft(ctx, invoiceId);
   if (!line.description.trim()) throw new BusinessError("Falta la descripción");
-  if (!(line.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
+  if (!Number.isFinite(line.quantity) || !(line.quantity > 0) || line.quantity > 10_000) throw new BusinessError("La cantidad debe ser un número mayor que cero");
+  if (!Number.isInteger(line.unitPriceRappen) || line.unitPriceRappen < 0 || line.unitPriceRappen > 100_000_000) throw new BusinessError("Precio no válido");
   if (![0, 260, 380, 810].includes(line.vatRateBp)) throw new BusinessError("Tipo de IVA no válido en Suiza");
   await db.$transaction(async (tx) => {
     await tx.invoiceLine.create({ data: { ...line, invoiceId, lineTotalRappen: lineNet(line) } });
@@ -166,6 +169,21 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     if (errors.length) throw new BusinessError(errors.join(". "));
   }
 
+  // Factura válida (art. 26 LIVA y QR-factura): quién factura, a quién, IVA, vencimiento y referencia.
+  const issuer = await clinicIssuer(ctx);
+  const lines = await db.invoiceLine.findMany({ where: { invoiceId: id } });
+  if (lines.some((l) => l.vatRateBp > 0) && !issuer.vatNumber) {
+    throw new BusinessError("Para cobrar IVA, la factura necesita el nº de IVA de la clínica (Ajustes › Facturación)");
+  }
+  const debtor = await billingAddress(inv.patientId);
+  const totals = invoiceTotals(lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
+  // Hasta 400 CHF basta un tique sin destinatario (art. 26 al. 3 LIVA); por encima, hace falta su dirección.
+  if (!debtor.address && totals.total > 40_000) {
+    throw new BusinessError("Falta la dirección completa de la paciente (calle, código postal y población) para una factura de más de 400 CHF");
+  }
+  const draftFull = await loadFull();
+  const provider = await providerOf(draftFull);
+
   const year = new Date().getFullYear();
   const issued = await db.$transaction(async (tx) => {
     const counter = await tx.invoiceCounter.upsert({
@@ -176,7 +194,21 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     const number = `${year}-${String(counter.last).padStart(5, "0")}`;
     // TARDOC: copia de los datos de seguro con los que se emite (la ficha puede cambiar después).
     const billed = inv.billingType === "TARDOC" ? await billedInsuranceCopy(tx, inv.patientId) : {};
-    const out = await tx.invoice.update({ where: { id }, data: { status: "ISSUED", number, issuedAt: new Date(), ...billed } });
+    const issuedAt = new Date();
+    const dueAt = new Date(issuedAt.getTime() + issuer.paymentTermDays * 86_400_000);
+    const creditorSnapshot = {
+      name: issuer.name, street: issuer.street, houseNumber: issuer.houseNumber, postalCode: issuer.postalCode, town: issuer.town,
+      country: issuer.country, iban: issuer.iban, vatNumber: issuer.vatNumber, language: invoiceLanguage(issuer.canton),
+      provider: { name: provider.name, gln: provider.gln ?? null },
+    };
+    const debtorSnapshot = { name: debtor.name, address: debtor.address };
+    const out = await tx.invoice.update({
+      where: { id },
+      data: {
+        status: "ISSUED", number, issuedAt, dueAt, paymentReference: referenceFor(issuer.iban, number).value,
+        creditorSnapshot, debtorSnapshot, ...billed,
+      },
+    });
     await audit(ctx, "invoice.issue", "Invoice", id, { number }, tx);
     return out;
   });
