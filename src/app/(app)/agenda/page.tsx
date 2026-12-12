@@ -39,7 +39,7 @@ async function complete(form: FormData) {
   const id = str(form, "id");
   await run(`/agenda?dia=${day}`, async () => {
     await completeAppointment(ctx, id);
-    return can(ctx.role, "billing.view") ? invoiceForAppointment(ctx, id) : null;
+    return can(ctx, "billing.view") ? invoiceForAppointment(ctx, id) : null;
   }, (inv) => (inv ? `/caja/${inv.id}` : `/agenda?dia=${day}&ok=1`));
 }
 
@@ -56,8 +56,8 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
     listResources(ctx),
     listPatients(ctx),
   ]);
-  const edit = can(ctx.role, "agenda.edit");
-  const billing = can(ctx.role, "billing.view");
+  const edit = can(ctx, "agenda.edit");
+  const billing = can(ctx, "billing.view");
   const cols = practitioners.filter((p) => p.role !== "OWNER" || p.gln || appts.some((a) => a.practitionerId === p.id));
 
   return (
@@ -148,6 +148,7 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
           <div className="md:col-span-4">
             <label className="label">Nota interna</label>
             <input name="notes" className="input" />
+            {ctx.edition === "BEAUTY" && <p className="mt-1 text-xs text-amber-800">No anotes datos de salud (alergias, embarazo, medicación…).</p>}
           </div>
           <div className="flex items-end"><button className="btn w-full">Reservar</button></div>
         </form>

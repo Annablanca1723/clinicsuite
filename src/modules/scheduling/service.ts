@@ -21,7 +21,7 @@ export const appointmentInput = z.object({
 const ACTIVE: AppointmentStatus[] = ["BOOKED", "CONFIRMED", "ARRIVED", "DONE"];
 
 export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
-  assertCan(ctx.role, "agenda.view");
+  assertCan(ctx, "agenda.view");
   const rows = await db.appointment.findMany({
     where: { clinicId: ctx.clinicId, startsAt: { gte: from, lt: to } },
     include: {
@@ -39,7 +39,7 @@ export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
 }
 
 export async function listPatientAppointments(ctx: Ctx, patientId: string) {
-  assertCan(ctx.role, "agenda.view");
+  assertCan(ctx, "agenda.view");
   await assertPatient(ctx, patientId);
   const rows = await db.appointment.findMany({
     where: { patientId, clinicId: ctx.clinicId },
@@ -52,7 +52,7 @@ export async function listPatientAppointments(ctx: Ctx, patientId: string) {
 
 /** Profesionales, servicios y salas activos para el formulario de la agenda. */
 export async function listResources(ctx: Ctx) {
-  assertCan(ctx.role, "agenda.view");
+  assertCan(ctx, "agenda.view");
   const [practitioners, services, rooms] = await Promise.all([
     db.user.findMany({
       where: { clinicId: ctx.clinicId, active: true, role: { in: ["DOCTOR", "NURSE", "THERAPIST", "OWNER"] } },
@@ -72,7 +72,7 @@ export async function assertAppointment(ctx: Ctx, appointmentId: string, patient
 }
 
 export async function createAppointment(ctx: Ctx, input: z.input<typeof appointmentInput>) {
-  assertCan(ctx.role, "agenda.edit");
+  assertCan(ctx, "agenda.edit");
   const d = appointmentInput.parse(input);
   await assertPatient(ctx, d.patientId);
 
@@ -116,7 +116,7 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
 }
 
 export async function setAppointmentStatus(ctx: Ctx, id: string, status: AppointmentStatus) {
-  assertCan(ctx.role, "agenda.edit");
+  assertCan(ctx, "agenda.edit");
   if (status === "DONE") throw new BusinessError("Para cerrar una cita usa «Cerrar y facturar»");
   const a = await db.appointment.findFirst({ where: { id, clinicId: ctx.clinicId } });
   if (!a) throw new NotFoundError("Cita");
@@ -132,7 +132,7 @@ export async function setAppointmentStatus(ctx: Ctx, id: string, status: Appoint
  * Todo ocurre en una transacción: si la caja falla, la cita no queda cerrada.
  */
 export async function completeAppointment(ctx: Ctx, id: string) {
-  assertCan(ctx.role, "agenda.edit");
+  assertCan(ctx, "agenda.edit");
   const a = await db.appointment.findFirst({ where: { id, clinicId: ctx.clinicId }, include: { service: true } });
   if (!a) throw new NotFoundError("Cita");
   if (a.status === "CANCELLED" || a.status === "NO_SHOW") throw new BusinessError("La cita está anulada");

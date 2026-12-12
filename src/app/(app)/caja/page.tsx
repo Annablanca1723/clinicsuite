@@ -1,3 +1,4 @@
+import { EDITION_INFO } from "@/lib/edition";
 import Link from "next/link";
 import type { BillingType } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
@@ -55,18 +56,18 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
             <ul className="mt-2 text-sm text-stone-600">
               {Object.entries(cash.byMethod).map(([m, v]) => <li key={m}>{METHOD_LABEL[m]}: {chf(v)}</li>)}
             </ul>
-            <p className="mt-2 text-xs text-stone-500">ClinicSuite no cobra: registra cómo se cobró (terminal, TWINT, efectivo).</p>
+            <p className="mt-2 text-xs text-stone-500">El programa no cobra: registra cómo se cobró (terminal, TWINT, efectivo).</p>
           </section>
-          {can(ctx.role, "billing.edit") && (
+          {can(ctx, "billing.edit") && (
             <form action={create} className="card space-y-2">
               <h2 className="h2">Factura o venta suelta</h2>
               <select name="patientId" className="input" required>
-                <option value="">Paciente…</option>
+                <option value="">{EDITION_INFO[ctx.edition].client}…</option>
                 {patients.map((p) => <option key={p.id} value={p.id}>{p.lastName}, {p.firstName}</option>)}
               </select>
               <select name="billingType" className="input">
                 <option value="PRIVATE">Privada</option>
-                <option value="TARDOC">TARDOC (seguro básico)</option>
+                {ctx.edition === "MEDICAL" && <option value="TARDOC">TARDOC (seguro básico)</option>}
               </select>
               <button className="btn w-full">Crear borrador</button>
             </form>

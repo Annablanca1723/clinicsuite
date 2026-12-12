@@ -1,4 +1,6 @@
-// Datos de demostración: «Clínica Lumen» (ficticia). Solo para desarrollo.
+// Datos de demostración (ficticios), solo para desarrollo:
+//  · «Clínica Lumen»: edición médica (ClinicSuite).
+//  · «Instituto Aura»: edición estética sin datos de salud (SalonSuite).
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { encrypt } from "../src/lib/crypto";
@@ -11,8 +13,9 @@ export const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
 
 async function main() {
   if (process.env.NODE_ENV === "production") throw new Error("No sembrar datos de demo en producción");
+  await seedBeauty();
   if (await db.clinic.findFirst({ where: { name: "Clínica Lumen" } })) {
-    console.log("La demo ya existe.");
+    console.log("La demo médica ya existe.");
     return;
   }
   const clinic = await db.clinic.create({ data: { name: "Clínica Lumen", canton: "ZH", vatNumber: "CHE-123.456.789 MWST" } });
@@ -99,6 +102,35 @@ async function main() {
 
   console.log(`Demo creada. Usuarios (contraseña: ${PASSWORD}; doble factor: clave ${DEMO_TOTP_SECRET} en tu app de códigos):`);
   for (const u of await db.user.findMany({ where: { clinicId: clinic.id } })) console.log(`  ${u.role.padEnd(10)} ${u.email}`);
+}
+
+/** Instituto de estética: agenda, clientas, stock y caja. Nada médico (la base de datos no lo admitiría). */
+async function seedBeauty() {
+  if (await db.clinic.findFirst({ where: { name: "Instituto Aura" } })) return;
+  const clinic = await db.clinic.create({ data: { name: "Instituto Aura", canton: "ZH", edition: "BEAUTY", retentionYears: 10 } });
+  const hash = await bcrypt.hash(PASSWORD, 12);
+  const mk = (name: string, email: string, role: "OWNER" | "THERAPIST" | "RECEPTION") =>
+    db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, totpSecret: encrypt(DEMO_TOTP_SECRET) } });
+  const owner = await mk("Carla Meier", "direccion@aura.demo", "OWNER");
+  const therapist = await mk("Mia Graf", "estetica@aura.demo", "THERAPIST");
+  await mk("Lena Bauer", "recepcion@aura.demo", "RECEPTION");
+  const cabin = await db.room.create({ data: { clinicId: clinic.id, name: "Cabina 1" } });
+  const svc = (name: string, durationMin: number, chf: number) =>
+    db.service.create({ data: { clinicId: clinic.id, name, durationMin, priceRappen: chf * 100, vatRateBp: 810 } });
+  const facial = await svc("Limpieza facial", 60, 120);
+  const nails = await svc("Manicura semipermanente", 45, 65);
+  await svc("Depilación piernas completas", 45, 80);
+  await db.product.create({ data: { clinicId: clinic.id, name: "Sérum vitamina C", unit: "PIECE", minStock: 4, salePriceRappen: 5900 } });
+  const clients = [];
+  for (const [firstName, lastName] of [["Julia", "Steiner"], ["Anna", "Fischer"], ["Sofia", "Moser"]]) {
+    clients.push(await db.patient.create({ data: { clinicId: clinic.id, firstName, lastName, phone: "+41 79 000 00 00", marketingConsent: true } }));
+  }
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const at = (h: number) => new Date(today.getTime() + h * 3600_000);
+  for (const [i, s, h, who] of [[0, facial, 10, therapist.id], [1, nails, 11, therapist.id], [2, nails, 15, owner.id]] as const) {
+    await db.appointment.create({ data: { clinicId: clinic.id, patientId: clients[i].id, practitionerId: who, serviceId: s.id, roomId: cabin.id, startsAt: at(h), endsAt: new Date(at(h).getTime() + s.durationMin * 60_000), status: "CONFIRMED" } });
+  }
+  console.log("Demo estética creada (Instituto Aura): direccion@aura.demo, estetica@aura.demo, recepcion@aura.demo");
 }
 
 main().finally(() => db.$disconnect());

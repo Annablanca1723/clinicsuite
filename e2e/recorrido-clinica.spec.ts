@@ -242,3 +242,19 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await page.goto("/stock");
   await expect(page).toHaveURL(/denegado=1/);
 });
+
+test("edición estética: sin nada médico en pantalla", async ({ page }) => {
+  await loginDemo(page, "direccion@aura.demo");
+  await expect(page.locator("aside")).toContainText("SalonSuite");
+  await page.click("aside a:has-text('Clientas')");
+  await expect(page.locator("h1")).toHaveText("Clientas");
+  await page.click("a:has-text('Steiner')");
+  await expect(page.locator("h1")).toContainText("Julia Steiner");
+  for (const medical of ["Anamnesis", "Inyectables", "Consentimientos", "Nº AVS", "Alertas médicas", "Fotos"]) {
+    await expect(page.locator(`text=${medical}`)).toHaveCount(0);
+  }
+  await expect(page.locator("a:has-text('Exportar datos')")).toBeVisible();
+  // Una pantalla médica, pedida directamente, no se abre.
+  await page.goto(page.url() + "/fotos-retiradas");
+  await expect(page).toHaveURL(/denegado=1/);
+});

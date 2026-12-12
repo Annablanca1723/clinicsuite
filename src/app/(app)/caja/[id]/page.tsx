@@ -48,7 +48,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const { id } = await params;
   const sp = await searchParams;
   const inv = await getInvoice(ctx, id);
-  const edit = can(ctx.role, "billing.edit");
+  const edit = can(ctx, "billing.edit");
   const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
   const due = inv.totalRappen - paid;
 

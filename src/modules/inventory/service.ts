@@ -11,7 +11,7 @@ type Tx = Prisma.TransactionClient;
 export const EXPIRY_WARNING_DAYS = 60;
 
 export async function listStock(ctx: Ctx) {
-  assertCan(ctx.role, "stock.view");
+  assertCan(ctx, "stock.view");
   const products = await db.product.findMany({
     where: { clinicId: ctx.clinicId },
     include: { lots: { where: { quantity: { gt: 0 } }, orderBy: { expiresAt: "asc" } } },
@@ -32,7 +32,7 @@ export async function listStock(ctx: Ctx) {
 
 /** Lotes utilizables para inyectar: con existencias y sin caducar, primero los que caducan antes. */
 export async function usableLots(ctx: Ctx) {
-  assertCan(ctx.role, "stock.view");
+  assertCan(ctx, "stock.view");
   return db.lot.findMany({
     where: { product: { clinicId: ctx.clinicId, isInjectable: true }, quantity: { gt: 0 }, expiresAt: { gt: new Date() } },
     include: { product: true },
@@ -44,8 +44,9 @@ export async function createProduct(
   ctx: Ctx,
   input: { name: string; brand?: string | null; unit: ProductUnit; isInjectable: boolean; minStock?: number; salePriceRappen?: number | null },
 ) {
-  assertCan(ctx.role, "stock.edit");
+  assertCan(ctx, "stock.edit");
   if (!input.name.trim()) throw new BusinessError("Falta el nombre");
+  if (input.isInjectable && ctx.edition !== "MEDICAL") throw new BusinessError("Esta edición no gestiona inyectables");
   const p = await db.product.create({
     data: { ...input, name: input.name.trim(), minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
   });
@@ -58,7 +59,7 @@ export async function receiveLot(
   ctx: Ctx,
   input: { productId: string; lotNumber: string; expiresAt: Date; quantity: number; supplier?: string | null },
 ) {
-  assertCan(ctx.role, "stock.edit");
+  assertCan(ctx, "stock.edit");
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   const lotNumber = input.lotNumber.trim();
   if (!lotNumber) throw new BusinessError("Falta el número de lote");
@@ -80,7 +81,7 @@ export async function receiveLot(
 
 /** Ajuste de inventario (rotura, caducado, recuento). delta negativo resta. */
 export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: string) {
-  assertCan(ctx.role, "stock.edit");
+  assertCan(ctx, "stock.edit");
   if (!reason.trim()) throw new BusinessError("Indica el motivo del ajuste");
   const lot = await db.lot.findFirst({ where: { id: lotId, product: { clinicId: ctx.clinicId } } });
   if (!lot) throw new NotFoundError("Lote");
@@ -129,7 +130,7 @@ export async function consumeForInjection(
  * Es lo que pide Swissmedic o el fabricante ante una alerta.
  */
 export async function lotRecall(ctx: Ctx, lotId: string) {
-  assertCan(ctx.role, "clinical.view");
+  assertCan(ctx, "clinical.view");
   const lot = await db.lot.findFirst({
     where: { id: lotId, product: { clinicId: ctx.clinicId } },
     include: {

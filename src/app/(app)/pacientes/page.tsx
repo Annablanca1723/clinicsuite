@@ -1,3 +1,4 @@
+import { EDITION_INFO } from "@/lib/edition";
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { createPatient, listPatients } from "@/modules/patients";
@@ -29,7 +30,7 @@ export default async function Patients({ searchParams }: { searchParams: Promise
   return (
     <div className="space-y-6">
       <Flash sp={sp} />
-      <h1 className="h1">Pacientes</h1>
+      <h1 className="h1">{EDITION_INFO[ctx.edition].clients}</h1>
       <form className="flex max-w-md gap-2">
         <input name="q" defaultValue={sp.q} placeholder="Buscar por nombre, teléfono o email" className="input" />
         <button className="btn-secondary">Buscar</button>
@@ -51,9 +52,9 @@ export default async function Patients({ searchParams }: { searchParams: Promise
           </table>
           {patients.length === 0 && <p className="text-sm text-stone-500">Sin resultados.</p>}
         </section>
-        {can(ctx.role, "patient.edit") && (
+        {can(ctx, "patient.edit") && (
           <form action={create} className="card space-y-3">
-            <h2 className="h2">Nuevo paciente</h2>
+            <h2 className="h2">Nueva ficha</h2>
             <input name="firstName" placeholder="Nombre" className="input" required />
             <input name="lastName" placeholder="Apellidos" className="input" required />
             <div><label className="label">Fecha de nacimiento</label><input type="date" name="birthDate" className="input" /></div>

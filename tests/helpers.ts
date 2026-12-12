@@ -20,7 +20,7 @@ export async function makeClinic() {
       },
     });
     users[role] = u;
-    ctx[role] = { userId: u.id, clinicId: clinic.id, role };
+    ctx[role] = { userId: u.id, clinicId: clinic.id, role, edition: clinic.edition };
   }
   const room = await db.room.create({ data: { clinicId: clinic.id, name: "Sala 1" } });
   const botox = await db.service.create({
@@ -40,4 +40,21 @@ export async function makeClinic() {
   });
   const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Laura", lastName: "Meier" } });
   return { clinic, ctx, users, room, services: { botox, facial, consult }, product, lot, patient };
+}
+
+/** Instituto de estética (edición BEAUTY): solo dirección, esteticista y recepción; sin nada médico. */
+export async function makeBeautyClinic() {
+  n++;
+  const tag = `${Date.now()}-b${n}`;
+  const clinic = await db.clinic.create({ data: { name: `Instituto test ${tag}`, edition: "BEAUTY" } });
+  const ctx = {} as Record<"OWNER" | "THERAPIST" | "RECEPTION", Ctx>;
+  for (const role of ["OWNER", "THERAPIST", "RECEPTION"] as const) {
+    const u = await db.user.create({ data: { clinicId: clinic.id, role, name: role, email: `${role.toLowerCase()}-${tag}@test.ch`, passwordHash: "x" } });
+    ctx[role] = { userId: u.id, clinicId: clinic.id, role, edition: "BEAUTY" };
+  }
+  const room = await db.room.create({ data: { clinicId: clinic.id, name: "Cabina 1" } });
+  const facial = await db.service.create({ data: { clinicId: clinic.id, name: "Limpieza facial", durationMin: 60, priceRappen: 12000, vatRateBp: 810 } });
+  const product = await db.product.create({ data: { clinicId: clinic.id, name: "Mascarilla hidratante", unit: "UNIT", minStock: 5 } });
+  const patient = await db.patient.create({ data: { clinicId: clinic.id, firstName: "Sara", lastName: "Keller" } });
+  return { clinic, ctx, room, services: { facial }, product, patient };
 }

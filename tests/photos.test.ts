@@ -116,7 +116,7 @@ describe("fotos clínicas", () => {
     expect(await listPhotos(a.ctx.DOCTOR, a.patient.id)).toHaveLength(0);
     expect(await db.clinicalPhoto.count({ where: { id: ph.id } })).toBe(1);
     const exp = await exportPatientData(a.ctx.DOCTOR, a.patient.id);
-    expect(exp.photos[0].retractedAt).not.toBeNull();
+    expect(exp.photos![0].retractedAt).not.toBeNull();
   });
 
   it("rechaza ficheros que no son imágenes", async () => {
@@ -198,10 +198,10 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     const b = await uploadPhoto(c.ctx.DOCTOR, { patientId: c.patient.id, kind: "AFTER", file: await sampleJpeg() });
     await retractPhoto(c.ctx.DOCTOR, b.id, "DUPLICATE");
     const exp = await exportPatientData(c.ctx.DOCTOR, c.patient.id);
-    expect(exp.photoFiles.map((p) => p.id)).toEqual([a.id, b.id]);
-    expect(exp.photoFiles[0].image).toMatch(/^data:image\/jpeg;base64,\/9j\//);
-    expect(exp.photoFiles[0].zone).toBe("labios");
-    expect(exp.photoFiles[1].retractedAt).not.toBeNull();
+    expect(exp.photoFiles!.map((p) => p.id)).toEqual([a.id, b.id]);
+    expect(exp.photoFiles![0].image).toMatch(/^data:image\/jpeg;base64,\/9j\//);
+    expect(exp.photoFiles![0].zone).toBe("labios");
+    expect(exp.photoFiles![1].retractedAt).not.toBeNull();
     expect(await db.auditLog.count({ where: { action: "photo.export", entityId: c.patient.id } })).toBe(1);
   });
 
@@ -231,8 +231,8 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     await expect(exportPhotoFiles(c.ctx.NURSE, c.patient.id)).rejects.toThrow(/Solo dirección/);
     expect(await db.auditLog.count({ where: { action: "patient.export_denied", entityId: c.patient.id } })).toBe(1);
     const exp = await exportPatientData(c.ctx.OWNER, c.patient.id);
-    expect(exp.photoFiles.map((p) => p.id)).toEqual([mine.id]);
-    expect(exp.photos.map((p) => p.id)).toEqual([mine.id]); // tampoco en el inventario (revisión R1)
+    expect(exp.photoFiles!.map((p) => p.id)).toEqual([mine.id]);
+    expect(exp.photos!.map((p) => p.id)).toEqual([mine.id]); // tampoco en el inventario (revisión R1)
     expect(JSON.stringify(exp)).not.toContain("zona-de-OTRA");
     // Para consultar la retirada por otra paciente hay que venir a corregirla.
     expect(await listRetractedPhotos(c.ctx.DOCTOR, c.patient.id, "PATIENT_REQUEST")).toHaveLength(0);
@@ -298,7 +298,7 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     expect(log.detail).toMatchObject({ patientId: idle.p.id, operator: "Operador", retentionYears: 20 });
     // El inventario de la exportación deja constancia de la destrucción.
     const exp = await exportPatientData(c.ctx.OWNER, idle.p.id);
-    expect(exp.photos[0].destroyedAt).not.toBeNull();
+    expect(exp.photos![0].destroyedAt).not.toBeNull();
     expect(exp.photoFiles).toHaveLength(0);
 
     // Levantado el bloqueo (y sin otra actividad), la paciente de la reclamación entra en la lista.

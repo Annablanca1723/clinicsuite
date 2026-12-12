@@ -4,7 +4,7 @@ import { exportPatientData } from "@/modules/privacy";
 
 // Exportación completa de los datos de un paciente (derecho de acceso, nLPD).
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
-  const { ctx } = await requireCtx("clinical.view");
+  const { ctx } = await requireCtx("privacy.export");
   const { id } = await params;
   const data = await exportPatientData(ctx, id);
   return new NextResponse(JSON.stringify(data, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2), {
