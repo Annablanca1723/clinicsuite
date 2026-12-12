@@ -27,9 +27,11 @@ la fase 1b (doble factor, alojamiento en Suiza, revisión de protección de dato
   firma o factura queda registrada; un trigger de PostgreSQL impide modificarlo o borrarlo.
 - **Notas médicas firmadas bloqueadas** también a nivel de base de datos.
 - **Aislamiento entre clínicas**: toda consulta filtra por clínica (probado).
+- **Doble factor obligatorio** (app de códigos) y gestión de usuarios por dirección.
 - **Sesiones en servidor** revocables, contraseñas con bcrypt, bloqueo tras 5 intentos,
   cabeceras de seguridad (CSP, HSTS, sin iframes).
 - **Exportación de datos del paciente** (derecho de acceso de la nLPD).
+- Requisitos legales y cómo se cubren: [docs/CUMPLIMIENTO.md](docs/CUMPLIMIENTO.md).
 
 ## Arrancar en local
 
@@ -42,12 +44,42 @@ npm run db:seed                 # clínica de demostración «Clínica Lumen»
 npm run dev                     # http://localhost:3000
 ```
 
-Usuarios de demostración (contraseña `Lumen-demo-2026!`): `direccion@lumen.demo`,
+Usuarios de demostración (contraseña `Lumen-demo-2026!`; doble factor: añade la clave
+`JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP` en Google o Microsoft Authenticator): `direccion@lumen.demo`,
 `medico@lumen.demo`, `enfermeria@lumen.demo`, `estetica@lumen.demo`, `recepcion@lumen.demo`.
 
 Pruebas: crea una base `clinicsuite_test` y ejecuta `npm test`; recorrido en navegador: `npm run test:e2e`.
 
 Cómo se mantiene estable al añadir módulos: [docs/ARQUITECTURA.md](docs/ARQUITECTURA.md).
+
+## Alta de una clínica nueva (operaciones)
+
+La primera persona de dirección se crea desde el servidor, nunca desde la web:
+
+```bash
+npm run alta:direccion -- --clinica "Clínica X" --canton ZH --nombre "Dra. Ana Pérez" --email ana@clinica.ch --operador "Quien hace el alta"
+```
+
+El script muestra **una vez** la contraseña inicial y el código de activación (caducan en 72 h).
+Se entregan en persona. Al entrar, la persona activa el doble factor y cambia la contraseña; desde ahí
+da de alta al resto del equipo en *Ajustes › Usuarios*. Si nadie de dirección puede entrar (móvil y
+códigos de recuperación perdidos), `--reemitir email --operador "…"` genera credenciales nuevas.
+Ambas acciones quedan en el registro de accesos de la clínica con el nombre del operador.
+
+**Antes de reemitir el acceso de dirección (procedimiento obligatorio):**
+1. Solo se atiende una petición que llegue por un canal ya conocido (teléfono de la clínica que
+   figura en el contrato, no el que diga quien llama).
+2. Se verifica la identidad: devolver la llamada al número del contrato **y** comprobar un documento
+   de identidad en persona o por videollamada con la persona que firmó el contrato.
+3. Si es posible, un segundo operador confirma antes de ejecutar el script (cuatro ojos).
+4. Las credenciales nuevas se entregan en persona o por dos canales distintos (contraseña por uno,
+   código de activación por otro); nunca juntas por email.
+5. Se informa por escrito a la clínica (email a la dirección del contrato) de que se ha reemitido el
+   acceso, con fecha y operador. *(Cuando exista el módulo de mensajes, el aviso será automático.)*
+6. Se anota la petición y la verificación en el registro interno de soporte.
+
+`--reemitir` solo funciona con cuentas de dirección y solo si no queda otra persona de dirección activa;
+cualquier otro caso se resuelve desde la aplicación.
 
 ## Estructura
 
