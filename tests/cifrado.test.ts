@@ -56,6 +56,6 @@ describe("cifrado de datos de salud", () => {
     expect(logs).not.toContain("alergia");
     expect(logs).not.toContain(c.product.name); // qué producto recibió qué paciente no va en el registro
     const injLog = await db.auditLog.findFirstOrThrow({ where: { action: "injection.create", entityId: inj.id } });
-    expect(Object.keys(injLog.detail as object).sort()).toEqual(["anamnesisVersion", "consentId", "lotId", "patientId", "warningsReviewed"]); // solo ids y marcas, sin producto ni zona
+    expect(Object.keys(injLog.detail as object).sort()).toEqual(["anamnesisVersion", "consentId", "lotId", "patientId", "supervisingDoctorId", "warningsReviewed"]); // solo ids y marcas, sin producto ni zona
   });
 });

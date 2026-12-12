@@ -7,6 +7,7 @@ import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
 import { addMonths, consentValidityMonths } from "@/lib/clinic";
 import { assertDrawnSignature } from "@/lib/signature";
+import { assertActiveDoctor } from "@/lib/users";
 import type { Ctx } from "@/lib/context";
 import { assertPatient, clinicalWarnings } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
@@ -25,10 +26,10 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
     }),
     db.injectionRecord.findMany({
       where: { patientId },
-      include: { lot: { include: { product: true } }, practitioner: { select: { name: true } } },
+      include: { lot: { include: { product: true } }, practitioner: { select: { name: true } }, supervisingDoctor: { select: { name: true } } },
       orderBy: { createdAt: "desc" },
     }),
-    db.consent.findMany({ where: { patientId }, include: { template: true }, orderBy: { signedAt: "desc" } }),
+    db.consent.findMany({ where: { patientId }, include: { template: true, informedBy: { select: { name: true } } }, orderBy: { signedAt: "desc" } }),
   ]);
   await audit(ctx, "clinical.view", "Patient", patientId);
   return {
@@ -88,7 +89,13 @@ export function consentText(t: { title: string; version: number; body: string })
 
 export async function collectConsent(
   ctx: Ctx,
-  input: { patientId: string; templateId: string; signedByName: string; signatureData?: string | null; shownSha256?: string | null },
+  input: {
+    patientId: string; templateId: string; signedByName: string; signatureData?: string | null;
+    /** Huella del texto que se mostró en la tablet (obligatoria). */
+    shownSha256: string;
+    /** Médico que informó a la paciente: obligatorio en consentimientos de tratamiento. */
+    informedById?: string | null;
+  },
 ) {
   assertCan(ctx, "consent.collect");
   await assertPatient(ctx, input.patientId);
@@ -101,9 +108,13 @@ export async function collectConsent(
   const text = consentText(t);
   const textSha256 = sha256(text);
   // El texto que vio la paciente tiene que ser el que se guarda (revisión B2).
-  if (input.shownSha256 && input.shownSha256 !== textSha256) {
+  if (input.shownSha256 !== textSha256) {
     throw new BusinessError("La plantilla ha cambiado mientras se firmaba: vuelve a abrirla y firma otra vez");
   }
+  // Quien recoge la firma puede ser recepción; quien informa de riesgos tiene que ser un médico (revisión M1).
+  const informedById = t.kind === "TREATMENT" ? input.informedById : input.informedById || null;
+  if (t.kind === "TREATMENT") await assertActiveDoctor(ctx, informedById, "el médico que ha informado a la paciente");
+  else if (informedById) await assertActiveDoctor(ctx, informedById, "un médico válido");
   const signedAt = new Date();
   // Huella de la prueba completa: si cambia cualquier parte, deja de coincidir con la del registro inalterable.
   const proofSha256 = sha256(JSON.stringify([input.patientId, text, name, signedAt.toISOString(), input.signatureData]));
@@ -119,10 +130,11 @@ export async function collectConsent(
         signedAt,
         proofSha256,
         witnessUserId: ctx.userId,
+        informedById,
       },
     });
     await audit(ctx, "consent.sign", "Consent", c.id, {
-      patientId: input.patientId, templateId: t.id, templateVersion: t.version, sha256: textSha256, proofSha256, productIds: c.productIds,
+      patientId: input.patientId, templateId: t.id, templateVersion: t.version, sha256: textSha256, proofSha256, productIds: c.productIds, informedById,
     }, tx);
     return c;
   });
@@ -172,7 +184,11 @@ export async function validTreatmentConsents(ctx: Ctx, patientId: string, tx: Pr
 
 export async function recordInjection(
   ctx: Ctx,
-  input: { patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null; warningsReviewed?: boolean },
+  input: {
+    patientId: string; lotId: string; zone: string; quantity: number; appointmentId?: string | null; warningsReviewed?: boolean;
+    /** Médico responsable: obligatorio si quien inyecta no es médico (enfermería por delegación). */
+    supervisingDoctorId?: string | null;
+  },
 ) {
   assertCan(ctx, "injection.create");
   await assertPatient(ctx, input.patientId);
@@ -185,6 +201,9 @@ export async function recordInjection(
   if (!input.warningsReviewed) {
     throw new BusinessError("Revisa la anamnesis, las alergias y la medicación de la paciente y marca que las has revisado");
   }
+  // Revisión B5: la aplicación por enfermería solo vale por delegación y bajo supervisión médica.
+  const supervisingDoctorId = ctx.role === "DOCTOR" ? null : input.supervisingDoctorId ?? null;
+  if (ctx.role !== "DOCTOR") await assertActiveDoctor(ctx, supervisingDoctorId, "el médico responsable de la inyección");
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);
@@ -200,6 +219,7 @@ export async function recordInjection(
         zone: encrypt(input.zone.trim()),
         quantity: qty,
         consentId: consent.id,
+        supervisingDoctorId,
       },
     });
     // El stock lo gestiona su módulo; si no hay existencias o está caducado, se deshace todo.
@@ -209,7 +229,7 @@ export async function recordInjection(
     });
     // Solo identificadores: qué producto recibió qué paciente es un dato de salud y ya está en la historia.
     await audit(ctx, "injection.create", "InjectionRecord", inj.id, {
-      patientId: input.patientId, lotId: input.lotId, consentId: consent.id, warningsReviewed: true, anamnesisVersion: warnings.anamnesisVersion,
+      patientId: input.patientId, lotId: input.lotId, consentId: consent.id, warningsReviewed: true, anamnesisVersion: warnings.anamnesisVersion, supervisingDoctorId,
     }, tx);
     return inj;
   }).catch((e) => {

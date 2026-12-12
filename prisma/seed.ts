@@ -101,7 +101,7 @@ async function main() {
   const pastConsent = await db.consent.create({
     data: {
       patientId: patients[1].id, templateId: toxTemplate.id, textSnapshot: toxText, textSha256: sha256(toxText), signedByName: "Sofia Keller",
-      signatureData: encrypt("firma de demostración"), witnessUserId: nurse.id, signedAt: new Date(Date.now() - 30 * day - 3600_000),
+      signatureData: encrypt("firma de demostración"), witnessUserId: nurse.id, informedById: doctor.id, signedAt: new Date(Date.now() - 30 * day - 3600_000),
     },
   });
   const past = await db.injectionRecord.create({

@@ -72,10 +72,12 @@ model User {
   recoveryCodes       RecoveryCode[]
   createdAt           DateTime       @default(now())
 
-  sessions     Session[]
-  appointments Appointment[]     @relation("Practitioner")
-  notes        ClinicalNote[]
-  injections   InjectionRecord[]
+  sessions             Session[]
+  appointments         Appointment[]     @relation("Practitioner")
+  notes                ClinicalNote[]
+  injections           InjectionRecord[] @relation("InjectionPractitioner")
+  supervisedInjections InjectionRecord[] @relation("InjectionSupervisor")
+  informedConsents     Consent[]         @relation("ConsentInformedBy")
 }
 
 model Session {
@@ -208,6 +210,9 @@ model Consent {
   /// Copia (hecha por la base al firmar) de los productos que cubría la plantilla y de su versión.
   productIds      String[]          @default([])
   templateVersion Int?
+  /// Médico que informó a la paciente (obligatorio en tratamiento, aunque lo recoja recepción; lo exige la base).
+  informedById    String?
+  informedBy      User?             @relation("ConsentInformedBy", fields: [informedById], references: [id], onDelete: Restrict)
   /// sha256 de paciente + texto + nombre + fecha + firma: cualquier cambio posterior se detecta.
   proofSha256     String?
   /// Inalterable (trigger): no se borra ni se cambia; solo se revoca una vez.
@@ -299,21 +304,24 @@ model ClinicalNote {
 
 // Punto de inyección: producto, lote, zona y dosis. Descuenta stock del lote.
 model InjectionRecord {
-  id             String       @id @default(cuid())
-  patientId      String
-  patient        Patient      @relation(fields: [patientId], references: [id])
-  appointmentId  String?
-  appointment    Appointment? @relation(fields: [appointmentId], references: [id])
-  practitionerId String
-  practitioner   User         @relation(fields: [practitionerId], references: [id])
-  lotId          String
-  lot            Lot          @relation(fields: [lotId], references: [id])
-  zone           String // enc; p. ej. "glabela", "labio superior"
-  quantity       Decimal      @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
+  id                  String       @id @default(cuid())
+  patientId           String
+  patient             Patient      @relation(fields: [patientId], references: [id])
+  appointmentId       String?
+  appointment         Appointment? @relation(fields: [appointmentId], references: [id])
+  practitionerId      String
+  practitioner        User         @relation("InjectionPractitioner", fields: [practitionerId], references: [id])
+  lotId               String
+  lot                 Lot          @relation(fields: [lotId], references: [id])
+  zone                String // enc; p. ej. "glabela", "labio superior"
+  quantity            Decimal      @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
   /// Consentimiento en el que se basa (obligatorio en las nuevas; lo comprueba un trigger).
-  consentId      String?
-  consent        Consent?     @relation(fields: [consentId], references: [id], onDelete: Restrict)
-  createdAt      DateTime     @default(now())
+  consentId           String?
+  consent             Consent?     @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  /// Médico responsable cuando inyecta alguien que no es médico (enfermería por delegación; lo exige la base).
+  supervisingDoctorId String?
+  supervisingDoctor   User?        @relation("InjectionSupervisor", fields: [supervisingDoctorId], references: [id], onDelete: Restrict)
+  createdAt           DateTime     @default(now())
 
   stockMovement StockMovement?
 

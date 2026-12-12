@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { encrypt, sha256 } from "@/lib/crypto";
-import { collectConsent, consentText, recordInjection, revokeConsent, validTreatmentConsents } from "@/modules/clinical";
+import { consentText, recordInjection, revokeConsent, validTreatmentConsents } from "@/modules/clinical";
 import { addAnamnesis, clinicalWarnings } from "@/modules/patients";
 import { assertDrawnSignature } from "@/lib/signature";
-import { makeClinic, signaturePng, SIGNATURE } from "./helpers";
+import { makeClinic, signaturePng, SIGNATURE, collect } from "./helpers";
 
 type C = Awaited<ReturnType<typeof makeClinic>>;
 const inject = (c: C, extra: { warningsReviewed?: boolean } = {}) =>
@@ -12,10 +12,10 @@ const inject = (c: C, extra: { warningsReviewed?: boolean } = {}) =>
 const template = (c: C, productIds: string[] = [c.product.id], extra: Record<string, unknown> = {}) =>
   db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds, title: "Toxina", body: "Riesgos", ...extra } });
 const sign = (c: C, templateId: string) =>
-  collectConsent(c.ctx.NURSE, { patientId: c.patient.id, templateId, signedByName: "Laura Meier", signatureData: SIGNATURE });
+  collect(c.ctx.NURSE, { patientId: c.patient.id, templateId, signedByName: "Laura Meier", signatureData: SIGNATURE });
 /** Consentimiento firmado en una fecha pasada (la fecha se fija al firmar; después ya no se puede cambiar). */
 const signedOn = (c: C, templateId: string, signedAt: Date) =>
-  db.consent.create({ data: { patientId: c.patient.id, templateId, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id, signedAt } });
+  db.consent.create({ data: { patientId: c.patient.id, templateId, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id, informedById: c.users.DOCTOR.id, signedAt } });
 
 describe("seguridad clínica antes de inyectar (pruebas de usuaria F1-F4)", () => {
   it("F1: sin consentimiento firmado y vigente que cubra el producto, no se inyecta", async () => {
@@ -42,7 +42,7 @@ describe("seguridad clínica antes de inyectar (pruebas de usuaria F1-F4)", () =
   it("F2 y B1: ningún consentimiento sin firma real (PNG con trazo), tampoco escribiendo en la base de datos", async () => {
     const c = await makeClinic();
     const t = await template(c);
-    const tryWith = (signatureData?: string) => collectConsent(c.ctx.NURSE, { patientId: c.patient.id, templateId: t.id, signedByName: "Laura Meier", signatureData });
+    const tryWith = (signatureData?: string) => collect(c.ctx.NURSE, { patientId: c.patient.id, templateId: t.id, signedByName: "Laura Meier", signatureData });
     await expect(tryWith()).rejects.toThrow(/firma/);
     await expect(tryWith("data:image/")).rejects.toThrow(/firma/); // PoC P5
     await expect(tryWith("data:image/png;base64,AAAA")).rejects.toThrow(/firma/);
@@ -56,8 +56,8 @@ describe("seguridad clínica antes de inyectar (pruebas de usuaria F1-F4)", () =
     const c = await makeClinic();
     const t = await template(c);
     const input = { patientId: c.patient.id, templateId: t.id, signedByName: "Laura Meier", signatureData: SIGNATURE };
-    await expect(collectConsent(c.ctx.NURSE, { ...input, shownSha256: sha256("otro texto") })).rejects.toThrow(/ha cambiado/);
-    await expect(collectConsent(c.ctx.NURSE, { ...input, shownSha256: sha256(consentText(t)) })).resolves.toBeTruthy();
+    await expect(collect(c.ctx.NURSE, { ...input, shownSha256: sha256("otro texto") })).rejects.toThrow(/ha cambiado/);
+    await expect(collect(c.ctx.NURSE, { ...input, shownSha256: sha256(consentText(t)) })).resolves.toBeTruthy();
   });
 
   it("F4 y C4: siempre se muestra la anamnesis (o que falta) y hay que marcar que se ha revisado", async () => {
@@ -117,7 +117,7 @@ describe("consentimiento inalterable y vinculado (revisión clínica PR 11)", ()
     await expect(db.consentTemplate.update({ where: { id: t.id }, data: { body: "otro" } })).rejects.toThrow(/ya tiene firmas/);
     await db.consentTemplate.update({ where: { id: t.id }, data: { active: false } }); // desactivar sí
     // Aunque la copia no la mande la aplicación, la hace la base: un INSERT con otros productos se corrige.
-    const forged = await db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:f", witnessUserId: c.users.NURSE.id, productIds: [c.product.id] } });
+    const forged = await db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:f", witnessUserId: c.users.NURSE.id, informedById: c.users.DOCTOR.id, productIds: [c.product.id] } });
     expect(forged.productIds).toEqual(["acido-hialuronico"]);
     await expect(inject(c)).rejects.toThrow(/Falta el consentimiento/);
     // Una plantilla sin firmas sí se puede corregir.
@@ -168,7 +168,7 @@ describe("consentimiento inalterable y vinculado (revisión clínica PR 11)", ()
     await expect(db.injectionRecord.create({ data: { ...base, consentId: expired.id } })).rejects.toThrow(/caducado/);
     const ok = await sign(c, (await template(c)).id);
     const inj = await db.injectionRecord.create({ data: { ...base, consentId: ok.id } });
-    await expect(db.injectionRecord.update({ where: { id: inj.id }, data: { consentId: other.id } })).rejects.toThrow(/No se puede cambiar/);
+    await expect(db.injectionRecord.update({ where: { id: inj.id }, data: { consentId: other.id } })).rejects.toThrow(/no se puede cambiar/);
     await db.consent.update({ where: { id: ok.id }, data: { revokedAt: new Date() } });
     await expect(db.injectionRecord.create({ data: { ...base, consentId: ok.id } })).rejects.toThrow(/revocado/);
     // De otra paciente.
@@ -205,5 +205,80 @@ describe("consentimiento inalterable y vinculado (revisión clínica PR 11)", ()
       await new Promise((r) => setTimeout(r, 300));
     });
     expect(await injection).toMatch(/revocado/);
+  });
+});
+
+describe("segunda revisión clínica PR 11 (N1–N5, M1, B5)", () => {
+  it("N1: la base rechaza un consentimiento con fecha futura (no caducaría nunca)", async () => {
+    const c = await makeClinic();
+    const t = await template(c);
+    await expect(signedOn(c, t.id, new Date("2099-01-01"))).rejects.toThrow(/fecha de firma no puede ser futura/);
+    await expect(inject(c)).rejects.toThrow(/Falta el consentimiento/);
+  });
+
+  it("N5 en la base: el texto y su huella los fija la base desde la plantilla", async () => {
+    const c = await makeClinic();
+    const t = await template(c);
+    const s = await signedOn(c, t.id, new Date());
+    expect(s.textSnapshot).toBe(consentText(t));
+    expect(s.textSha256).toBe(sha256(consentText(t)));
+  });
+
+  it("N2: versión, familia y «cambio importante» no cambian nunca, y una plantilla no se borra", async () => {
+    const c = await makeClinic();
+    const v1 = await template(c);
+    await sign(c, v1.id);
+    const v2 = await template(c, [c.product.id], { familyId: v1.id, version: 2, materialChange: true, body: "Riesgos nuevos" });
+    await expect(inject(c)).rejects.toThrow(/Falta el consentimiento/);
+    for (const data of [{ materialChange: false }, { version: 7 }, { familyId: null }, { kind: "PHOTOS" as const }]) {
+      await expect(db.consentTemplate.update({ where: { id: v2.id }, data })).rejects.toThrow(/no se pueden cambiar/);
+    }
+    await expect(db.consentTemplate.delete({ where: { id: v2.id } })).rejects.toThrow(/no se puede borrar/);
+    await expect(inject(c)).rejects.toThrow(/Falta el consentimiento/);
+  });
+
+  it("N3: una inyección registrada no se cambia ni se borra; si se borra la cita, solo se suelta el enlace", async () => {
+    const c = await makeClinic();
+    await sign(c, (await template(c)).id);
+    const inj = await inject(c);
+    for (const data of [{ quantity: 40 }, { practitionerId: c.users.NURSE.id }, { createdAt: new Date("2020-01-01") }, { zone: "x" }]) {
+      await expect(db.injectionRecord.update({ where: { id: inj.id }, data })).rejects.toThrow(/no se puede cambiar/);
+    }
+    await expect(db.injectionRecord.delete({ where: { id: inj.id } })).rejects.toThrow(/no se puede borrar/);
+    await expect(db.injectionRecord.update({ where: { id: inj.id }, data: { appointmentId: null } })).resolves.toBeTruthy();
+  });
+
+  it("N4: TRUNCATE de consentimientos, plantillas, inyecciones o notas se rechaza (también en cascada)", async () => {
+    for (const table of ["Consent", "ConsentTemplate", "InjectionRecord", "ClinicalNote", "Patient"]) {
+      await expect(db.$executeRawUnsafe(`TRUNCATE "${table}" CASCADE`)).rejects.toThrow(/no se puede vaciar/);
+    }
+  });
+
+  it("M1: un consentimiento de tratamiento necesita el médico que informó, también si lo recoge recepción", async () => {
+    const c = await makeClinic();
+    const t = await template(c);
+    const input = { patientId: c.patient.id, templateId: t.id, signedByName: "Laura", signatureData: SIGNATURE };
+    await expect(collect(c.ctx.RECEPTION, { ...input, informedById: null })).rejects.toThrow(/médico que ha informado/);
+    await expect(collect(c.ctx.RECEPTION, { ...input, informedById: c.users.NURSE.id })).rejects.toThrow(/médico que ha informado/);
+    const s = await collect(c.ctx.RECEPTION, { ...input, informedById: c.users.DOCTOR.id });
+    expect(s.informedById).toBe(c.users.DOCTOR.id);
+    expect((await db.auditLog.findFirstOrThrow({ where: { action: "consent.sign", entityId: s.id } })).detail).toMatchObject({ informedById: c.users.DOCTOR.id });
+    // En la base: sin médico, o con alguien que no es médico, no entra.
+    await expect(db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:f", witnessUserId: c.users.RECEPTION.id } })).rejects.toThrow(/médico que ha informado/);
+    await expect(db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:f", witnessUserId: c.users.RECEPTION.id, informedById: c.users.OWNER.id } })).rejects.toThrow(/médico que ha informado/);
+  });
+
+  it("B5: si inyecta enfermería, consta el médico responsable (aplicación y base)", async () => {
+    const c = await makeClinic();
+    const s = await sign(c, (await template(c)).id);
+    const nurse = (supervisingDoctorId?: string | null) =>
+      recordInjection(c.ctx.NURSE, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 1, warningsReviewed: true, supervisingDoctorId });
+    await expect(nurse()).rejects.toThrow(/médico responsable/);
+    await expect(nurse(c.users.NURSE.id)).rejects.toThrow(/médico responsable/);
+    const inj = await nurse(c.users.DOCTOR.id);
+    expect(inj.supervisingDoctorId).toBe(c.users.DOCTOR.id);
+    // El médico que inyecta no necesita supervisor.
+    expect((await inject(c)).supervisingDoctorId).toBeNull();
+    await expect(db.injectionRecord.create({ data: { patientId: c.patient.id, practitionerId: c.users.NURSE.id, lotId: c.lot.id, zone: "x", quantity: 1, consentId: s.id } })).rejects.toThrow(/médico responsable/);
   });
 });

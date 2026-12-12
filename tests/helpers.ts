@@ -2,6 +2,8 @@ import { crc32, deflateSync } from "node:zlib";
 import type { Role } from "@prisma/client";
 import { db } from "@/lib/db";
 import type { Ctx } from "@/lib/context";
+import { sha256 } from "@/lib/crypto";
+import { collectConsent, consentText } from "@/modules/clinical";
 
 let n = 0;
 
@@ -83,8 +85,18 @@ export function signaturePng(strokes = true, width = 120, height = 40): string {
 
 export const SIGNATURE = signaturePng();
 
+/**
+ * Recoge un consentimiento como lo hace la pantalla: con la huella del texto mostrado y, por defecto,
+ * el primer médico de la clínica como quien informó.
+ */
+export async function collect(ctx: Ctx, input: Omit<Parameters<typeof collectConsent>[1], "shownSha256"> & { shownSha256?: string }) {
+  const t = await db.consentTemplate.findUniqueOrThrow({ where: { id: input.templateId } });
+  const doctor = await db.user.findFirst({ where: { clinicId: ctx.clinicId, role: "DOCTOR" } });
+  return collectConsent(ctx, { shownSha256: sha256(consentText(t)), informedById: doctor?.id ?? null, ...input });
+}
+
 /** La paciente firma en la tablet el consentimiento de tratamiento que cubre el inyectable de la clínica de prueba. */
 export async function signTreatmentConsent(c: Awaited<ReturnType<typeof makeClinic>>, signedAt?: Date) {
   const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "Toxina botulínica", body: "Riesgos..." } });
-  return db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "Laura Meier", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id, signedAt } });
+  return db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "Laura Meier", signatureData: "v1:firma", witnessUserId: c.users.NURSE.id, informedById: c.users.DOCTOR.id, signedAt } });
 }
