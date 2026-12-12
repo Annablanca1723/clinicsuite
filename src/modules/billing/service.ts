@@ -1,6 +1,7 @@
 import type { BillingType, PaymentMethod, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { decryptOpt, encryptOpt } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
@@ -31,7 +32,7 @@ export async function getInvoice(ctx: Ctx, id: string) {
   });
   if (!inv) throw new NotFoundError("Factura");
   await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
-  return { ...inv, totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
+  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
 }
 
 export async function listPatientInvoices(ctx: Ctx, patientId: string) {
@@ -43,7 +44,9 @@ export async function listPatientInvoices(ctx: Ctx, patientId: string) {
 
 export async function invoiceForAppointment(ctx: Ctx, appointmentId: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findFirst({ where: { appointmentId, clinicId: ctx.clinicId } });
+  const inv = await db.invoice.findFirst({ where: { appointmentId, clinicId: ctx.clinicId } });
+  if (inv) await audit(ctx, "invoice.view_appointment", "Invoice", inv.id, { patientId: inv.patientId });
+  return inv ? { ...inv, cancelReason: decryptOpt(inv.cancelReason) } : null;
 }
 
 /**
@@ -80,7 +83,9 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
+  const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
+  await audit(ctx, "invoice.export", "Patient", patientId, { count: rows.length });
+  return rows.map((r) => ({ ...r, cancelReason: decryptOpt(r.cancelReason) }));
 }
 
 export async function createInvoice(ctx: Ctx, patientId: string, billingType: BillingType = "PRIVATE") {
@@ -200,8 +205,8 @@ export async function cancelInvoice(ctx: Ctx, id: string, reason: string) {
   if (inv.status === "CANCELLED") return;
   if (inv.payments.length) throw new BusinessError("Tiene cobros registrados: haz primero el abono");
   if (!reason.trim()) throw new BusinessError("Indica el motivo de la anulación");
-  await db.invoice.update({ where: { id }, data: { status: "CANCELLED" } });
-  await audit(ctx, "invoice.cancel", "Invoice", id, { reason });
+  await db.invoice.update({ where: { id }, data: { status: "CANCELLED", cancelReason: encryptOpt(reason.trim()) } });
+  await audit(ctx, "invoice.cancel", "Invoice", id, { hasReason: true });
 }
 
 /** Cierre de caja del día: cobros por método. */

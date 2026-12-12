@@ -4,7 +4,9 @@ import { db } from "@/lib/db";
 import { listAppointments, listPatientAppointments } from "@/modules/scheduling";
 import { listAnamneses, listPatients } from "@/modules/patients";
 import { listInvoices, listPatientInvoices } from "@/modules/billing";
-import { listPhotos } from "@/modules/clinical";
+import { listPhotos, recordInjection } from "@/modules/clinical";
+import { lotRecall } from "@/modules/inventory";
+import { listAudit } from "@/lib/audit";
 import { makeClinic } from "./helpers";
 
 describe("registro de lecturas", () => {
@@ -24,5 +26,17 @@ describe("registro de lecturas", () => {
     ]);
     expect(logs[0].userId).toBe(c.users.RECEPTION.id);
     expect(JSON.stringify(logs[0].detail)).not.toContain("Meier");
+    // Qué pacientes salieron en la búsqueda (ids internos), para responder a «¿quién ha visto mis datos?».
+    expect(logs[0].detail).toMatchObject({ search: true, patientIds: [c.patient.id] });
+  });
+
+  it("la retirada de lote registra qué pacientes se vieron, y consultar el registro también queda registrado", async () => {
+    const c = await makeClinic();
+    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "glabela", quantity: 2 });
+    await lotRecall(c.ctx.DOCTOR, c.lot.id);
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "lot.recall_view", entityId: c.lot.id } });
+    expect(log.detail).toMatchObject({ patients: 1, patientIds: [c.patient.id] });
+    await listAudit(c.ctx.OWNER);
+    expect(await db.auditLog.count({ where: { clinicId: c.clinic.id, action: "audit.view" } })).toBe(1);
   });
 });

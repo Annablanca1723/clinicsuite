@@ -1,7 +1,7 @@
 import { Prisma, type ProductUnit } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { decrypt } from "@/lib/crypto";
+import { decrypt, decryptOpt, encryptOpt } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import type { Ctx } from "@/lib/context";
@@ -72,7 +72,7 @@ export async function receiveLot(
       create: { productId: product.id, lotNumber, expiresAt: input.expiresAt, quantity: qty, supplier: input.supplier },
       update: { quantity: { increment: qty } },
     });
-    await tx.stockMovement.create({ data: { lotId: lot.id, type: "RECEIPT", quantity: qty, userId: ctx.userId, reason: input.supplier } });
+    await tx.stockMovement.create({ data: { lotId: lot.id, type: "RECEIPT", quantity: qty, userId: ctx.userId, reason: encryptOpt(input.supplier) } });
     await audit(ctx, "stock.receive", "Lot", lot.id, { product: product.name, lotNumber, quantity: input.quantity }, tx);
     return lot;
   });
@@ -88,8 +88,9 @@ export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: 
   if (lot.quantity.plus(d).isNegative()) throw new BusinessError("El ajuste dejaría el lote en negativo");
   await db.$transaction(async (tx) => {
     await tx.lot.update({ where: { id: lotId }, data: { quantity: { increment: d } } });
-    await tx.stockMovement.create({ data: { lotId, type: "ADJUSTMENT", quantity: d, reason, userId: ctx.userId } });
-    await audit(ctx, "stock.adjust", "Lot", lotId, { delta, reason }, tx);
+    await tx.stockMovement.create({ data: { lotId, type: "ADJUSTMENT", quantity: d, reason: encryptOpt(reason.trim()), userId: ctx.userId } });
+    // El motivo es texto libre (puede nombrar a una paciente): va cifrado en el movimiento, no en el registro.
+    await audit(ctx, "stock.adjust", "Lot", lotId, { delta, hasReason: true }, tx);
   });
 }
 
@@ -144,6 +145,12 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
     },
   });
   if (!lot) throw new NotFoundError("Lote");
-  await audit(ctx, "lot.recall_view", "Lot", lotId, { patients: lot.injections.length });
-  return { ...lot, injections: lot.injections.map((i) => ({ ...i, zone: decrypt(i.zone) })) };
+  // Qué pacientes se vieron (ids internos): permite responder a «¿quién ha visto mis datos?».
+  const patientIds = [...new Set(lot.injections.map((i) => i.patient.id))];
+  await audit(ctx, "lot.recall_view", "Lot", lotId, { patients: patientIds.length, patientIds: patientIds.slice(0, 500) });
+  return {
+    ...lot,
+    movements: lot.movements.map((m) => ({ ...m, reason: decryptOpt(m.reason) })),
+    injections: lot.injections.map((i) => ({ ...i, zone: decrypt(i.zone) })),
+  };
 }

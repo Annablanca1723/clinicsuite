@@ -5,7 +5,7 @@ import { audit } from "@/lib/audit";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
-import { encryptOpt } from "@/lib/crypto";
+import { decryptOpt, encryptOpt } from "@/lib/crypto";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 
@@ -35,7 +35,7 @@ export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
   });
   // Registro de lecturas (OPDo art. 4): qué periodo de agenda se consultó y cuántas citas.
   await audit(ctx, "agenda.view", "Appointment", null, { from: from.toISOString(), to: to.toISOString(), count: rows.length });
-  return rows;
+  return rows.map((a) => ({ ...a, notes: decryptOpt(a.notes) }));
 }
 
 export async function listPatientAppointments(ctx: Ctx, patientId: string) {
@@ -47,7 +47,7 @@ export async function listPatientAppointments(ctx: Ctx, patientId: string) {
     orderBy: { startsAt: "desc" },
   });
   await audit(ctx, "appointment.list_patient", "Patient", patientId, { count: rows.length });
-  return rows;
+  return rows.map((a) => ({ ...a, notes: decryptOpt(a.notes) }));
 }
 
 /** Profesionales, servicios y salas activos para el formulario de la agenda. */

@@ -20,6 +20,7 @@ export async function audit(
 
 export async function listAudit(ctx: Ctx, actionPrefix?: string) {
   assertCan(ctx.role, "audit.view");
+  await audit(ctx, "audit.view", "AuditLog", null, { filter: actionPrefix ?? null });
   const [logs, users] = await Promise.all([
     db.auditLog.findMany({
       where: { clinicId: ctx.clinicId, ...(actionPrefix && { action: { startsWith: actionPrefix } }) },

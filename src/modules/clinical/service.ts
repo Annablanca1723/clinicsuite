@@ -141,13 +141,12 @@ export async function recordInjection(
       },
     });
     // El stock lo gestiona su módulo; si no hay existencias o está caducado, se deshace todo.
-    const lot = await consumeForInjection(tx, ctx, { lotId: input.lotId, quantity: qty, injectionId: inj.id });
+    await consumeForInjection(tx, ctx, { lotId: input.lotId, quantity: qty, injectionId: inj.id });
     await publish(tx, ctx, "injection.recorded", {
       injectionId: inj.id, patientId: input.patientId, lotId: input.lotId, quantity: qty.toString(),
     });
-    await audit(ctx, "injection.create", "InjectionRecord", inj.id, {
-      patientId: input.patientId, lot: lot.lotNumber, product: lot.productName, quantity: input.quantity,
-    }, tx);
+    // Solo identificadores: qué producto recibió qué paciente es un dato de salud y ya está en la historia.
+    await audit(ctx, "injection.create", "InjectionRecord", inj.id, { patientId: input.patientId, lotId: input.lotId }, tx);
     return inj;
   }).catch((e) => {
     // Lote inexistente u otra clínica: la FK falla antes de llegar a stock.
@@ -166,6 +165,7 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
     db.clinicalPhoto.findMany({ where: { patientId } }),
   ]);
+  await audit(ctx, "clinical.export", "Patient", patientId);
   return {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
     photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt })),

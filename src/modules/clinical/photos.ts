@@ -112,6 +112,6 @@ export async function retractPhoto(ctx: Ctx, photoId: string, reason: string) {
   if (!reason.trim()) throw new BusinessError("Indica por qué se retira la foto");
   const p = await db.clinicalPhoto.findFirst({ where: { id: photoId, deletedAt: null, patient: { clinicId: ctx.clinicId } } });
   if (!p) throw new NotFoundError("Foto");
-  await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date() } });
-  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { reason, patientId: p.patientId });
+  await db.clinicalPhoto.update({ where: { id: photoId }, data: { deletedAt: new Date(), retractReason: encryptOpt(reason.trim()) } });
+  await audit(ctx, "photo.retract", "ClinicalPhoto", photoId, { patientId: p.patientId, hasReason: true });
 }

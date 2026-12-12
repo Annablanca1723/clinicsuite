@@ -87,6 +87,7 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
                     {a.patient.firstName} {a.patient.lastName}
                   </Link>
                   <div className="text-xs text-stone-500">{a.service.name}{a.room ? ` · ${a.room.name}` : ""}</div>
+                  {a.notes && <div className="text-xs italic text-stone-500">{a.notes}</div>}
                   {edit && a.status !== "DONE" && a.status !== "CANCELLED" && a.status !== "NO_SHOW" && (
                     <div className="mt-2 flex flex-wrap gap-1">
                       {a.status === "BOOKED" && <StatusBtn id={a.id} day={day} s="CONFIRMED" label="Confirmar" />}

@@ -42,7 +42,8 @@ export async function listPatients(ctx: Ctx, q = "") {
     select: { id: true, firstName: true, lastName: true, birthDate: true, phone: true, email: true },
   });
   // Registro de lecturas: el término buscado puede ser un nombre, así que solo se guarda si hubo búsqueda.
-  await audit(ctx, "patient.list", "Patient", null, { search: !!term, count: rows.length });
+  // Qué pacientes aparecieron (ids internos, como mucho 100); nunca el término buscado.
+  await audit(ctx, "patient.list", "Patient", null, { search: !!term, count: rows.length, patientIds: rows.map((r) => r.id) });
   return rows;
 }
 
