@@ -79,6 +79,7 @@ export async function listPhotos(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
   const rows = await db.clinicalPhoto.findMany({ where: { patientId, deletedAt: null }, orderBy: { takenAt: "desc" } });
+  await audit(ctx, "photo.list", "Patient", patientId, { count: rows.length });
   // La clave del almacén no sale del módulo.
   return rows.map((r) => ({
     id: r.id, kind: r.kind, zone: decryptOpt(r.zone), takenAt: r.takenAt, width: r.width, height: r.height,

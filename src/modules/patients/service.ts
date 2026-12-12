@@ -25,7 +25,7 @@ export type PatientInput = z.input<typeof patientInput>;
 export async function listPatients(ctx: Ctx, q = "") {
   assertCan(ctx.role, "patient.view");
   const term = q.trim();
-  return db.patient.findMany({
+  const rows = await db.patient.findMany({
     where: {
       clinicId: ctx.clinicId,
       ...(term && {
@@ -41,6 +41,9 @@ export async function listPatients(ctx: Ctx, q = "") {
     take: 100,
     select: { id: true, firstName: true, lastName: true, birthDate: true, phone: true, email: true },
   });
+  // Registro de lecturas: el término buscado puede ser un nombre, así que solo se guarda si hubo búsqueda.
+  await audit(ctx, "patient.list", "Patient", null, { search: !!term, count: rows.length });
+  return rows;
 }
 
 export async function getPatient(ctx: Ctx, id: string) {
@@ -105,6 +108,7 @@ export async function listAnamneses(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "clinical.view");
   await assertPatient(ctx, patientId);
   const rows = await db.anamnesis.findMany({ where: { patientId }, orderBy: { version: "desc" } });
+  await audit(ctx, "anamnesis.view", "Patient", patientId, { versions: rows.length });
   return rows.map((r) => ({ ...r, data: JSON.parse(decrypt(r.data)) as Record<string, unknown> }));
 }
 

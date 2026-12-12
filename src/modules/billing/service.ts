@@ -13,12 +13,14 @@ type Tx = Prisma.TransactionClient;
 
 export async function listInvoices(ctx: Ctx, status?: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findMany({
+  const rows = await db.invoice.findMany({
     where: { clinicId: ctx.clinicId, ...(status && { status: status as never }) },
     include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
     orderBy: { createdAt: "desc" },
     take: 200,
   });
+  await audit(ctx, "invoice.list", "Invoice", null, { status: status ?? null, count: rows.length });
+  return rows;
 }
 
 export async function getInvoice(ctx: Ctx, id: string) {
@@ -28,12 +30,15 @@ export async function getInvoice(ctx: Ctx, id: string) {
     include: { lines: true, payments: true, patient: true, appointment: { include: { practitioner: true, service: true } }, clinic: true },
   });
   if (!inv) throw new NotFoundError("Factura");
+  await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
   return { ...inv, totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
 }
 
 export async function listPatientInvoices(ctx: Ctx, patientId: string) {
   assertCan(ctx.role, "billing.view");
-  return db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } });
+  const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, orderBy: { createdAt: "desc" } });
+  await audit(ctx, "invoice.list_patient", "Patient", patientId, { count: rows.length });
+  return rows;
 }
 
 export async function invoiceForAppointment(ctx: Ctx, appointmentId: string) {

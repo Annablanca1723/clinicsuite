@@ -92,7 +92,7 @@ async function main() {
 
   // Historial: una inyección de hace un mes con el lote que caduca pronto.
   const past = await db.injectionRecord.create({
-    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: "glabela", quantity: 20, createdAt: new Date(Date.now() - 30 * day) },
+    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: encrypt("glabela"), quantity: 20, createdAt: new Date(Date.now() - 30 * day) },
   });
   await db.lot.update({ where: { id: lotA.id }, data: { quantity: { decrement: 20 } } });
   await db.stockMovement.create({ data: { lotId: lotA.id, type: "INJECTION", quantity: -20, userId: doctor.id, injectionId: past.id } });

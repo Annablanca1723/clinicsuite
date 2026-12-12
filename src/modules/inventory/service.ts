@@ -1,6 +1,7 @@
 import { Prisma, type ProductUnit } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
+import { decrypt } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import type { Ctx } from "@/lib/context";
@@ -144,5 +145,5 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
   });
   if (!lot) throw new NotFoundError("Lote");
   await audit(ctx, "lot.recall_view", "Lot", lotId, { patients: lot.injections.length });
-  return lot;
+  return { ...lot, injections: lot.injections.map((i) => ({ ...i, zone: decrypt(i.zone) })) };
 }

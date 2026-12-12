@@ -31,7 +31,7 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
   await audit(ctx, "clinical.view", "Patient", patientId);
   return {
     notes: notes.map((n) => ({ ...n, body: decrypt(n.body) })),
-    injections,
+    injections: injections.map((i) => ({ ...i, zone: decrypt(i.zone) })),
     consents: consents.map(({ signatureData, ...c }) => ({ ...c, hasSignature: !!signatureData })),
   };
 }
@@ -136,7 +136,7 @@ export async function recordInjection(
         appointmentId: input.appointmentId || null,
         practitionerId: ctx.userId,
         lotId: input.lotId,
-        zone: input.zone.trim(),
+        zone: encrypt(input.zone.trim()),
         quantity: qty,
       },
     });
@@ -172,7 +172,7 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
-      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: i.zone, quantity: i.quantity.toString(),
+      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
     })),
   };
 }
