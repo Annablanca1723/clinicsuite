@@ -49,7 +49,7 @@ async function main() {
   await db.lot.create({ data: { productId: tox.id, lotNumber: "C4610B", expiresAt: new Date(Date.now() + 300 * day), quantity: 200, supplier: "Distribuidor X" } });
   await db.lot.create({ data: { productId: ha.id, lotNumber: "HA-88231", expiresAt: new Date(Date.now() + 400 * day), quantity: 4, supplier: "Distribuidor Y" } });
   for (const l of await db.lot.findMany({ where: { product: { clinicId: clinic.id } } })) {
-    await db.stockMovement.create({ data: { lotId: l.id, type: "RECEIPT", quantity: l.quantity, userId: nurse.id, reason: l.supplier } });
+    await db.stockMovement.create({ data: { lotId: l.id, type: "RECEIPT", quantity: l.quantity, userId: nurse.id, reason: l.supplier ? encrypt(l.supplier) : null } });
   }
 
   await db.consentTemplate.createMany({
