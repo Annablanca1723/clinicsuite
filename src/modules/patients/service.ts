@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -14,6 +15,7 @@ export const patientInput = z.object({
   phone: z.string().trim().optional().nullable(),
   email: z.string().trim().email().optional().nullable().or(z.literal("").transform(() => null)),
   address: z.string().optional().nullable(),
+  basicInsurance: z.boolean().default(false),
   insurer: z.string().optional().nullable(),
   insuranceNumber: z.string().optional().nullable(),
   ahvNumber: z.string().optional().nullable(),
@@ -69,9 +71,12 @@ const MEDICAL_FIELDS = ["insurer", "insuranceNumber", "ahvNumber", "alerts"] as 
 function toData(ctx: Ctx, input: PatientInput) {
   const d = patientInput.parse(input);
   if (ctx.edition === "BEAUTY") {
-    if (MEDICAL_FIELDS.some((f) => d[f]?.trim())) throw new BusinessError("Esta edición no guarda datos de salud ni de seguro");
+    if (d.basicInsurance || MEDICAL_FIELDS.some((f) => d[f]?.trim())) throw new BusinessError("Esta edición no guarda datos de salud ni de seguro");
     for (const f of MEDICAL_FIELDS) d[f] = null;
   }
+  // AVS, nº de asegurado y caja solo si se factura al seguro básico (art. 153c LAVS). Sin esa marca no se
+  // guardan, y quitarla los borra.
+  if (!d.basicInsurance) d.insurer = d.insuranceNumber = d.ahvNumber = null;
   return {
     ...d,
     insuranceNumber: encryptOpt(d.insuranceNumber),
@@ -96,6 +101,7 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput) {
   if (!can(ctx, "clinical.edit")) data.alerts = existing.alerts;
   const p = await db.patient.update({ where: { id }, data });
   await audit(ctx, "patient.update", "Patient", id, { fields: Object.keys(input) });
+  if (existing.basicInsurance && !data.basicInsurance) await audit(ctx, "patient.insurance_cleared", "Patient", id);
   return p;
 }
 
@@ -131,4 +137,15 @@ export async function assertPatient(ctx: Ctx, patientId: string) {
 export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
   const rows = await db.anamnesis.findMany({ where: { patient: { clinicId }, createdAt: { gte: since } }, select: { patientId: true }, distinct: ["patientId"] });
   return rows.map((r) => r.patientId);
+}
+
+/** ¿Se le factura al seguro básico? (para TARDOC; sin esa marca la ficha no guarda caja ni AVS). */
+export async function billsBasicInsurance(ctx: Ctx, patientId: string) {
+  return (await db.patient.count({ where: { id: patientId, clinicId: ctx.clinicId, basicInsurance: true } })) > 0;
+}
+
+/** Datos de seguro (descifrados) para copiarlos en una factura TARDOC al emitirla. Solo para el módulo de caja. */
+export async function insuranceForInvoice(patientId: string, tx: Prisma.TransactionClient = db) {
+  const p = await tx.patient.findUniqueOrThrow({ where: { id: patientId }, select: { insurer: true, insuranceNumber: true, ahvNumber: true } });
+  return { insurer: p.insurer, insuranceNumber: decryptOpt(p.insuranceNumber), ahvNumber: decryptOpt(p.ahvNumber) };
 }

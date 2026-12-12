@@ -17,7 +17,7 @@ describe("pacientes", () => {
   it("guarda cifrados AVS y alertas; recepción no ve las alertas", async () => {
     const c = await makeClinic();
     const p = await createPatient(c.ctx.RECEPTION, {
-      firstName: "Ana", lastName: "Keller", ahvNumber: "756.1234.5678.97", alerts: "Anticoagulantes",
+      firstName: "Ana", lastName: "Keller", basicInsurance: true, ahvNumber: "756.1234.5678.97", alerts: "Anticoagulantes",
     });
     const raw = await db.patient.findUniqueOrThrow({ where: { id: p.id } });
     expect(raw.ahvNumber).not.toContain("756");
@@ -149,9 +149,10 @@ describe("facturas TARDOC", () => {
     await completeAppointment(c.ctx.RECEPTION, appt.id);
     const inv = (await invoiceForAppointment(c.ctx.RECEPTION, appt.id))!;
     expect(inv.billingType).toBe("TARDOC");
-    await expect(issueInvoice(c.ctx.RECEPTION, inv.id)).rejects.toThrow(/caja de seguro/);
+    await expect(issueInvoice(c.ctx.RECEPTION, inv.id)).rejects.toThrow(/seguro básico/);
+    await expect(issueInvoice(c.ctx.RECEPTION, inv.id)).rejects.toThrow(/AVS/);
 
-    await db.patient.update({ where: { id: c.patient.id }, data: { insurer: "CSS" } });
+    await updatePatient(c.ctx.RECEPTION, c.patient.id, { firstName: "Laura", lastName: "Meier", basicInsurance: true, insurer: "CSS", ahvNumber: "756.1234.5678.97" });
     const issued = await issueInvoice(c.ctx.RECEPTION, inv.id);
     expect(issued.number).toMatch(/-00001$/);
     expect((await db.invoice.findUniqueOrThrow({ where: { id: inv.id } })).externalRef).toMatch(/^MANUAL-/);
