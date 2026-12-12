@@ -2,7 +2,7 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
-import { activeLegalHold, assertRetractedViewer, listRetractedPhotos, releaseLegalHold, RETRACT_REASONS, RETRACTED_ACCESS_REASONS } from "@/modules/clinical";
+import { activeLegalHold, assertRetractedViewer, listRetractedPhotos, RETRACT_REASONS, RETRACTED_ACCESS_REASONS } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { run, str } from "@/lib/actions";
 import { fDate, fDateTime } from "@/lib/format";
@@ -25,12 +25,6 @@ async function open(form: FormData) {
   }, `/pacientes/${id}/fotos-retiradas`);
 }
 
-async function release(form: FormData) {
-  "use server";
-  const { ctx } = await requireCtx("clinical.view");
-  const id = str(form, "id");
-  await run(`/pacientes/${id}/fotos-retiradas`, () => releaseLegalHold(ctx, id));
-}
 
 async function close(form: FormData) {
   "use server";
@@ -61,14 +55,12 @@ export default async function RetractedPhotos({ params, searchParams }: { params
       {hold && (
         <div className="card max-w-lg space-y-2 border-amber-300 bg-amber-50 text-sm">
           <p><b>Bloqueo legal activo</b> desde {fDate(hold.createdAt)} ({RETRACTED_ACCESS_REASONS[hold.reason as "CLAIM" | "AUTHORITY"]}). No se destruirá ningún dato de esta paciente mientras dure.</p>
-          {ctx.role === "OWNER" && (
-            <form action={release}><input type="hidden" name="id" value={id} /><button className="btn-secondary">Levantar el bloqueo (reclamación o requerimiento cerrado)</button></form>
-          )}
+          <p className="text-xs text-stone-500">Lo levanta dirección desde la ficha de la paciente cuando se cierra la reclamación o el requerimiento.</p>
         </div>
       )}
       {!photos ? (
         <form action={open} className="card max-w-lg space-y-2">
-          <p className="text-sm text-stone-600">Solo dirección o un médico. Indica para qué las consultas: quedará en el registro de accesos.</p>
+          <p className="text-sm text-stone-600">Solo un médico. Indica para qué las consultas: quedará en el registro de accesos.</p>
           <input type="hidden" name="id" value={id} />
           <select name="reason" required className="input" defaultValue="">
             <option value="" disabled>Motivo de la consulta</option>

@@ -16,7 +16,7 @@ CREATE OR REPLACE FUNCTION is_active_doctor_of_patient(user_id TEXT, patient_id 
   );
 $$ LANGUAGE sql STABLE;
 
--- Quien inyecta sin ser médico (enfermería, o dirección sin GLN) necesita un médico responsable.
+-- Quien inyecta sin ser médico (enfermería por delegación) necesita un médico responsable.
 CREATE OR REPLACE FUNCTION injection_consent_check() RETURNS trigger AS $$
 DECLARE c RECORD; product TEXT; months INTEGER; t RECORD;
 BEGIN

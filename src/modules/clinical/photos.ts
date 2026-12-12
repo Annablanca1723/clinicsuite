@@ -231,7 +231,10 @@ export async function activeLegalHold(ctx: Ctx, patientId: string) {
   return db.clinicalHold.findFirst({ where: { patientId, releasedAt: null } });
 }
 
-/** Solo dirección levanta un bloqueo legal (cuando se cierra la reclamación o el requerimiento). */
+/**
+ * Solo dirección levanta un bloqueo legal (cuando se cierra la reclamación o el requerimiento), sea o no médica:
+ * no muestra ningún dato de salud. Se hace desde la ficha de la paciente.
+ */
 export async function releaseLegalHold(ctx: Ctx, patientId: string) {
   if (ctx.role !== "OWNER") throw new BusinessError("Solo dirección puede levantar un bloqueo legal");
   await assertPatient(ctx, patientId);

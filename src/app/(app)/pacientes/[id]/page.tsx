@@ -2,7 +2,7 @@ import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { addAnamnesis, clinicalWarnings, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
+import { activeLegalHold, releaseLegalHold, collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
 import { sha256 } from "@/lib/crypto";
 import { listActiveDoctors } from "@/lib/users";
@@ -110,6 +110,16 @@ async function retract(form: FormData) {
   await run(back(str(form, "id")), () => retractPhoto(ctx, str(form, "photoId"), str(form, "reason")));
 }
 
+async function releaseHold(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("patient.view");
+  await run(back(str(form, "id")), async () => {
+    // Al levantarlo, los datos pueden destruirse cuando venza su plazo: hace falta confirmarlo.
+    if (form.get("confirm") !== "on") throw new BusinessError("Marca la casilla para confirmar que la reclamación o el requerimiento está cerrado");
+    await releaseLegalHold(ctx, str(form, "id"));
+  });
+}
+
 async function revoke(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("consent.collect");
@@ -140,6 +150,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const warnings = can(ctx, "injection.create") ? (await clinicalWarnings(ctx, id)).items : [];
   const validConsents = can(ctx, "injection.create") ? await validTreatmentConsents(ctx, id) : [];
   const doctors = can(ctx, "injection.create") || can(ctx, "consent.collect") ? await listActiveDoctors(ctx) : [];
+  // Bloqueo legal: dirección lo ve y lo levanta aquí, sin ver datos de salud (sea o no médica).
+  const hold = ctx.role === "OWNER" && medical ? await activeLegalHold(ctx, id) : null;
   const productName = new Map(lots.map((l) => [l.product.id, l.product.name]));
   // Consentimiento elegido para firmar: su texto completo se muestra antes de la firma.
   const toSign = templates.find((t) => t.id === sp.consentimiento) ?? null;
@@ -303,6 +315,21 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 <button className="btn md:col-span-6">Guardar foto (se cifra y se le quitan los metadatos)</button>
               </form>
             )}
+          </section>
+        )}
+
+        {hold && (
+          <section className="card border-amber-300 bg-amber-50" data-testid="legal-hold">
+            <h2 className="h2">Bloqueo legal activo</h2>
+            <p className="text-sm text-amber-900">
+              Desde el {fDate(hold.createdAt)} ({hold.reason === "CLAIM" ? "reclamación o seguro de responsabilidad" : "requerimiento judicial o de una autoridad"}).
+              Mientras esté activo no se destruye nada de esta paciente, aunque venza el plazo de conservación.
+            </p>
+            <form action={releaseHold} className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+              <input type="hidden" name="id" value={id} />
+              <label className="flex items-center gap-1"><input type="checkbox" name="confirm" required /> La reclamación o el requerimiento está cerrado</label>
+              <button className="btn-secondary">Levantar el bloqueo</button>
+            </form>
           </section>
         )}
 

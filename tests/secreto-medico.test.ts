@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { can, isPhysician } from "@/lib/rbac";
 import type { Ctx } from "@/lib/context";
-import { getClinicalRecord, recordInjection } from "@/modules/clinical";
+import { activeLegalHold, getClinicalRecord, placeLegalHold, recordInjection, releaseLegalHold } from "@/modules/clinical";
 import { getPatient, listAnamneses } from "@/modules/patients";
 import { exportPatientData } from "@/modules/privacy";
 import { lotRecall } from "@/modules/inventory";
@@ -67,5 +67,15 @@ describe("secreto médico: dirección sin título sanitario no ve datos de salud
     // Con GLN sí.
     await db.user.update({ where: { id: c.users.OWNER.id }, data: { gln: "7601000000017" } });
     await expect(db.injectionRecord.create({ data: { ...base, practitionerId: c.users.OWNER.id } })).resolves.toBeTruthy();
+  });
+
+  it("bloqueo legal: dirección sin GLN lo ve y lo levanta (no muestra datos de salud); un médico no lo levanta", async () => {
+    const c = await makeClinic();
+    await placeLegalHold(c.ctx.DOCTOR, c.patient.id, "CLAIM");
+    expect(await activeLegalHold(c.ctx.OWNER, c.patient.id)).toMatchObject({ reason: "CLAIM" });
+    await expect(releaseLegalHold(c.ctx.DOCTOR, c.patient.id)).rejects.toThrow(/Solo dirección/);
+    await releaseLegalHold(c.ctx.OWNER, c.patient.id);
+    expect(await activeLegalHold(c.ctx.OWNER, c.patient.id)).toBeNull();
+    expect(await db.auditLog.count({ where: { action: "hold.release", entityId: c.patient.id, userId: c.users.OWNER.id } })).toBe(1);
   });
 });
