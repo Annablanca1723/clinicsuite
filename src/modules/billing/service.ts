@@ -1,4 +1,4 @@
-import type { BillingType, Patient, PaymentMethod, Prisma } from "@prisma/client";
+import type { BillingType, InvoiceLineKind, Patient, PaymentMethod, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
@@ -10,7 +10,10 @@ import type { Ctx } from "@/lib/context";
 import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
 import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
-import { isHealthProfessional, serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP, ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL } from "@/lib/vat";
+import {
+  isHealthProfessional, isPhysicianOf, NURSE_ZERO_VAT_NEEDS_CURATIVE, PRODUCT_NEVER_ZERO_VAT, serviceVatRateBp, swissDay,
+  SWISS_VAT_RATES_BP, ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL,
+} from "@/lib/vat";
 import { nextIsoDay, parseIsoDay, zurichDayStart } from "@/lib/format";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
@@ -189,13 +192,16 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
           quantity: 1,
           unitPriceRappen: e.service.priceRappen,
           vatRateBp,
+          // Un servicio configurado sin IVA fijo es asistencia curativa (src/lib/vat.ts); lo estético del médico
+          // sale al 0 % por la regla AESTHETIC y no necesita la marca.
+          curative: vatRateBp === 0 && e.service.vatRule === "FIXED",
           tardocCode: e.service.tardocCode,
           lineTotalRappen: e.service.priceRappen,
         },
       },
     },
   });
-  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp }, tx);
+  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp, curative: vatRateBp === 0 && e.service.vatRule === "FIXED" }, tx);
 }
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
@@ -253,7 +259,10 @@ const MAX_INVOICE_RAPPEN = 100_000_000; // 1 000 000 CHF por factura (muy por de
 export async function addLine(
   ctx: Ctx,
   invoiceId: string,
-  line: { description: string; quantity: number; unitPriceRappen: number; vatRateBp: number; tardocCode?: string | null },
+  line: {
+    description: string; quantity: number; unitPriceRappen: number; vatRateBp: number; tardocCode?: string | null;
+    kind?: InvoiceLineKind; curative?: boolean;
+  },
 ) {
   assertCan(ctx, "billing.edit");
   if (!line.description.trim()) throw new BusinessError("Falta la descripción");
@@ -265,6 +274,12 @@ export async function addLine(
   // Un centro no inscrito en el IVA no puede cobrar IVA: la línea va sin IVA (la base lo comprueba también).
   const vatRegistered = await clinicVatRegistered(ctx.clinicId);
   if (!vatRegistered) line = { ...line, vatRateBp: 0 };
+  const kind: InvoiceLineKind = line.kind ?? "SERVICE";
+  if (kind !== "SERVICE" && kind !== "PRODUCT") throw new BusinessError("Tipo de línea no válido");
+  if (vatRegistered && kind === "PRODUCT" && line.vatRateBp === 0) throw new BusinessError(PRODUCT_NEVER_ZERO_VAT);
+  // «Curativa» solo existe en un tratamiento sin IVA; en cualquier otra línea no significa nada.
+  if (line.curative && (kind !== "SERVICE" || line.vatRateBp !== 0)) throw new BusinessError("«Asistencia sanitaria curativa» solo se marca en un tratamiento sin IVA");
+  const curative = !!line.curative;
   const net = lineNet(line);
   if (line.unitPriceRappen > MAX_LINE_RAPPEN || net > MAX_LINE_RAPPEN) throw new BusinessError("Importe demasiado alto para una línea (máximo 500 000 CHF)");
   await db.$transaction(async (tx) => {
@@ -272,11 +287,16 @@ export async function addLine(
     // Aviso temprano (la regla de verdad se aplica al emitir, también en la base): línea sin IVA en un centro
     // inscrito, con el tratamiento ya asignado a alguien que no es profesional sanitario.
     if (vatRegistered && line.vatRateBp === 0) {
-      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { billingType: true, provider: { select: { role: true, gln: true } } } });
-      if (inv.billingType === "PRIVATE" && inv.provider && !isHealthProfessional(inv.provider)) throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { billingType: true, provider: { select: { role: true, gln: true, clinicId: true } } } });
+      if (inv.billingType === "PRIVATE" && inv.provider) {
+        if (!isHealthProfessional(inv.provider, ctx.clinicId)) throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
+        if (!isPhysicianOf(inv.provider, ctx.clinicId) && !curative) throw new BusinessError(NURSE_ZERO_VAT_NEEDS_CURATIVE);
+      }
     }
-    await tx.invoiceLine.create({ data: { ...line, invoiceId, lineTotalRappen: net } });
+    const created = await tx.invoiceLine.create({ data: { ...line, kind, curative, invoiceId, lineTotalRappen: net } });
     await recompute(tx, invoiceId);
+    // Quién puso el 0 % y con qué justificación queda en el registro (revisión fiscal PR 24, R3).
+    await audit(ctx, "invoice.line.add", "Invoice", invoiceId, { lineId: created.id, vatRateBp: line.vatRateBp, kind, curative }, tx);
   });
 }
 
@@ -358,8 +378,10 @@ export async function issueInvoice(ctx: Ctx, id: string) {
       throw new BusinessError("Este centro no está inscrito en el IVA y la factura tiene líneas con IVA: quítalas y vuelve a añadirlas (irán sin IVA), o pon el nº de IVA en Ajustes › Facturación");
     }
     // IVA 0 % solo en asistencia sanitaria (médico o enfermería). La base lo comprueba también al emitir.
-    if (full.billingType === "PRIVATE" && issuer.vatRegistered && full.lines.some((l) => l.vatRateBp === 0) && !isHealthProfessional(provider)) {
-      throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
+    if (issuer.vatRegistered && full.lines.some((l) => l.kind === "PRODUCT" && l.vatRateBp === 0)) throw new BusinessError(PRODUCT_NEVER_ZERO_VAT);
+    if (full.billingType === "PRIVATE" && issuer.vatRegistered && full.lines.some((l) => l.vatRateBp === 0)) {
+      if (!isHealthProfessional(provider, ctx.clinicId)) throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
+      if (!isPhysicianOf(provider, ctx.clinicId) && full.lines.some((l) => l.vatRateBp === 0 && !l.curative)) throw new BusinessError(NURSE_ZERO_VAT_NEEDS_CURATIVE);
     }
     const totals = invoiceTotals(full.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
     if (totals.total <= 0) throw new BusinessError("Una factura de 0 CHF no se emite: quita la factura o añade el importe");

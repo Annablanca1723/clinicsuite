@@ -247,7 +247,7 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
 
   it("M4/M5 sin cita: se elige fecha y profesional; recepción o fechas futuras no", async () => {
     const c = await makeClinic();
-    const d = await draftWith(c, 9000);
+    const d = await draftWith(c, 9000, 810);
     await expect(setInvoiceService(c.ctx.RECEPTION, d.id, { serviceDate: "2026-12-01", providerId: c.users.RECEPTION.id })).rejects.toThrow(/profesional/);
     await expect(setInvoiceService(c.ctx.RECEPTION, d.id, { serviceDate: "2999-01-01", providerId: null })).rejects.toThrow(/futura/);
     await setInvoiceService(c.ctx.RECEPTION, d.id, { serviceDate: "2026-12-01", providerId: c.users.NURSE.id });

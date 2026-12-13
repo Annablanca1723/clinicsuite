@@ -20,13 +20,16 @@ async function draft(c: C, providerId: string | null, vatRateBp = 0, description
 
 describe("IVA 0 % solo si trata un profesional sanitario", () => {
   it("la regla: médico (también dirección con GLN) y enfermería sí; esteticista, recepción y dirección sin GLN no", () => {
-    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000000" })).toBe(true);
-    expect(isHealthProfessional({ role: "OWNER", gln: "7601000000000" })).toBe(true);
-    expect(isHealthProfessional({ role: "NURSE", gln: null })).toBe(true);
-    expect(isHealthProfessional({ role: "THERAPIST", gln: null })).toBe(false);
-    expect(isHealthProfessional({ role: "RECEPTION", gln: null })).toBe(false);
-    expect(isHealthProfessional({ role: "OWNER", gln: null })).toBe(false);
-    expect(isHealthProfessional(null)).toBe(false);
+    const k = "c1";
+    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000000", clinicId: k }, k)).toBe(true);
+    expect(isHealthProfessional({ role: "OWNER", gln: "7601000000000", clinicId: k }, k)).toBe(true);
+    expect(isHealthProfessional({ role: "NURSE", gln: null, clinicId: k }, k)).toBe(true);
+    expect(isHealthProfessional({ role: "THERAPIST", gln: null, clinicId: k }, k)).toBe(false);
+    expect(isHealthProfessional({ role: "RECEPTION", gln: null, clinicId: k }, k)).toBe(false);
+    expect(isHealthProfessional({ role: "OWNER", gln: null, clinicId: k }, k)).toBe(false);
+    expect(isHealthProfessional(null, k)).toBe(false);
+    // R1: el médico de OTRA clínica no justifica el 0 % aquí.
+    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000000", clinicId: "otra" }, k)).toBe(false);
   });
 
   it("el caso de la prueba 77: esteticista + línea sin IVA → NO se emite, con un mensaje que dice qué hacer", async () => {
@@ -54,7 +57,10 @@ describe("IVA 0 % solo si trata un profesional sanitario", () => {
   it("médico o enfermería: sin IVA sí se emite", async () => {
     const c = await makeClinic();
     for (const who of [c.users.DOCTOR.id, c.users.NURSE.id]) {
-      const inv = await issueInvoice(c.ctx.RECEPTION, (await draft(c, who, 0, "Consulta")).id);
+      const d = await draft(c, who, 0, "Consulta");
+      // Enfermería: la línea sin IVA tiene que estar marcada como curativa (revisión fiscal PR 24, R3).
+      if (who === c.users.NURSE.id) await db.invoiceLine.updateMany({ where: { invoiceId: d.id }, data: { curative: true } });
+      const inv = await issueInvoice(c.ctx.RECEPTION, d.id);
       expect(inv.status).toBe("ISSUED");
       expect(inv.vatRappen).toBe(0);
     }
