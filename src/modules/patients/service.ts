@@ -233,6 +233,11 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput, e
 export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>) {
   assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);
+  // Una anamnesis en blanco no es «sin antecedentes»: pondría fecha nueva a la anamnesis sin que nadie haya
+  // preguntado nada. Si la paciente no tiene nada que declarar, se escribe («Ninguna», «No»).
+  if (!Object.values(answers).some((v) => typeof v === "string" ? v.trim() !== "" : v !== null && v !== undefined)) {
+    throw new BusinessError("La anamnesis está vacía: rellena al menos una respuesta (si no tiene nada, escribe «Ninguna» o «No»)");
+  }
   return db.$transaction(async (tx) => {
     // Se bloquea la ficha mientras se numera: dos anamnesis a la vez quedan como versiones seguidas,
     // nunca chocan («leer el máximo + 1» sin bloqueo daba «Error inesperado»).

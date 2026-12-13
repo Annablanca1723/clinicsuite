@@ -14,10 +14,26 @@ export interface LineInput {
   quantity: number;
   unitPriceRappen: number;
   vatRateBp: number;
+  /** Descuento de la línea en puntos básicos (1000 = 10 %). El IVA se calcula sobre el importe ya rebajado. */
+  discountBp?: number;
 }
 
 export function lineNet(l: LineInput): number {
-  return Math.round(l.quantity * l.unitPriceRappen);
+  const d = l.discountBp ?? 0;
+  if (!d) return Math.round(l.quantity * l.unitPriceRappen);
+  // Con descuento, en enteros exactos (como round() de PostgreSQL, que lo comprueba igual): cantidad en
+  // centésimas × precio × (10000 − descuento) / 1 000 000, redondeado al céntimo (mitades hacia arriba).
+  const num = BigInt(Math.round(l.quantity * 100)) * BigInt(l.unitPriceRappen) * BigInt(10000 - d);
+  const den = BigInt(1_000_000);
+  return Number((num * BigInt(2) + den) / (den * BigInt(2)));
+}
+
+/** «10» o «12,5» (por ciento) → puntos básicos. Vacío = sin descuento. */
+export function parseDiscountPercent(raw: string): number {
+  const t = raw.trim().replace(",", ".").replace(/\s*%$/, "");
+  if (!t) return 0;
+  if (!/^\d{1,2}(\.\d{1,2})?$/.test(t)) throw new BusinessError("Descuento no válido: escribe un porcentaje entre 0 y 99,99 (por ejemplo 10)");
+  return Math.round(Number(t) * 100);
 }
 
 /** Totales de una factura; el IVA se calcula agrupado por tipo, como en el decreto de IVA. */

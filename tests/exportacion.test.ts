@@ -182,6 +182,12 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
       expect(p.image).toBeUndefined(); // sin base64 dentro del JSON
     }
     expect(photos.map((p) => p.id).sort()).toEqual(data.photoFiles.map((p: { id: string }) => p.id).sort());
+    // Ronda de pruebas 31: versión legible con doble clic, con los mismos datos y sin HTML de las notas interpretado.
+    const html = files.get("LEEME-datos.html")!.toString();
+    expect(html).toMatch(/^<!DOCTYPE html>/);
+    expect(html).toContain(c.patient.lastName);
+    expect(html).toContain("Datos personales");
+    for (const p of data.photoFiles) expect(html).toContain(p.file);
     expect(await db.auditLog.count({ where: { action: "patient.export_download", entityId: c.patient.id } })).toBe(1);
   });
 
@@ -325,7 +331,7 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
     const data = JSON.parse(files.get("datos.json")!.toString());
     expect(data.anamneses).toBeUndefined();
     expect(data.photoFiles).toBeNull();
-    expect([...files.keys()]).toEqual(["datos.json"]);
+    expect([...files.keys()]).toEqual(["datos.json", "LEEME-datos.html"]);
   });
 
   it("fotos que fallan la comprobación de integridad: la exportación falla (no entrega algo incompleto sin avisar)", async () => {

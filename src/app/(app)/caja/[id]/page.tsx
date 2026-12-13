@@ -6,7 +6,7 @@ import { addLine, cancelInvoice, creditInvoice, getInvoice, issueInvoice, listPr
 import { INVOICE_LANGUAGE_LABEL, INVOICE_LANGUAGES, invoiceLanguage, isInvoiceLanguage } from "@/lib/clinic";
 import { can } from "@/lib/rbac";
 import { runOnce, str, optStr } from "@/lib/actions";
-import { chf, parseChf, vatLabel } from "@/lib/money";
+import { chf, parseChf, parseDiscountPercent, vatLabel } from "@/lib/money";
 import { fDate, isoDay, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { PrintButton } from "@/components/print-button";
@@ -25,6 +25,7 @@ async function add(form: FormData) {
       description: str(form, "description"), quantity: Number(str(form, "quantity").replace(",", ".") || 1),
       unitPriceRappen: parseChf(str(form, "price")), vatRateBp: Number(str(form, "vat")), tardocCode: optStr(form, "tardocCode"),
       kind: form.get("kind") === "PRODUCT" ? "PRODUCT" : "SERVICE", curative: form.get("curative") === "on",
+      discountBp: parseDiscountPercent(str(form, "discount")),
     }),
   );
 }
@@ -134,6 +135,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             {inv.lines.map((l) => (
               <tr key={l.id}>
                 <td>{l.description}{l.tardocCode && <div className="text-xs text-stone-500">TARDOC {l.tardocCode}</div>}
+                  {l.discountBp > 0 && <div className="text-xs text-stone-500" data-testid="line-discount">Descuento {vatLabel(l.discountBp)}</div>}
                   {(l.kind === "PRODUCT" || l.curative) && <div className="no-print text-xs text-stone-500">{l.kind === "PRODUCT" ? "Producto" : "Asistencia sanitaria curativa"}</div>}</td>
                 <td>{l.quantity.toString()}</td>
                 <td>{chf(l.unitPriceRappen)}</td>
@@ -212,6 +214,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <input name="description" placeholder={`Concepto (${T.service.toLowerCase()}, producto…)`} className="input md:col-span-3" required />
             <input name="quantity" placeholder="Cant." defaultValue="1" className="input" />
             <input name="price" placeholder="Precio CHF" className="input" required />
+            {inv.billingType !== "TARDOC" && <input name="discount" placeholder="Descuento %" inputMode="decimal" className="input" aria-label="Descuento en %" />}
             <select name="kind" className="input md:col-span-2" defaultValue="SERVICE" aria-label="Tipo de línea">
               <option value="SERVICE">{T.service}</option>
               <option value="PRODUCT">Venta de producto</option>

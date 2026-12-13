@@ -291,7 +291,7 @@ export async function addLine(
   invoiceId: string,
   line: {
     description: string; quantity: number; unitPriceRappen: number; vatRateBp: number; tardocCode?: string | null;
-    kind?: InvoiceLineKind; curative?: boolean;
+    kind?: InvoiceLineKind; curative?: boolean; discountBp?: number;
   },
 ) {
   assertCan(ctx, "billing.edit");
@@ -312,7 +312,13 @@ export async function addLine(
   // «Curativa» solo existe en un tratamiento sin IVA; en cualquier otra línea no significa nada.
   if (line.curative && (kind !== "SERVICE" || line.vatRateBp !== 0)) throw new BusinessError("«Asistencia sanitaria curativa» solo se marca en un tratamiento sin IVA");
   const curative = !!line.curative;
+  // Descuento (ronda de pruebas 76): por línea, en %, para que el IVA se calcule sobre lo rebajado en cada tipo.
+  const discountBp = line.discountBp ?? 0;
+  if (!Number.isInteger(discountBp) || discountBp < 0 || discountBp >= 10000) throw new BusinessError("Descuento no válido: entre 0 y 99,99 %");
+  if (discountBp && line.tardocCode) throw new BusinessError("Una prestación TARDOC no lleva descuento: su precio lo fija la tarifa");
+  line = { ...line, discountBp };
   const net = lineNet(line);
+  if (net <= 0) throw new BusinessError("Con ese descuento la línea queda a 0 CHF");
   if (line.unitPriceRappen > MAX_LINE_RAPPEN || net > MAX_LINE_RAPPEN) throw new BusinessError("Importe demasiado alto para una línea (máximo 500 000 CHF)");
   await db.$transaction(async (tx) => {
     await lockDraft(tx, ctx, invoiceId);
@@ -328,7 +334,7 @@ export async function addLine(
     const created = await tx.invoiceLine.create({ data: { ...line, kind, curative, invoiceId, lineTotalRappen: net } });
     await recompute(tx, invoiceId);
     // Quién puso el 0 % y con qué justificación queda en el registro (revisión fiscal PR 24, R3).
-    await audit(ctx, "invoice.line.add", "Invoice", invoiceId, { lineId: created.id, vatRateBp: line.vatRateBp, kind, curative }, tx);
+    await audit(ctx, "invoice.line.add", "Invoice", invoiceId, { lineId: created.id, vatRateBp: line.vatRateBp, kind, curative, discountBp }, tx);
   });
 }
 
@@ -568,7 +574,7 @@ export async function creditInvoice(ctx: Ctx, invoiceId: string, input: { lines:
 
     const creditLines = wanted.map(({ line, q }) => {
       const quantity = hundredths(q);
-      return { invoiceLineId: line.id, description: line.description, quantity, unitPriceRappen: line.unitPriceRappen, vatRateBp: line.vatRateBp, lineTotalRappen: lineNet({ quantity, unitPriceRappen: line.unitPriceRappen, vatRateBp: line.vatRateBp }) };
+      return { invoiceLineId: line.id, description: line.description, quantity, unitPriceRappen: line.unitPriceRappen, vatRateBp: line.vatRateBp, discountBp: line.discountBp, lineTotalRappen: lineNet({ quantity, unitPriceRappen: line.unitPriceRappen, vatRateBp: line.vatRateBp, discountBp: line.discountBp }) };
     });
     const prev = inv.creditNotes.reduce((a, c) => ({ sub: a.sub + c.subtotalRappen, vat: a.vat + c.vatRappen, total: a.total + c.totalRappen }), { sub: 0, vat: 0, total: 0 });
     const all = inv.lines.every((l) => left.get(l.id)! === (wanted.find((w) => w.line.id === l.id)?.q ?? 0));
@@ -623,8 +629,8 @@ export async function getCreditNote(ctx: Ctx, invoiceId: string, creditNoteId: s
       invoice: {
         select: {
           id: true, number: true, issuedAt: true, serviceDate: true, patientId: true, creditorSnapshot: true, debtorSnapshot: true, totalRappen: true,
-          lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true } },
-          creditNotes: { select: { id: true, number: true, totalRappen: true, lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true } } } },
+          lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true, discountBp: true } },
+          creditNotes: { select: { id: true, number: true, totalRappen: true, lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true, discountBp: true } } } },
         },
       },
     },

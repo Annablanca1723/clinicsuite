@@ -25,6 +25,7 @@ import { decryptStream, encryptStream } from "@/lib/stream-crypto";
 import { ctxForBackgroundUser } from "@/lib/users";
 import * as patients from "@/modules/patients";
 import { exportPatientDataLazy } from "./index";
+import { readableExportHtml } from "./readable";
 
 export const EXPORT_TTL_DAYS = 7;
 
@@ -126,6 +127,8 @@ export async function runExport(requestId: string, signal: AbortSignal, attemptT
     const zip = new yazl.ZipFile();
     const json = { ...data, photoFiles: data.photoFiles && photos.map((p) => ({ id: p.id, kind: p.kind, takenAt: p.takenAt, zone: p.zone, retractedAt: p.retractedAt, sha256: p.sha256, file: `fotos/${p.fileName}` })) };
     zip.addBuffer(Buffer.from(JSON.stringify(json, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)), "datos.json");
+    // Lo mismo, legible con doble clic (ronda de pruebas 31): la paciente no tiene por qué saber abrir un JSON.
+    zip.addBuffer(Buffer.from(readableExportHtml(json as Record<string, unknown>)), "LEEME-datos.html");
     for (const p of photos) {
       // La foto se lee del almacén solo cuando el ZIP llega a ella: una a una, memoria constante.
       const source = Readable.from((async function* () {

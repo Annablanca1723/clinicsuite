@@ -49,6 +49,45 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
   };
 }
 
+// ---------- Notas de tratamiento de la esteticista (ronda de pruebas 10, F19) ----------
+// La esteticista de una clínica médica apunta lo que hace (producto, parámetros, cómo reaccionó la piel) sin
+// acceder a la historia clínica: solo escribe y lee notas de tipo TREATMENT. Médicos y enfermería las ven
+// dentro de la historia (getClinicalRecord), marcadas como «nota de tratamiento».
+
+export async function listTreatmentNotes(ctx: Ctx, patientId: string) {
+  assertCan(ctx, "treatment.note");
+  await assertPatient(ctx, patientId);
+  const notes = await db.clinicalNote.findMany({
+    where: { patientId, kind: "TREATMENT" },
+    include: { author: { select: { name: true } } },
+    orderBy: { createdAt: "desc" },
+  });
+  await audit(ctx, "treatment_note.view", "Patient", patientId, { count: notes.length });
+  return notes.map((n) => ({ ...n, body: decrypt(n.body) }));
+}
+
+export async function createTreatmentNote(ctx: Ctx, patientId: string, body: string, appointmentId?: string | null) {
+  assertCan(ctx, "treatment.note");
+  await assertPatient(ctx, patientId);
+  if (!body.trim()) throw new BusinessError("La nota está vacía");
+  if (body.length > 10_000) throw new BusinessError("La nota es demasiado larga (máximo 10 000 caracteres)");
+  if (appointmentId) await assertAppointment(ctx, appointmentId, patientId);
+  const n = await db.clinicalNote.create({
+    data: { patientId, appointmentId: appointmentId || null, authorId: ctx.userId, body: encrypt(body), kind: "TREATMENT" },
+  });
+  await audit(ctx, "treatment_note.create", "ClinicalNote", n.id, { patientId });
+  return n;
+}
+
+/** La esteticista bloquea su propia nota de tratamiento (como «Firmar» en las notas clínicas). */
+export async function signTreatmentNote(ctx: Ctx, noteId: string) {
+  assertCan(ctx, "treatment.note");
+  const n = await ownUnsignedNote(ctx, noteId);
+  if (n.kind !== "TREATMENT") throw new NotFoundError("Nota");
+  await db.clinicalNote.update({ where: { id: noteId }, data: { signedAt: new Date() } });
+  await audit(ctx, "treatment_note.sign", "ClinicalNote", noteId);
+}
+
 export async function createNote(ctx: Ctx, patientId: string, body: string, appointmentId?: string | null) {
   assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);

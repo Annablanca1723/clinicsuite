@@ -41,7 +41,8 @@ export default async function Exports({ params, searchParams }: { params: Promis
       <Link href={`/pacientes/${id}`} className="text-sm underline">← Volver a la ficha</Link>
       <h1 className="h1">Exportar datos de {patient.firstName} {patient.lastName}</h1>
       <p className="max-w-2xl text-sm text-stone-600">
-        Un fichero ZIP con todos sus datos (<code>datos.json</code>) y sus fotos. Se prepara en segundo plano: puedes seguir
+        Un fichero ZIP con todos sus datos: <b>LEEME-datos.html</b> (se abre con doble clic, para leerlo o imprimirlo),
+        <code>datos.json</code> (lo mismo, para llevarlo a otro programa) y sus fotos. Se prepara en segundo plano: puedes seguir
         trabajando y volver luego. El fichero se borra a los {EXPORT_TTL_DAYS} días. Cada descarga queda registrada.
       </p>
       <form action={prepare}>

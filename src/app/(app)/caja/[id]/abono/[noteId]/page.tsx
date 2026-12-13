@@ -12,23 +12,23 @@ type Lang = "de" | "fr" | "it" | "en";
 const T: Record<Lang, Record<string, string>> = {
   de: {
     title: "Rechnungskorrektur / Gutschrift", date: "Datum", ref: "Korrektur zu Rechnung", of: "vom", treatment: "Leistungsdatum", vat: "MWST-Nr.", item: "Leistung", qty: "Menge",
-    price: "Preis", vatRate: "MWST", amount: "Betrag", subtotal: "Zwischentotal", total: "Gutschrift total CHF", exempt: "von der Steuer ausgenommen",
+    price: "Preis", vatRate: "MWST", amount: "Betrag", subtotal: "Zwischentotal", total: "Gutschrift total CHF", exempt: "von der Steuer ausgenommen", discount: "Rabatt",
     refund: "Zurückerstattet", CASH: "bar", CARD: "Karte", TWINT: "TWINT", TRANSFER: "Überweisung",
   },
   fr: {
     title: "Note de crédit", date: "Date", ref: "Correction de la facture", of: "du", treatment: "Date de la prestation", vat: "N° TVA", item: "Prestation", qty: "Quantité",
-    price: "Prix", vatRate: "TVA", amount: "Montant", subtotal: "Sous-total", total: "Total du crédit CHF", exempt: "exclu du champ de l'impôt",
+    price: "Prix", vatRate: "TVA", amount: "Montant", subtotal: "Sous-total", total: "Total du crédit CHF", exempt: "exclu du champ de l'impôt", discount: "Rabais",
     refund: "Remboursé", CASH: "en espèces", CARD: "carte", TWINT: "TWINT", TRANSFER: "virement",
   },
   it: {
     title: "Nota di credito", date: "Data", ref: "Rettifica della fattura", of: "del", treatment: "Data della prestazione", vat: "N. IVA", item: "Prestazione", qty: "Quantità",
-    price: "Prezzo", vatRate: "IVA", amount: "Importo", subtotal: "Subtotale", total: "Totale nota di credito CHF", exempt: "escluso dall'imposta",
+    price: "Prezzo", vatRate: "IVA", amount: "Importo", subtotal: "Subtotale", total: "Totale nota di credito CHF", exempt: "escluso dall'imposta", discount: "Sconto",
     refund: "Rimborsato", CASH: "in contanti", CARD: "carta", TWINT: "TWINT", TRANSFER: "bonifico",
   },
   // Inglés (facturas en inglés, PR 32). Actos médicos: «excluded from VAT» (art. 21 LIVA), no «exempt» (art. 23).
   en: {
     title: "Invoice correction / Credit note", date: "Date", ref: "Correction of invoice", of: "of", treatment: "Date of service", vat: "VAT No.", item: "Service", qty: "Quantity",
-    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total credit CHF", exempt: "excluded from VAT",
+    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total credit CHF", exempt: "excluded from VAT", discount: "Discount",
     refund: "Refunded", CASH: "cash", CARD: "card", TWINT: "TWINT", TRANSFER: "bank transfer",
   },
 };
@@ -79,7 +79,7 @@ export default async function CreditNotePage({ params, searchParams }: { params:
           <tbody>
             {note.lines.map((l) => (
               <tr key={l.id} className="border-b border-stone-300">
-                <td>{l.description}</td><td>{l.quantity.toString()}</td><td>{amt(l.unitPriceRappen)}</td>
+                <td>{l.description}{l.discountBp > 0 && ` (${t.discount} ${(l.discountBp / 100).toString()} %)`}</td><td>{l.quantity.toString()}</td><td>{amt(l.unitPriceRappen)}</td>
                 {showVat && <td>{l.vatRateBp ? pct(l.vatRateBp) : t.exempt}</td>}<td className="text-right">{amt(l.lineTotalRappen)}</td>
               </tr>
             ))}
