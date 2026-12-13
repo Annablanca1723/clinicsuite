@@ -307,4 +307,33 @@ resource "aws_s3_bucket_versioning" "ficheros" {
   }
 }
 
+# Versiones antiguas: se guardan 30 días para deshacer errores y luego desaparecen. Así una foto destruida
+# por el plazo de conservación (o retirada) deja de existir del todo a los 30 días como mucho
+# (docs/CUMPLIMIENTO.md). Hay que comprobar en staging que SOS aplica la regla (DESPLIEGUE.md §4.6).
+resource "aws_s3_bucket_lifecycle_configuration" "ficheros" {
+  bucket     = aws_s3_bucket.ficheros.id
+  depends_on = [aws_s3_bucket_versioning.ficheros]
+
+  rule {
+    id     = "versiones-antiguas"
+    status = "Enabled"
+    filter {}
+    noncurrent_version_expiration {
+      noncurrent_days = 30
+    }
+    abort_incomplete_multipart_upload {
+      days_after_initiation = 2
+    }
+  }
+
+  rule {
+    id     = "marcas-de-borrado"
+    status = "Enabled"
+    filter {}
+    expiration {
+      expired_object_delete_marker = true
+    }
+  }
+}
+
 # SOS: los buckets son privados por defecto; no se da acceso público a nada.

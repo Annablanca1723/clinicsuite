@@ -24,6 +24,15 @@ if [[ "$ENTORNO" == produccion ]]; then
 fi
 
 mapfile -t WEBS < <(salida '.ips_web.value[]')
+# Acceso al bucket de ficheros (solo a ESE bucket: rol app_ficheros). Nunca se escribe en disco local.
+almacen_env() {
+  local ep; ep="$(salida .endpoint_ficheros.value)"
+  local zona="${ep#https://sos-}"; zona="${zona%.exo.io}"
+  printf 'S3_ENDPOINT=%s\nS3_REGION=%s\nS3_BUCKET=%s\nS3_ACCESS_KEY_ID=%s\nS3_SECRET_ACCESS_KEY=%s\n' \
+    "$ep" "$zona" "$(salida .bucket_ficheros.value)" "$(salida .ficheros_clave.value)" "$(salida .ficheros_secreto.value)"
+}
+ALMACEN="$(almacen_env)"
+if grep -qE '=(null)?$' <<<"$ALMACEN"; then echo "✖ Faltan datos del bucket de ficheros en terraform output" >&2; exit 2; fi
 WORKER="$(salida .ip_worker.value)"
 DOMINIO="$(salida .dominio.value)"
 CLAVE_CERT="$(remoto "$WORKER" "sudo cat /etc/clinicsuite/id_certificados.pub" 2>/dev/null)" \
@@ -64,6 +73,7 @@ for ip in "${WEBS[@]}"; do
   remoto "$WORKER" "sudo tar -C /etc/clinicsuite/certs/certificates -cf - $DOMINIO.crt $DOMINIO.key" \
     | remoto "$ip" "sudo /opt/clinicsuite/recibir-certificado.sh"
   copiar "$ip" "$S" /etc/clinicsuite/secrets.env
+  remoto "$ip" "sudo sh -c 'umask 077; cat > /etc/clinicsuite/almacen.env'" <<<"$ALMACEN"
   login_registro "$ip"
   remoto "$ip" "sudo docker pull -q $(salida .imagen.value):$COMMIT >/dev/null"
 

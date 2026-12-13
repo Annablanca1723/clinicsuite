@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { requireCtx } from "@/lib/session";
+import { isStorageUnavailable } from "@/lib/storage";
 import { readPhoto } from "@/modules/clinical";
 
 // Sirve una foto clínica descifrada solo a personal clínico; nunca se guarda en caché.
@@ -15,7 +16,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
         "Content-Disposition": "inline",
       },
     });
-  } catch {
+  } catch (e) {
+    // Almacén caído: 503 para que se vea que es temporal (y no «no existe»).
+    if (isStorageUnavailable(e)) {
+      return new NextResponse("El almacén de fotos no responde. Inténtalo en unos minutos.", { status: 503, headers: { "Retry-After": "30", "Cache-Control": "no-store" } });
+    }
     return new NextResponse("No encontrada", { status: 404 });
   }
 }
