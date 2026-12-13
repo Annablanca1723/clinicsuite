@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
 import { createUser, recentPhysicianGrants, resetUserMfa, resetUserPassword, setUserRole } from "@/lib/users";
 import { physicianFlag } from "@/lib/rbac";
-import { bootstrapOwner, checkMedregNote, verifyPhysicianGln } from "@/lib/bootstrap";
+import { bootstrapOwner, checkMedregNote, reissueAccess, verifyPhysicianGln } from "@/lib/bootstrap";
 import { encrypt } from "@/lib/crypto";
 import { validateTardoc } from "@/modules/billing/tardoc";
 import { makeClinic } from "./helpers";
@@ -102,6 +102,15 @@ describe("revisión PR 29: T4, nota con formato fijo y caducidad anual", () => {
     await resetUserPassword(c.ctx.OWNER, u.id, PW);
     expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).glnVerifiedAt).toBeNull();
     expect(await db.auditLog.count({ where: { action: "user.physician_suspended", entityId: u.id } })).toBe(2);
+  });
+
+  it("soporte reemite el acceso de un médico-director: también se suspende su acceso a las historias hasta confirmarlo", async () => {
+    const r = await bootstrapOwner({ clinicName: `Clínica ${Date.now()}`, canton: "ZH", edition: "medica", name: "Dra. Directora", operator: "Operador Test", gln: "7601000000026", email: mail("re"), medreg: note("Directora Dra") });
+    const u = await db.user.findUniqueOrThrow({ where: { id: r.userId } });
+    expect(physicianFlag(u)).toBe(true);
+    await reissueAccess(u.email, "Operador Test");
+    expect(physicianFlag(await db.user.findUniqueOrThrow({ where: { id: u.id } }))).toBe(false);
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: "user.physician_suspended", entityId: u.id } })).toMatchObject({ detail: { via: "ops.access_reissued", operator: "Operador Test" } });
   });
 
   it("nota de MedReg: formato fijo, fecha de los últimos 7 días, profesión médica", () => {
