@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Restauración de PRUEBA semanal (auditoría O3: «una copia que nunca se ha restaurado no cuenta»).
-# Descarga la última copia del otro proveedor, la descifra, la restaura en un PostgreSQL 16 desechable
+# Descarga la última copia DIARIA del otro proveedor, la descifra, la restaura en un PostgreSQL 16 desechable
 # en esta misma máquina y comprueba:
 #   - que pg_restore termina sin errores,
 #   - que cada tabla tiene al menos las filas del manifiesto,
 #   - que siguen los triggers que protegen consentimientos y facturas.
 # Al terminar, borra la base restaurada y los ficheros descifrados. Nunca sale nada de la máquina.
 set -euo pipefail
-set -a; source /etc/clinicsuite/copias.env; set +a   # RCLONE_DESTINO, RCLONE_CONFIG_*, LATIDO_RESTAURACION_URL
+set -a; source /etc/clinicsuite/copias.env; set +a   # RCLONE_DESTINO_DIARIA, RCLONE_CONFIG_*, LATIDO_RESTAURACION_URL
+RCLONE_DESTINO="$RCLONE_DESTINO_DIARIA"
 CLAVE=/etc/clinicsuite/copias-clave.txt   # identidad age (0600)
 DIR=$(mktemp -d /var/lib/clinicsuite/copias/restauracion.XXXX)
 PG=clinicsuite-restauracion
@@ -45,5 +46,5 @@ dur=$(( $(date +%s) - inicio ))
   echo "clinicsuite_restauracion_duracion_segundos $dur"
 } > /var/lib/prometheus/node-exporter/clinicsuite_restauracion.prom.tmp
 mv /var/lib/prometheus/node-exporter/clinicsuite_restauracion.prom.tmp /var/lib/prometheus/node-exporter/clinicsuite_restauracion.prom
-[[ -n "${LATIDO_RESTAURACION_URL:-}" ]] && curl -fsS --max-time 10 --retry 3 "$LATIDO_RESTAURACION_URL" >/dev/null || true
+if [[ -n "${LATIDO_RESTAURACION_URL:-}" ]]; then curl -fsS --max-time 10 --retry 3 "$LATIDO_RESTAURACION_URL" >/dev/null || true; fi
 echo "✓ Restauración de prueba de $base correcta en $dur s"

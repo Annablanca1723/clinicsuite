@@ -53,9 +53,9 @@ variable "plantilla_so" {
 }
 
 variable "bd_plan" {
-  description = "Plan de PostgreSQL gestionado. business-4 = primario + réplica en espera y copias de 15 días con vuelta a cualquier minuto."
+  description = "Plan de PostgreSQL gestionado. premium-4 = primario + 2 réplicas y 31 días de vuelta a cualquier minuto; business-4 = 1 réplica y 15 días."
   type        = string
-  default     = "business-4"
+  default     = "premium-4"
 }
 
 variable "bd_version" {

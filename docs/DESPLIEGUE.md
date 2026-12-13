@@ -1,9 +1,9 @@
 # Despliegue de ClinicSuite: alojamiento «lo más estable»
 
-Decisión de anna (13/12/2026): la arquitectura recomendada por la auditoría de estabilidad
-(`revisiones/auditoria-estabilidad.md`, sección 6). Exoscale con la base de datos duplicada,
-copias en un segundo proveedor suizo y un entorno de staging. Cuesta unos 510 EUR al mes, que son
-unos 475 CHF.
+Decisión de anna (13/12/2026): «LO MÁS ESTABLE», la opción 🟢 de `revisiones/opciones-alojamiento.md`
+(que amplía la sección 6 de la auditoría de estabilidad). Exoscale con la base de datos en **dos copias en
+vivo** (Premium-4, 31 días de vuelta a cualquier minuto), copias **cada hora** en un segundo proveedor
+suizo y un entorno de staging. Cuesta unos **670 CHF al mes** (sección 11).
 
 Todo está descrito como código en `infra/`. Lo que **no** puede hacer el código, porque son firmas,
 cuentas y pagos, lo hace anna una sola vez (sección 2). Nada de este repositorio contrata ni crea
@@ -15,9 +15,9 @@ Internet ─► Balanceador de red (Exoscale NLB) ──► web-1 ┐ grupo de m
             worker   copia diaria cifrada, restauración de prueba semanal, migraciones
                      (más adelante, la cola de trabajos pesados)
             monitor  Prometheus + Alertmanager + Grafana
-            PostgreSQL 16 gestionado Business-4: primario + réplica, vuelta a cualquier minuto (15 días)
+            PostgreSQL 16 gestionado Premium-4: primario + 2 réplicas, vuelta a cualquier minuto (31 días)
             Almacén de objetos de Exoscale: fotos y documentos, ya cifrados por la aplicación, con versiones
-Copias externas ─► cloudscale.ch (Rümlang), bucket con bloqueo de 30 días (nadie puede borrarlas)
+Copias externas ─► cloudscale.ch (Rümlang), con bloqueo: cada hora (3 días) y cada noche (30 días)
 Staging: lo mismo en pequeño (1 web, base Hobbyist), SOLO con datos sintéticos
 ```
 
@@ -51,7 +51,7 @@ Hay que pedir y revisar el **contrato de encargo** (DPA) a Exoscale y a cloudsca
   - las copias se guardan en Rümlang (RMA);
   - la retención es de 30 días;
   - las copias van cifradas con una clave que cloudscale no tiene.
-- Cuando se borre una paciente, sus datos pueden seguir en las copias como mucho 30 días más. Hay que ponerlo en el contrato con la clínica y en la información a pacientes.
+- Cuando se borre una paciente, sus datos pueden seguir en las copias como mucho 31 días más (Exoscale) y 30 días (cloudscale). Hay que ponerlo en el contrato con la clínica y en la información a pacientes.
 - **Registro de imágenes:** GitHub (`ghcr.io`) solo guarda la imagen del programa, nunca datos. Hay que anotarlo igualmente.
 
 ## 2. Lo que hace anna una vez (cuentas y claves)
@@ -65,7 +65,7 @@ Hay que pedir y revisar el **contrato de encargo** (DPA) a Exoscale y a cloudsca
 4. **Dominio.** Delegar el DNS del dominio (p. ej. `clinicsuite.ch`) a Exoscale DNS. Lo necesitan los certificados (reto DNS-01).
 5. **GitHub.** Crear un token *fine-grained* con permiso de solo lectura de paquetes, para que las máquinas descarguen la imagen.
 6. **Monitor externo y latidos.** Contratar un servicio de vigilancia de URL alojado en Suiza o en la UE.
-   - Dos «latidos»: uno avisa si la copia diaria no llega en 26 h y otro si la restauración de prueba no llega en 8 días.
+   - Tres «latidos»: copia horaria (avisa a las 2 h), copia diaria (26 h) y restauración de prueba (8 días).
    - Una sonda de `https://<dominio>/api/health` cada minuto, desde fuera de Exoscale.
 
 ## 3. Carpeta de secretos (en el ordenador de quien despliega)
@@ -115,7 +115,7 @@ psql "$(terraform output -raw bd_uri_admin)" -v ON_ERROR_STOP=1 \
 # 4.4 Primer despliegue (aplica las migraciones y arranca la web), copias y monitorización
 cd ../../..
 infra/scripts/desplegar.sh staging <commit de main>
-infra/scripts/configurar-worker.sh staging      # hace ya la primera copia y la primera restauración de prueba
+infra/scripts/configurar-worker.sh staging      # hace ya las primeras copias y la primera restauración de prueba
 infra/scripts/configurar-monitor.sh produccion  # solo producción tiene máquina de monitorización
 ```
 
@@ -163,11 +163,11 @@ Por eso las migraciones siempre son compatibles con la versión anterior: primer
 
 | Capa | Qué | Recuperación |
 |---|---|---|
-| Exoscale (Business-4) | Réplica en espera y copias con vuelta a cualquier minuto, 15 días | Si cae el nodo, el cambio es automático. Ante un error humano, se restaura a un minuto concreto en una base nueva (consola o `exo dbaas`) |
-| cloudscale.ch | `pg_dump` diario a las 02:30 (hora suiza), cifrado con `age` antes de salir, con manifiesto de filas por tabla. Bloqueado 30 días | Se descarga, se descifra con `copias-clave.txt` y se hace `pg_restore` en una base nueva |
+| Exoscale (Premium-4) | Dos réplicas en espera y copias con vuelta a cualquier minuto, 31 días | Si cae el nodo, el cambio es automático. Ante un error humano, se restaura a un minuto concreto en una base nueva (consola o `exo dbaas`) |
+| cloudscale.ch | `pg_dump` **cada hora** (se guarda 3 días) y **cada noche** a las 02:30 (se guarda 30 días), cifrado con `age` antes de salir, con manifiesto de filas por tabla. Nadie puede borrarlo antes de tiempo | Se descarga, se descifra con `copias-clave.txt` y se hace `pg_restore` en una base nueva |
 | Restauración de prueba | Los domingos a las 05:00, el worker restaura la última copia externa en un PostgreSQL desechable. Comprueba la huella, las filas por tabla y los triggers de protección, y después lo borra todo | Si falla, salta una alerta. Una copia que nunca se ha restaurado no cuenta |
 
-Objetivos del piloto: **RPO ≤ 5 min** (cuánto se puede perder) y **RTO ≤ 4 h** (cuánto se tarda en volver). Una vez al trimestre se hace un simulacro completo con cronómetro y se anota.
+Objetivos del piloto: **RPO ≤ 5 min** (cuánto se puede perder) y **RTO ≤ 4 h** (cuánto se tarda en volver). Si se perdiera el centro de datos entero de Exoscale, como mucho **1 hora** de datos (última copia horaria). Una vez al trimestre se hace un simulacro completo con cronómetro y se anota.
 
 Comprobado en local (13/12/2026): la copia y la restauración de prueba funcionan sobre la base de la demo. La restauración rechaza una copia alterada («Huella distinta»).
 
@@ -183,7 +183,8 @@ Alertmanager envía un correo. Las S1 se repiten cada 30 min.
 | Alerta | Cuándo | Gravedad |
 |---|---|---|
 | EntradaCaida | Las clínicas no pueden entrar durante 2 min | S1 |
-| CopiaAntigua | La última copia externa buena tiene más de 26 h | S1 |
+| CopiaDiariaAntigua | La última copia diaria externa tiene más de 26 h | S1 |
+| CopiaHorariaAntigua | La última copia horaria externa tiene más de 2 h | S2 |
 | RestauracionDePruebaAntigua | No hay restauración buena en 8 días | S2 |
 | CertificadoCaducaPronto | Quedan menos de 14 días | S2 |
 | MaquinaNoResponde / DiscoCasiLleno (> 80 %) / MemoriaAgotandose | — | S2 |
@@ -221,19 +222,21 @@ Lo bloquean estos puntos del código, que van en sus propias PR con revisión:
 
 ## 11. Coste mensual estimado
 
-Son precios públicos de Exoscale, por hora × 730, en EUR y sin IVA, consultados el 13/12/2026. Hay que confirmarlos en la calculadora antes de contratar.
+Es la opción 🟢 de `revisiones/opciones-alojamiento.md`: tarifas públicas de Exoscale (por hora × 730, misma cifra en CHF que en EUR) y de cloudscale.ch, sin IVA, consultadas el 13/12/2026. Hay que confirmarlas en la calculadora al abrir la cuenta.
 
-| Pieza | Plan | EUR/mes |
+| Pieza | Plan | CHF/mes |
 |---|---|---|
 | 2 servidores web | standard.large × 2 | ≈ 136 |
 | Worker | standard.medium | ≈ 34 |
-| PostgreSQL | business-4 (réplica, 15 días) | ≈ 195 |
+| Discos | — | ≈ 15 |
 | Balanceador | NLB | ≈ 25 |
-| Almacén de objetos | ~200 GB | ≈ 5 |
+| PostgreSQL | **premium-4** (2 réplicas, 31 días) | ≈ 284 |
+| Almacén de objetos | 100-200 GB | ≈ 4 |
+| Copias en cloudscale.ch | horaria (3 días) + diaria (30 días) | ≈ 15 |
+| Clave de cifrado fuera de Exoscale (KMS) | estimado, pendiente de elegir | ≈ 50 |
 | Monitorización | standard.small | ≈ 17 |
-| Copias externas | cloudscale.ch, ~300 GB | ≈ 10-20 |
-| Monitor externo, dominio, DNS | — | ≈ 10 |
-| **Staging** | 1 web medium + worker small + NLB + hobbyist-2 | ≈ 95 |
-| **Total** | | **≈ 530 EUR (≈ 495 CHF)** |
+| **Staging** | 1 web medium + worker small + NLB + hobbyist-2 | ≈ 76-95 |
+| Varios (dominio, DNS, monitor externo) | — | ≈ 10 |
+| **Total** | | **≈ 670-690 CHF** |
 
-El staging de este código lleva un worker y un balanceador propios, para que sea la misma arquitectura en pequeño. Por eso cuesta unos 20 EUR más que la estimación de la auditoría. Si se quiere ahorrar, el worker de staging se puede apagar fuera de las pruebas.
+El staging de este código lleva su propio worker y balanceador, para ser la misma arquitectura en pequeño. Por eso puede costar unos 20 CHF más que en el documento de opciones. Para ahorrar, el worker de staging se puede apagar fuera de las pruebas.

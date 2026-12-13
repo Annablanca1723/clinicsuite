@@ -39,11 +39,12 @@ module "entorno" {
   clave_ssh    = var.clave_ssh
   ips_admin    = var.ips_admin
 
-  # Lo más estable (decisión de anna, 13/12/2026): 2 servidores web en hosts distintos, base con réplica.
+  # «La más estable» (decisión de anna, 13/12/2026; revisiones/opciones-alojamiento.md): 2 servidores web en
+  # hosts distintos, worker aparte y base con DOS réplicas en vivo y 31 días de vuelta a cualquier minuto.
   web_cantidad     = 2
   web_tipo         = "standard.large"
   worker_tipo      = "standard.medium"
   monitor_tipo     = "standard.small"
-  bd_plan          = "business-4"
+  bd_plan          = "premium-4"
   proteger_borrado = true
 }

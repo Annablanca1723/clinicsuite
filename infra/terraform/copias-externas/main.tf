@@ -1,5 +1,5 @@
 # Copias externas en OTRO proveedor suizo: cloudscale.ch, ubicación RMA (Rümlang, ZH), la única con
-# bloqueo de objetos. Un bucket por entorno con retención obligatoria de 30 días: ni un error, ni un
+# bloqueo de objetos. Buckets con retención obligatoria (3 días la horaria, 30 la diaria): ni un error, ni un
 # atacante con la clave, ni siquiera nosotros podemos borrar una copia antes de tiempo.
 #
 #   export CLOUDSCALE_API_TOKEN=...   (token de anna, con permiso de escritura)
@@ -42,10 +42,16 @@ variable "entornos" {
   default = ["produccion", "staging"]
 }
 
+# Dos tipos de copia por entorno: cada hora (se guardan 3 días: si se pierde el centro de datos entero, se
+# pierde como mucho 1 hora) y cada noche (se guardan 30 días). La retención debe constar en el contrato
+# de encargo (crypto-shredding).
 variable "dias_retencion" {
-  description = "Días que cada copia no se puede borrar ni modificar. Debe constar en el contrato de encargo (crypto-shredding)."
-  type        = number
-  default     = 30
+  type    = map(number)
+  default = { horaria = 3, diaria = 30 }
+}
+
+locals {
+  buckets = { for par in setproduct(var.entornos, keys(var.dias_retencion)) : "${par[0]}-${par[1]}" => { entorno = par[0], tipo = par[1], dias = var.dias_retencion[par[1]] } }
 }
 
 resource "random_id" "sufijo" {
@@ -53,8 +59,8 @@ resource "random_id" "sufijo" {
 }
 
 resource "aws_s3_bucket" "copias" {
-  for_each            = var.entornos
-  bucket              = "clinicsuite-${each.key}-copias-${random_id.sufijo.hex}"
+  for_each            = local.buckets
+  bucket              = "clinicsuite-${each.value.entorno}-copia-${each.value.tipo}-${random_id.sufijo.hex}"
   object_lock_enabled = true # solo se puede activar al crear el bucket
   lifecycle {
     prevent_destroy = true
@@ -67,7 +73,7 @@ resource "aws_s3_bucket_object_lock_configuration" "copias" {
   rule {
     default_retention {
       mode = "COMPLIANCE"
-      days = var.dias_retencion
+      days = local.buckets[each.key].dias
     }
   }
 }
@@ -81,10 +87,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "copias" {
     status = "Enabled"
     filter {}
     expiration {
-      days = var.dias_retencion + 5
+      days = local.buckets[each.key].dias + 2
     }
     noncurrent_version_expiration {
-      noncurrent_days = var.dias_retencion + 5
+      noncurrent_days = local.buckets[each.key].dias + 2
     }
   }
 }
