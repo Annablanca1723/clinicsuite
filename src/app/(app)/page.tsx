@@ -8,22 +8,31 @@ import { can } from "@/lib/rbac";
 import { chf } from "@/lib/money";
 import { fDate, fTime, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
+import { BlockError } from "@/components/block-error";
+import { failed, load } from "@/lib/blocks";
 
 export default async function Today({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx, user } = await requireCtx("agenda.view");
   const sp = await searchParams;
   const from = new Date(); from.setHours(0, 0, 0, 0);
   const to = new Date(from); to.setDate(to.getDate() + 1);
-  const appts = await listAppointments(ctx, from, to);
+  const billing = can(ctx, "billing.view");
+  // Agenda, stock y caja se cargan por separado: si una falla, las otras se ven igual.
+  const [apptsR, stockR, cashR] = await Promise.all([
+    load("citas", () => listAppointments(ctx, from, to)),
+    load("stock", async () => (can(ctx, "stock.view") ? listStock(ctx) : [])),
+    load("caja", async () => (billing
+      ? { cash: await dailyCash(ctx, new Date()), pending: (await listInvoices(ctx)).filter((i) => i.status === "DRAFT" || i.status === "ISSUED") }
+      : null)),
+  ]);
+  const appts = apptsR.ok ? apptsR.value : [];
   const mine = user.role === "DOCTOR" || user.role === "NURSE" || user.role === "THERAPIST";
   const shown = mine ? appts.filter((a) => a.practitionerId === user.id) : appts;
-
-  const stock = can(ctx, "stock.view") ? await listStock(ctx) : [];
+  const stock = stockR.ok ? stockR.value : [];
   const low = stock.filter((p) => p.low);
   const expiring = stock.flatMap((p) => p.lots.filter((l) => l.expiringSoon).map((l) => ({ p, l })));
-  const billing = can(ctx, "billing.view");
-  const pending = billing ? (await listInvoices(ctx)).filter((i) => i.status === "DRAFT" || i.status === "ISSUED") : [];
-  const cash = billing ? await dailyCash(ctx, new Date()) : null;
+  const cash = cashR.ok ? cashR.value?.cash ?? null : null;
+  const pending = cashR.ok ? cashR.value?.pending ?? [] : [];
 
   return (
     <div className="space-y-6">
@@ -34,8 +43,9 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="card lg:col-span-2">
-          <h2 className="h2">Citas ({shown.length})</h2>
-          {shown.length === 0 && <p className="text-sm text-stone-500">No hay citas hoy.</p>}
+          <h2 className="h2">Citas {apptsR.ok && `(${shown.length})`}</h2>
+          {!apptsR.ok && <BlockError what="La agenda de hoy" failures={failed(apptsR)} />}
+          {apptsR.ok && shown.length === 0 && <p className="text-sm text-stone-500">No hay citas hoy.</p>}
           <table className="table">
             <tbody>
               {shown.map((a) => (
@@ -56,6 +66,12 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
           </table>
         </section>
         <div className="space-y-6">
+          {billing && !cashR.ok && (
+            <section className="card">
+              <h2 className="h2">Caja de hoy</h2>
+              <BlockError what="La caja de hoy" failures={failed(cashR)} />
+            </section>
+          )}
           {cash && (
             <section className="card">
               <h2 className="h2">Caja de hoy</h2>
@@ -66,7 +82,8 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
           {can(ctx, "stock.view") && (
             <section className="card">
               <h2 className="h2">Avisos de stock</h2>
-              {low.length === 0 && expiring.length === 0 && <p className="text-sm text-stone-500">Todo en orden.</p>}
+              {!stockR.ok && <BlockError what="Los avisos de stock" failures={failed(stockR)} />}
+              {stockR.ok && low.length === 0 && expiring.length === 0 && <p className="text-sm text-stone-500">Todo en orden.</p>}
               <ul className="space-y-1 text-sm">
                 {low.map((p) => (
                   <li key={p.id} className="text-amber-800">Bajo mínimo: {p.name} ({p.total.toString()} {UNIT_LABEL[p.unit]})</li>

@@ -1,4 +1,5 @@
 import { EDITION_INFO } from "@/lib/edition";
+import { pageFault } from "@/lib/blocks";
 import Link from "next/link";
 import type { BillingType } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
@@ -20,6 +21,7 @@ const FILTERS = [["", "Todas"], ["DRAFT", "Borradores"], ["ISSUED", "Pendientes 
 
 export default async function Caja({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("billing.view");
+  await pageFault("caja");
   const sp = await searchParams;
   const [invoices, cash, patients] = await Promise.all([listInvoices(ctx, sp.estado || undefined), dailyCash(ctx, new Date()), listPatients(ctx)]);
   return (

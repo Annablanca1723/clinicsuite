@@ -153,6 +153,26 @@ describe("arquitectura modular", () => {
 });
 
 describe("entorno de pruebas", () => {
+  it("cada sección del menú tiene su propia pantalla de error (un fallo no tumba las demás)", () => {
+    const appDir = path.join(SRC, "app", "(app)");
+    const missing = readdirSync(appDir)
+      .filter((d) => statSync(path.join(appDir, d)).isDirectory())
+      .filter((d) => readdirSync(path.join(appDir, d)).includes("page.tsx"))
+      .filter((d) => !readdirSync(path.join(appDir, d)).includes("error.tsx"));
+    expect(missing).toEqual([]);
+  });
+
+  it("los fallos simulados nunca se activan en un despliegue", () => {
+    const ROOT = path.join(SRC, "..");
+    const deploy = [
+      ...readdirSync(path.join(ROOT, "infra"), { recursive: true }).map((f) => path.join(ROOT, "infra", String(f))).filter((f) => statSync(f).isFile()),
+      path.join(ROOT, "Dockerfile"),
+      path.join(ROOT, ".github", "workflows", "infra.yml"),
+    ];
+    const bad = deploy.filter((f) => readFileSync(f, "utf8").includes("CLINICSUITE_PERMITIR_FALLOS"));
+    expect(bad).toEqual([]);
+  });
+
   it("las pruebas usan la base de datos de pruebas, nunca la de desarrollo", async () => {
     const { db } = await import("@/lib/db");
     const [{ current_database }] = await db.$queryRaw<{ current_database: string }[]>`SELECT current_database()`;

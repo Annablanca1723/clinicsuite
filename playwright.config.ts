@@ -21,6 +21,7 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     // `next start` corre en modo producción, que exige elegir almacén: en las pruebas, disco.
-    env: { ...(process.env as Record<string, string>), STORAGE_BACKEND: process.env.STORAGE_BACKEND ?? "disco" },
+    // Fallos simulados por cookie (src/lib/blocks.ts): solo aquí, nunca en un despliegue.
+    env: { ...(process.env as Record<string, string>), STORAGE_BACKEND: process.env.STORAGE_BACKEND ?? "disco", CLINICSUITE_PERMITIR_FALLOS: "1" },
   },
 });
