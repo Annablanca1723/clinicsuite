@@ -374,6 +374,10 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
     expect(data.anamneses).toBeUndefined();
     expect(data.photoFiles).toBeNull();
     expect([...files.keys()]).toEqual(["datos.json", "LEEME-datos.html"]);
+    // Ronda 3, 247: en el salón el LEEME no habla de seguro, AVS, alertas médicas ni fotos.
+    const html = files.get("LEEME-datos.html")!.toString();
+    expect(html).toContain(b.patient.lastName);
+    expect(html).not.toMatch(/AVS|Seguro básico|Caja de seguro|Alertas médicas|carpeta «fotos»|Versión/);
   });
 
   it("fotos que fallan la comprobación de integridad: la exportación falla (no entrega algo incompleto sin avisar)", async () => {
