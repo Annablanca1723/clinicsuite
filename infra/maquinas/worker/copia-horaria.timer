@@ -1,0 +1,10 @@
+[Unit]
+Description=Copia horaria de ClinicSuite (se guarda 3 días: como mucho 1 hora de datos perdidos)
+
+[Timer]
+OnCalendar=*-*-* *:05
+Persistent=true
+Unit=copia@horaria.service
+
+[Install]
+WantedBy=timers.target

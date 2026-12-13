@@ -1,0 +1,33 @@
+# Monitorización de un entorno (auditoría O4): Prometheus + Alertmanager + Grafana + sondas externas.
+# Lo instala infra/scripts/configurar-monitor.sh. Datos 30 días, en Suiza (esta máquina).
+name: monitor
+services:
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.retention.time=30d"]
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./alertas.yml:/etc/prometheus/alertas.yml:ro
+      - ./objetivos:/etc/prometheus/objetivos:ro
+      - prometheus:/prometheus
+    restart: unless-stopped
+  alertmanager:
+    image: prom/alertmanager:v0.28.1
+    volumes: ["/etc/clinicsuite/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro"]
+    restart: unless-stopped
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    volumes: ["./blackbox.yml:/etc/blackbox_exporter/config.yml:ro"]
+    restart: unless-stopped
+  grafana:
+    image: grafana/grafana-oss:12.1.0
+    ports: ["127.0.0.1:3000:3000"] # solo por túnel SSH (la contraseña no viaja en claro)
+    env_file: [/etc/clinicsuite/grafana.env]
+    environment:
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes: [grafana:/var/lib/grafana]
+    restart: unless-stopped
+volumes:
+  prometheus:
+  grafana:

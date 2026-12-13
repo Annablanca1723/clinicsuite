@@ -1,0 +1,13 @@
+# Copiar a backend.hcl (no se sube al repositorio). El bucket de estado lo crea anna a mano una vez
+# (docs/DESPLIEGUE.md, paso 2), privado y con versiones.
+bucket                      = "clinicsuite-estado-XXXX"
+key                         = "staging/terraform.tfstate"
+region                      = "ch-gva-2"
+endpoints                   = { s3 = "https://sos-ch-gva-2.exo.io" }
+use_path_style              = true
+skip_credentials_validation = true
+skip_region_validation      = true
+skip_requesting_account_id  = true
+skip_metadata_api_check     = true
+skip_s3_checksum            = true
+use_lockfile                = true

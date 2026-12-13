@@ -46,3 +46,10 @@ next-env.d.ts
 /playwright-report/
 /storage/
 /storage-test/
+
+# terraform (estado y variables con datos del entorno: nunca en el repositorio)
+.terraform/
+*.tfstate
+*.tfstate.*
+terraform.tfvars
+backend.hcl

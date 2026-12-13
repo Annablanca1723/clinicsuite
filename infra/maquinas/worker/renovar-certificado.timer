@@ -1,0 +1,10 @@
+[Unit]
+Description=Renovar el certificado TLS de ClinicSuite cada día
+
+[Timer]
+OnCalendar=*-*-* 04:17
+RandomizedDelaySec=30m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,22 @@
+modules:
+  # La entrada pública, como la ve una clínica.
+  salud:
+    prober: http
+    timeout: 5s
+    http:
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"status":"ok"']
+      preferred_ip_protocol: ip4
+  # Cada servidor web por su IP (revisión PR 18, B7): con dos servidores, la entrada sigue en verde aunque
+  # uno esté caído; esta sonda lo detecta. configurar-monitor.sh pone el dominio en lugar de __DOMINIO__.
+  salud_servidor:
+    prober: http
+    timeout: 5s
+    http:
+      valid_status_codes: [200]
+      fail_if_body_not_matches_regexp: ['"status":"ok"']
+      preferred_ip_protocol: ip4
+      headers:
+        Host: __DOMINIO__
+      tls_config:
+        server_name: __DOMINIO__

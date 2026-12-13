@@ -1,0 +1,36 @@
+# TLS termina aquí (el balanceador de Exoscale es de capa 4). Certificado de Let's Encrypt por DNS-01: lo pide
+# el worker (renovar-certificado.timer) y lo entrega a cada servidor (recibir-certificado.sh).
+{
+	auto_https disable_redirects
+}
+
+http:// {
+	redir https://{$DOMINIO}{uri} permanent
+}
+
+{$DOMINIO}:443 {
+	tls /certs/certificates/{$DOMINIO}.crt /certs/certificates/{$DOMINIO}.key
+	encode zstd gzip
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy web:3000 {
+		# Si el servidor no responde, error inmediato (el balanceador ya lo habrá retirado).
+		transport http {
+			dial_timeout 2s
+			response_header_timeout 60s
+		}
+	}
+	# Nunca se registra el cuerpo ni la URL completa con parámetros (pueden llevar datos de pacientes).
+	log {
+		output stdout
+		format filter {
+			wrap json
+			fields {
+				request>uri regexp \?.* ?(oculto)
+				request>headers delete
+				resp_headers delete
+			}
+		}
+	}
+}

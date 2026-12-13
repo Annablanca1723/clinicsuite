@@ -1,0 +1,10 @@
+[Unit]
+Description=Copia diaria de ClinicSuite (de noche, hora suiza; se guarda 30 días)
+
+[Timer]
+OnCalendar=*-*-* 02:30 Europe/Zurich
+Persistent=true
+Unit=copia@diaria.service
+
+[Install]
+WantedBy=timers.target

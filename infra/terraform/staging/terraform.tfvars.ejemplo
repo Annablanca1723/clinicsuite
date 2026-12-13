@@ -1,0 +1,6 @@
+# Copiar a terraform.tfvars (no se sube al repositorio) y rellenar.
+dominio      = "staging.clinicsuite.ch"
+zona_dns     = "clinicsuite.ch"
+email_avisos = "avisos@ejemplo.ch"
+clave_ssh    = "anna-portatil"
+ips_admin    = ["203.0.113.10/32"] # IP fija de la oficina o del portátil de quien administra

@@ -1,0 +1,77 @@
+name: Infraestructura
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: ["infra/**", "Dockerfile", ".dockerignore", "next.config.ts", ".github/workflows/infra.yml"]
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+      - run: terraform fmt -check -recursive infra/terraform
+      # Valida sin cuenta ni estado: solo que la configuración es correcta para los proveedores.
+      - run: |
+          for d in produccion staging copias-externas; do
+            terraform -chdir=infra/terraform/$d init -backend=false -input=false
+            terraform -chdir=infra/terraform/$d validate
+          done
+
+  scripts:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: shellcheck -S warning -x infra/scripts/*.sh infra/maquinas/*/*.sh
+
+  monitor:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir -p /tmp/obj && echo '[]' > /tmp/obj/maquinas.json && echo '[]' > /tmp/obj/entrada.json
+          docker run --rm --entrypoint promtool \
+            -v $PWD/infra/maquinas/monitor/prometheus.yml:/etc/prometheus/prometheus.yml \
+            -v $PWD/infra/maquinas/monitor/alertas.yml:/etc/prometheus/alertas.yml \
+            -v /tmp/obj:/etc/prometheus/objetivos prom/prometheus:v3.5.0 check config /etc/prometheus/prometheus.yml
+
+  # La imagen se construye en cada PR (para saber que compila) y se publica solo desde main,
+  # etiquetada con el commit: es la que pasa por staging y después por producción.
+  imagen:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web
+          push: ${{ github.event_name == 'push' }}
+          secrets: |
+            next_actions_key=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+          tags: ghcr.io/annablanca1723/clinicsuite:${{ github.sha }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: migraciones
+          push: ${{ github.event_name == 'push' }}
+          tags: ghcr.io/annablanca1723/clinicsuite-migraciones:${{ github.sha }}
+      # Prueba de humo: la imagen arranca, sin root, y responde «vivo».
+      - if: github.event_name == 'pull_request'
+        run: |
+          docker build -q --target web -t prueba .
+          test "$(docker run --rm --entrypoint id prueba -u)" != "0"
+          docker run -d --name prueba -e DATABASE_URL=postgresql://x:x@127.0.0.1:1/x -e CLINICAL_DATA_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc= -p 3000:3000 --read-only --tmpfs /tmp prueba
+          for i in $(seq 1 30); do curl -fs "http://127.0.0.1:3000/api/health?check=live" && break; sleep 1; done
+          curl -fs "http://127.0.0.1:3000/api/health?check=live"
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health)" = 503

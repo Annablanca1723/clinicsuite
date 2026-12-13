@@ -1,0 +1,20 @@
+# /etc/clinicsuite/alertmanager.yml en la máquina de monitorización (desde ~/.clinicsuite/<entorno>/).
+# Correo por SMTP de un proveedor suizo (o el de la empresa). Sin datos de pacientes en las alertas.
+global:
+  smtp_smarthost: "smtp.ejemplo.ch:587"
+  smtp_from: "alertas@ejemplo.ch"
+  smtp_auth_username: "alertas@ejemplo.ch"
+  smtp_auth_password: "..."
+route:
+  receiver: guardia
+  group_by: [alertname]
+  repeat_interval: 4h
+  routes:
+    - matchers: ['gravedad="S1"']
+      receiver: guardia
+      repeat_interval: 30m
+receivers:
+  - name: guardia
+    email_configs:
+      - to: "guardia@ejemplo.ch"
+        send_resolved: true

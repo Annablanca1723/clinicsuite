@@ -25,6 +25,8 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Imagen Docker pequeña y reproducible: solo lo que el servidor necesita (ver Dockerfile).
+  output: "standalone",
   serverExternalPackages: ["@prisma/client", "bcryptjs", "sharp"],
   experimental: {
     // Fotos clínicas desde la tablet (el servidor las reduce y cifra).
