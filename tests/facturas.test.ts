@@ -10,8 +10,11 @@ import { updatePatient } from "@/modules/patients";
 import { makeClinic } from "./helpers";
 
 type C = Awaited<ReturnType<typeof makeClinic>>;
+// Una «Consulta» sin IVA solo se emite si la hace un profesional sanitario (ronda de 117 pruebas, 77): por
+// defecto, la médica de la clínica de pruebas. Con IVA, sin profesional (como una venta de mostrador).
 const draftWith = async (c: C, priceRappen: number, vatRateBp = 0) => {
   const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+  if (vatRateBp === 0) await setInvoiceService(c.ctx.RECEPTION, inv.id, { serviceDate: swissDay(new Date()).toISOString().slice(0, 10), providerId: c.users.DOCTOR.id });
   await addLine(c.ctx.RECEPTION, inv.id, { description: "Consulta", quantity: 1, unitPriceRappen: priceRappen, vatRateBp });
   return inv;
 };
@@ -234,7 +237,7 @@ describe("revisión fiscal PR 13: la base de datos guarda la factura", () => {
 describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA según quién trata", () => {
   it("M4/M5 sin cita: fecha de hoy y ningún profesional impreso; nunca quien emite", async () => {
     const c = await makeClinic();
-    const inv = await issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 9000)).id);
+    const inv = await issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 9000, 810)).id);
     expect(inv.serviceDate?.toISOString().slice(0, 10)).toBe(swissDay(new Date()).toISOString().slice(0, 10));
     expect(inv.providerId).toBeNull();
     expect((inv.creditorSnapshot as { provider: unknown }).provider).toBeNull();

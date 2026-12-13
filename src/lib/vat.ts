@@ -23,3 +23,17 @@ export function serviceVatRateBp(
 export function swissDay(d: Date): Date {
   return new Date(`${d.toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" })}T00:00:00Z`);
 }
+
+/**
+ * ¿Puede esta persona prestar asistencia sanitaria excluida del IVA (art. 21 al. 2 núm. 3 LIVA, art. 35 OIVA)?
+ * Médicos (también dirección con GLN) y enfermería. Una esteticista, recepción o dirección sin GLN, nunca:
+ * en un centro inscrito en el IVA, sus prestaciones llevan IVA (ronda de 117 pruebas, 77).
+ * Misma regla que is_health_professional() en la base.
+ */
+export function isHealthProfessional(performer: { role: Role; gln: string | null } | null | undefined): boolean {
+  if (!performer) return false;
+  return performer.role === "NURSE" || isPhysician({ role: performer.role, physician: !!performer.gln });
+}
+
+export const ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL =
+  "Sin IVA solo si el tratamiento lo hace un médico o enfermería (asistencia sanitaria). Lo que hace una esteticista u otra persona lleva IVA (8,1 %): cambia el IVA de la línea o indica quién hizo el tratamiento.";
