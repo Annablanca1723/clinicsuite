@@ -93,7 +93,13 @@ export async function clinicVatRegistered(clinicId: string, tx: Prisma.Transacti
   return c.vatRegistered;
 }
 
-/** Idioma de la QR-factura y de la factura impresa según el cantón (la QR-factura solo admite DE, FR, IT o EN). */
+/** Idiomas de la factura impresa: los que admite la QR-factura (DE, FR, IT, EN). */
+export const INVOICE_LANGUAGES = ["de", "fr", "it", "en"] as const;
+export type InvoiceLanguage = (typeof INVOICE_LANGUAGES)[number];
+export const INVOICE_LANGUAGE_LABEL: Record<InvoiceLanguage, string> = { de: "Alemán", fr: "Francés", it: "Italiano", en: "Inglés" };
+export const isInvoiceLanguage = (v: unknown): v is InvoiceLanguage => typeof v === "string" && (INVOICE_LANGUAGES as readonly string[]).includes(v);
+
+/** Idioma por defecto de la factura según el cantón; en el borrador se puede elegir otro (S3). */
 export function invoiceLanguage(canton: string): "de" | "fr" | "it" {
   if (["GE", "VD", "NE", "JU"].includes(canton)) return "fr";
   if (canton === "TI") return "it";

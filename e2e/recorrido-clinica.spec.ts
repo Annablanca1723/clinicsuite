@@ -486,6 +486,24 @@ test("caja: totales de todo el filtro, páginas y vencidas (ronda de 117 pruebas
   await expect(page).toHaveURL(/estado=VENCIDAS$/);
 });
 
+test("idioma de la factura: se elige en el borrador y la factura y la QR salen en ese idioma (ronda de 117 pruebas, 72)", async ({ page }) => {
+  await loginDemo(page, "recepcion@lumen.demo");
+  await page.goto("/caja");
+  await pickPatient(page, "andrea baumann", "Baumann, Andrea");
+  await Promise.all([page.waitForURL(/\/caja\/c/), page.click("button:has-text('Crear borrador')")]);
+  await page.fill("input[name=description]", "Sérum");
+  await page.fill("input[name=price]", "40");
+  await page.selectOption("select[name=kind]", "PRODUCT");
+  await page.selectOption("select[name=vat]", "810");
+  await submit(page, "Añadir");
+  await expect(page.getByTestId("language-form").locator("select")).toContainText("Alemán (el del cantón)");
+  await page.getByTestId("language-form").locator("select").selectOption("fr");
+  await submit(page, "Guardar idioma");
+  await submit(page, "Emitir factura");
+  await expect(page.locator(".print-only")).toContainText(/Facture \d{4}-\d{5}/);
+  await expect(page.getByTestId("qr-receipt")).toContainText("Récépissé");
+});
+
 test("abono de una factura cobrada: número propio, devolución y factura sin cambiar (ronda de 117 pruebas, 75)", async ({ page }) => {
   await loginDemo(page, "direccion@lumen.demo");
   await page.goto("/caja");

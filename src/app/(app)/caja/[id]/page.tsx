@@ -2,7 +2,8 @@ import Link from "next/link";
 import type { PaymentMethod } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
 import { orNotFound } from "@/lib/pages";
-import { addLine, cancelInvoice, creditInvoice, getInvoice, issueInvoice, listProviders, registerPayment, removeLine, setInvoiceService } from "@/modules/billing";
+import { addLine, cancelInvoice, creditInvoice, getInvoice, issueInvoice, listProviders, registerPayment, removeLine, setInvoiceLanguage, setInvoiceService } from "@/modules/billing";
+import { INVOICE_LANGUAGE_LABEL, INVOICE_LANGUAGES, invoiceLanguage, isInvoiceLanguage } from "@/lib/clinic";
 import { can } from "@/lib/rbac";
 import { runOnce, str, optStr } from "@/lib/actions";
 import { chf, parseChf, vatLabel } from "@/lib/money";
@@ -32,6 +33,13 @@ async function service(form: FormData) {
   const { ctx } = await requireCtx("billing.edit");
   const id = str(form, "id");
   await runOnce(form, ctx, back(id), () => setInvoiceService(ctx, id, { serviceDate: str(form, "serviceDate"), providerId: optStr(form, "providerId") }));
+}
+async function language(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  const id = str(form, "id");
+  const lang = optStr(form, "language");
+  await runOnce(form, ctx, back(id), () => setInvoiceLanguage(ctx, id, isInvoiceLanguage(lang) ? lang : null));
 }
 async function remove(form: FormData) {
   "use server";
@@ -224,6 +232,17 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             )}
             {inv.billingType === "TARDOC" && <input name="tardocCode" placeholder="Código TARDOC" className="input md:col-span-2" />}
             <button className="btn md:col-span-6">Añadir</button>
+          </form>
+          <form action={language} className="card flex flex-wrap items-end gap-2" data-testid="language-form">
+            <input type="hidden" name="id" value={id} />
+            <label className="text-sm">Idioma de la factura impresa
+              <select name="language" className="input" defaultValue={inv.language ?? ""}>
+                <option value="">{INVOICE_LANGUAGE_LABEL[invoiceLanguage(inv.clinic.canton)]} (el del cantón)</option>
+                {INVOICE_LANGUAGES.map((l) => <option key={l} value={l}>{INVOICE_LANGUAGE_LABEL[l]}</option>)}
+              </select>
+            </label>
+            <button className="btn">Guardar idioma</button>
+            <p className="w-full text-xs text-stone-500">La factura y la parte de pago (QR) se imprimen en este idioma. Útil en cantones bilingües o para quien hable otra lengua.</p>
           </form>
           <form action={issue}><input type="hidden" name="id" value={id} /><button className="btn w-full py-3 text-base">{inv.billingType === "TARDOC" ? "Emitir y preparar envío a la caja" : "Emitir factura"}</button></form>
         </div>

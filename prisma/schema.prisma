@@ -505,6 +505,8 @@ model Invoice {
   /// Fecha de la prestación (art. 26 al. 2 d LIVA): la de la cita o la que se indica en el borrador. Inmutable al emitir.
   serviceDate           DateTime?     @db.Date
   /// Profesional que hizo el tratamiento (no quien emite). Decide el IVA de los tratamientos estéticos.
+  /// Idioma elegido para la factura impresa (de, fr, it, en). Vacío = el del cantón de la clínica. Se copia al emitir.
+  language              String?
   providerId            String?
   provider              User?         @relation("InvoiceProvider", fields: [providerId], references: [id], onDelete: Restrict)
   createdAt             DateTime      @default(now())
