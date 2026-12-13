@@ -1,7 +1,8 @@
 -- Secreto médico (revisión PR 28, G1-G2): un GLN de 13 cifras con el dígito de control bien calculado NO
 -- demuestra que alguien sea médico, y en ClinicSuite el GLN de dirección abre la historia clínica.
 -- Desde ahora, «médico» = rol DOCTOR, o dirección con GLN, Y el GLN comprobado en MedReg por operaciones
--- (glnVerifiedAt). Sin comprobar, la cuenta funciona pero no ve datos de salud (como dirección sin GLN).
+-- (glnVerifiedAt, válido 365 días: hay que repetirlo cada año). Sin comprobar, la cuenta funciona pero no ve
+-- datos de salud (como dirección sin GLN).
 -- Misma regla que isPhysician()/physicianFlag() en src/lib/rbac.ts.
 
 ALTER TABLE "User" ADD COLUMN "glnVerifiedAt" TIMESTAMP(3), ADD COLUMN "glnVerifiedBy" TEXT;
@@ -48,7 +49,7 @@ CREATE TRIGGER user_gln_change_resets_verification BEFORE UPDATE OF "gln" ON "Us
 CREATE OR REPLACE FUNCTION public.is_physician(user_id TEXT) RETURNS BOOLEAN AS $$
   SELECT EXISTS (
     SELECT 1 FROM public."User" u
-    WHERE u."id" = user_id AND u."role" IN ('DOCTOR', 'OWNER') AND u."gln" IS NOT NULL AND u."glnVerifiedAt" IS NOT NULL
+    WHERE u."id" = user_id AND u."role" IN ('DOCTOR', 'OWNER') AND u."gln" IS NOT NULL AND u."glnVerifiedAt" > (now() AT TIME ZONE 'UTC') - interval '365 days'
   );
 $$ LANGUAGE sql STABLE;
 
@@ -56,7 +57,7 @@ CREATE OR REPLACE FUNCTION public.is_active_doctor_of_patient(user_id TEXT, pati
   SELECT EXISTS (
     SELECT 1 FROM public."User" u JOIN public."Patient" p ON p."clinicId" = u."clinicId"
     WHERE u."id" = user_id AND p."id" = patient_id AND u."active"
-      AND u."role" IN ('DOCTOR', 'OWNER') AND u."gln" IS NOT NULL AND u."glnVerifiedAt" IS NOT NULL
+      AND u."role" IN ('DOCTOR', 'OWNER') AND u."gln" IS NOT NULL AND u."glnVerifiedAt" > (now() AT TIME ZONE 'UTC') - interval '365 days'
   );
 $$ LANGUAGE sql STABLE;
 
@@ -64,6 +65,6 @@ CREATE OR REPLACE FUNCTION public.is_physician_of_clinic(user_id TEXT, clinic_id
   SELECT EXISTS (
     SELECT 1 FROM public."User" u
     WHERE u."id" = user_id AND u."clinicId" = clinic_id
-      AND u."role" IN ('DOCTOR', 'OWNER') AND u."gln" IS NOT NULL AND u."glnVerifiedAt" IS NOT NULL
+      AND u."role" IN ('DOCTOR', 'OWNER') AND u."gln" IS NOT NULL AND u."glnVerifiedAt" > (now() AT TIME ZONE 'UTC') - interval '365 days'
   );
 $$ LANGUAGE sql STABLE;

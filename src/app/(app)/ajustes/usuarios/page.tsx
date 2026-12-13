@@ -4,7 +4,7 @@ import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
 import { createUser, listUsers, resetUserMfa, resetUserPassword, setUserActive, setUserRole } from "@/lib/users";
 import { runOnce, str, optStr } from "@/lib/actions";
-import { EDITION_ROLES, ROLE_LABEL } from "@/lib/rbac";
+import { EDITION_ROLES, ROLE_LABEL, physicianFlag } from "@/lib/rbac";
 import { fDate } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
@@ -76,7 +76,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className={u.active ? "" : "opacity-50"}>
-                <td>{u.name}<div className="text-xs text-stone-500">{u.email}{u.gln ? ` · GLN ${u.gln}` : ""}{u.gln && !u.glnVerifiedAt && (u.role === "DOCTOR" || u.role === "OWNER") ? " · pendiente de comprobar en MedReg (aún no ve historias)" : ""} · desde {fDate(u.createdAt)}</div></td>
+                <td>{u.name}<div className="text-xs text-stone-500">{u.email}{u.gln ? ` · GLN ${u.gln}` : ""}{u.gln && (u.role === "DOCTOR" || u.role === "OWNER") && !physicianFlag(u) ? (u.glnVerifiedAt ? " · comprobación en MedReg caducada: soporte tiene que repetirla (no ve historias)" : " · pendiente de comprobar en MedReg (no ve historias)") : ""} · desde {fDate(u.createdAt)}</div></td>
                 <td>
                   {u.id === ctx.userId ? ROLE_LABEL[u.role] : (
                     <form action={role} className="flex gap-1">

@@ -24,7 +24,22 @@ const bootstrapInput = z.object({
   medreg: z.string().trim().max(300).optional(),
 });
 
-const MEDREG_NOTE = "Indica qué comprobaste en MedReg (--medreg \"MedReg 13/12/2026: Dra. X, Médica, GLN coincide\")";
+const MEDREG_NOTE =
+  "La nota de MedReg sigue un formato fijo: --medreg \"MedReg 2026-12-13: <nombre tal como sale en MedReg>, Médica|Médico, autorización ZH|ninguna\" (fecha de la consulta, de los últimos 7 días)";
+
+/**
+ * Nota de la comprobación en MedReg con formato fijo (revisión PR 29): fecha de la consulta (no futura, de los
+ * últimos 7 días), nombre tal como sale en MedReg, profesión médica y cantón de la autorización de ejercicio.
+ * Así, quien revise el registro puede repetir la consulta y ver lo mismo.
+ */
+export function checkMedregNote(note: string | undefined, now = new Date()): string {
+  const m = /^MedReg (\d{4}-\d{2}-\d{2}): ([^,]{3,120}), (Médica|Médico), autorización ([A-Z]{2}|ninguna)$/.exec((note ?? "").trim());
+  if (!m) throw new BusinessError(MEDREG_NOTE);
+  const day = new Date(`${m[1]}T12:00:00Z`);
+  const age = now.getTime() - day.getTime();
+  if (Number.isNaN(day.getTime()) || day.toISOString().slice(0, 10) !== m[1] || age < -86400_000 || age > 7 * 86400_000) throw new BusinessError(MEDREG_NOTE);
+  return m[0];
+}
 
 /** Contraseña inicial aleatoria y legible (≈80 bits), válida 72 h. */
 const initialPassword = () => readableCode(4);
@@ -38,7 +53,7 @@ export async function bootstrapOwner(input: z.input<typeof bootstrapInput>) {
   }
   if (d.gln && d.edition !== "medica") throw new BusinessError("El GLN solo tiene sentido en la edición médica");
   // Revisión PR 28, G1: el GLN abre la historia clínica; solo cuenta si alguien lo ha comprobado en MedReg.
-  if (d.gln && (d.medreg ?? "").length < 10) throw new BusinessError(MEDREG_NOTE);
+  if (d.gln) checkMedregNote(d.medreg);
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email ya tiene cuenta. Usa --reemitir.");
   const password = initialPassword();
   const passwordHash = await hashPassword(password, [d.email, d.name]);
@@ -106,7 +121,7 @@ export async function reissueAccess(email: string, operator: string) {
 const verifyInput = z.object({
   email: z.string().trim().toLowerCase().email(),
   operator: operatorSchema,
-  medreg: z.string().trim().min(10, MEDREG_NOTE).max(300),
+  medreg: z.string().trim().max(300),
   // Solo para poner el GLN a dirección (médico-director); a un médico ya se lo puso dirección al darlo de alta.
   gln: z.string().trim().refine(isValidGln, GLN_INVALID).optional(),
 });
@@ -118,6 +133,7 @@ const verifyInput = z.object({
  */
 export async function verifyPhysicianGln(input: z.input<typeof verifyInput>) {
   const d = verifyInput.parse(input);
+  checkMedregNote(d.medreg);
   const u = await db.user.findUnique({ where: { email: d.email }, include: { clinic: { select: { edition: true } } } });
   if (!u) throw new BusinessError("No hay ninguna cuenta con ese email");
   if (u.role !== "DOCTOR" && u.role !== "OWNER") throw new BusinessError("Solo se comprueba el GLN de un médico o de dirección (médico-director)");

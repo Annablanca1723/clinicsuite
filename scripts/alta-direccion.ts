@@ -1,5 +1,5 @@
 // Uso (en el servidor, con DATABASE_URL y CLINICAL_DATA_KEY de producción):
-//   npm run alta:direccion -- --clinica "Clínica X" --edicion medica|estetica --canton ZH --nombre "Dra. Ana Pérez" --email ana@clinica.ch --operador "Nombre de quien lo hace" [--gln 7601000000002 --medreg "MedReg 13/12/2026: Dra. Ana Pérez, Médica, GLN coincide"]
+//   npm run alta:direccion -- --clinica "Clínica X" --edicion medica|estetica --canton ZH --nombre "Dra. Ana Pérez" --email ana@clinica.ch --operador "Nombre de quien lo hace" [--gln 7601000000002 --medreg "MedReg 2026-12-13: Pérez Ana, Médica, autorización ZH"]
 //   (--gln solo si quien dirige es médico, comprobado ANTES en MedReg: sin GLN, dirección no ve historias clínicas ni inyecta)
 //   npm run alta:direccion -- --reemitir ana@clinica.ch --operador "Nombre de quien lo hace"
 // Muestra UNA vez la contraseña inicial y el código de activación (caducan en 72 h). Se entregan en persona,

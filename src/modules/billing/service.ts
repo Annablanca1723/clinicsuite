@@ -2,7 +2,7 @@ import type { BillingType, InvoiceLineKind, Patient, PaymentMethod, Prisma } fro
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
-import { assertCan } from "@/lib/rbac";
+import { assertCan, GLN_VERIFICATION_VALID_MS } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
@@ -318,7 +318,7 @@ export async function listProviders(ctx: Ctx) {
   return db.user.findMany({
     where: {
       clinicId: ctx.clinicId, active: true,
-      OR: [{ role: { in: ["DOCTOR", "NURSE", "THERAPIST"] } }, { role: "OWNER", ...(ctx.edition === "MEDICAL" ? { gln: { not: null } } : {}) }],
+      OR: [{ role: { in: ["DOCTOR", "NURSE", "THERAPIST"] } }, { role: "OWNER", ...(ctx.edition === "MEDICAL" ? { gln: { not: null }, glnVerifiedAt: { gt: new Date(Date.now() - GLN_VERIFICATION_VALID_MS) } } : {}) }],
     },
     select: { id: true, name: true, role: true, gln: true },
     orderBy: { name: "asc" },

@@ -4,7 +4,7 @@ import { DOCTOR_NEEDS_GLN, GLN_INVALID, GLN_ONLY_DOCTOR, isValidGln } from "./gs
 import { z } from "zod";
 import { db } from "./db";
 import { audit } from "./audit";
-import { assertCan, EDITION_ROLES, isPhysician, physicianFlag } from "./rbac";
+import { assertCan, EDITION_ROLES, GLN_VERIFICATION_VALID_MS, isPhysician, physicianFlag } from "./rbac";
 import { BusinessError, NotFoundError } from "./errors";
 import { hashPassword, newActivation } from "./auth";
 import { clearAttempts, reserveAttempt, throttleKey } from "./throttle";
@@ -111,13 +111,20 @@ export async function setUserRole(ctx: Ctx, userId: string, role: string) {
 export async function recentPhysicianGrants(ctx: Ctx) {
   if (ctx.role !== "OWNER" && !isPhysician(ctx)) return [];
   const rows = await db.auditLog.findMany({
-    where: { clinicId: ctx.clinicId, action: "user.physician_granted", createdAt: { gte: new Date(Date.now() - 30 * 86400_000) } },
-    orderBy: { createdAt: "desc" }, take: 10, select: { entityId: true, createdAt: true },
+    where: { clinicId: ctx.clinicId, action: { in: ["user.physician_granted", "user.physician_suspended"] }, createdAt: { gte: new Date(Date.now() - 30 * 86400_000) } },
+    orderBy: { createdAt: "desc" }, take: 10, select: { entityId: true, createdAt: true, action: true },
   });
   const users = await db.user.findMany({ where: { id: { in: rows.map((r) => r.entityId!).filter(Boolean) }, clinicId: ctx.clinicId }, select: { id: true, name: true } });
   const name = new Map(users.map((u) => [u.id, u.name]));
-  return rows.map((r) => ({ name: name.get(r.entityId ?? "") ?? "—", at: r.createdAt }));
+  return rows.map((r) => ({ name: name.get(r.entityId ?? "") ?? "—", at: r.createdAt, kind: r.action === "user.physician_granted" ? "granted" as const : "suspended" as const }));
 }
+
+/**
+ * Revisión PR 29, T4: quien restablece las credenciales de un médico (dirección) recibe la contraseña o el código
+ * de activación y podría entrar como él. Por eso restablecerlas le quita el acceso de médico hasta que soporte
+ * lo vuelva a confirmar con él por un canal conocido (`npm run verificar:gln`). Queda en el registro y se avisa.
+ */
+const SUSPEND_PHYSICIAN = { glnVerifiedAt: null, glnVerifiedBy: null };
 
 /**
  * Móvil perdido: borra su doble factor y sus códigos de recuperación, y exige contraseña inicial
@@ -135,12 +142,14 @@ export async function resetUserMfa(ctx: Ctx, userId: string, newInitialPassword:
       data: {
         totpSecret: null, totpLastStep: null, passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
         activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
+        ...SUSPEND_PHYSICIAN,
       },
     }),
     db.recoveryCode.deleteMany({ where: { userId } }),
     db.session.deleteMany({ where: { userId } }),
   ]);
   await audit(ctx, "user.mfa_reset", "User", userId);
+  if (physicianFlag(u)) await audit(ctx, "user.physician_suspended", "User", userId, { via: "mfa_reset" });
   return { activationCode: act.code };
 }
 
@@ -149,10 +158,11 @@ export async function resetUserPassword(ctx: Ctx, userId: string, newPassword: s
   assertCan(ctx, "settings.edit");
   const u = await clinicUser(ctx, userId);
   await db.$transaction([
-    db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(newPassword, [u.email, u.name]), mustChangePassword: true, passwordSetAt: new Date() } }),
+    db.user.update({ where: { id: userId }, data: { passwordHash: await hashPassword(newPassword, [u.email, u.name]), mustChangePassword: true, passwordSetAt: new Date(), ...SUSPEND_PHYSICIAN } }),
     db.session.deleteMany({ where: { userId } }),
   ]);
   await audit(ctx, "user.password_reset", "User", userId);
+  if (physicianFlag(u)) await audit(ctx, "user.physician_suspended", "User", userId, { via: "password_reset" });
 }
 
 /** Cambio de la propia contraseña (con límite de intentos); cierra las demás sesiones. */
@@ -174,16 +184,16 @@ export async function changeOwnPassword(ctx: Ctx, current: string, next: string,
 }
 
 /** Médico: rol médico o dirección, con el GLN comprobado. La misma regla está en la base (is_physician). */
-const PHYSICIAN = { role: { in: ["DOCTOR" as const, "OWNER" as const] }, gln: { not: null }, glnVerifiedAt: { not: null } };
+const physicianWhere = () => ({ role: { in: ["DOCTOR" as const, "OWNER" as const] }, gln: { not: null }, glnVerifiedAt: { gt: new Date(Date.now() - GLN_VERIFICATION_VALID_MS) } });
 
 /** Médicos activos de la clínica (para elegir quién informó a la paciente o quién supervisa una inyección). */
 export async function listActiveDoctors(ctx: Ctx) {
-  return db.user.findMany({ where: { clinicId: ctx.clinicId, active: true, ...PHYSICIAN }, select: { id: true, name: true }, orderBy: { name: "asc" } });
+  return db.user.findMany({ where: { clinicId: ctx.clinicId, active: true, ...physicianWhere() }, select: { id: true, name: true }, orderBy: { name: "asc" } });
 }
 
 /** Comprueba que `userId` es un médico activo de esta clínica (la base de datos lo vuelve a comprobar). */
 export async function assertActiveDoctor(ctx: Ctx, userId: string | null | undefined, what: string) {
-  const ok = userId ? await db.user.count({ where: { id: userId, clinicId: ctx.clinicId, active: true, ...PHYSICIAN } }) : 0;
+  const ok = userId ? await db.user.count({ where: { id: userId, clinicId: ctx.clinicId, active: true, ...physicianWhere() } }) : 0;
   if (!ok) throw new BusinessError(`Falta ${what}`);
 }
 

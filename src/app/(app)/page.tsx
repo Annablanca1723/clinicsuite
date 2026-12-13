@@ -42,8 +42,9 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
       <Flash sp={sp} />
       {grants.length > 0 && (
         <div className="card border-amber-300 bg-amber-50 text-sm" data-testid="physician-grants">
-          <strong>Acceso de médico concedido</strong> (ve historias clínicas) en los últimos 30 días:{" "}
-          {grants.map((g) => `${g.name} (${fDate(g.at)})`).join(", ")}. Si no lo esperabas, avisa a soporte y revisa Ajustes › Usuarios.
+          <strong>Cambios en el acceso de médico</strong> (quién ve historias clínicas) en los últimos 30 días:{" "}
+          {grants.map((g) => `${g.name}: ${g.kind === "granted" ? "acceso concedido" : "credenciales restablecidas, acceso suspendido hasta que soporte lo confirme con la persona"} (${fDate(g.at)})`).join("; ")}.
+          {" "}Si no lo esperabas, avisa a soporte y revisa Ajustes › Usuarios.
         </div>
       )}
       <div>

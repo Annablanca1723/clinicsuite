@@ -4,13 +4,16 @@
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { can } from "@/lib/rbac";
-import { createUser, recentPhysicianGrants, setUserRole } from "@/lib/users";
-import { bootstrapOwner, verifyPhysicianGln } from "@/lib/bootstrap";
+import { createUser, recentPhysicianGrants, resetUserMfa, resetUserPassword, setUserRole } from "@/lib/users";
+import { physicianFlag } from "@/lib/rbac";
+import { bootstrapOwner, checkMedregNote, verifyPhysicianGln } from "@/lib/bootstrap";
 import { encrypt } from "@/lib/crypto";
 import { validateTardoc } from "@/modules/billing/tardoc";
 import { makeClinic } from "./helpers";
 
 const PW = "Una-contraseña-larga-2026!";
+/** Nota de MedReg con el formato fijo, con la fecha de hoy. */
+const note = (name: string, prof = "Médica") => `MedReg ${new Date().toISOString().slice(0, 10)}: ${name}, ${prof}, autorización ZH`;
 const mail = (p: string) => `${p}-${Date.now()}-${Math.random().toString(36).slice(2)}@x.ch`;
 
 describe("G1: desde la aplicación un GLN no abre la historia", () => {
@@ -38,10 +41,10 @@ describe("G1: desde la aplicación un GLN no abre la historia", () => {
     const c = await makeClinic();
     const { user } = await createUser(c.ctx.OWNER, { name: "Dra. Real", email: mail("r"), role: "DOCTOR", gln: "7601000000026", initialPassword: PW });
     await expect(verifyPhysicianGln({ email: user.email, operator: "Operador Test", medreg: "corto" })).rejects.toThrow();
-    await verifyPhysicianGln({ email: user.email, operator: "Operador Test", medreg: "MedReg 13/12/2026: Dra. Real, Médica, GLN coincide" });
+    await verifyPhysicianGln({ email: user.email, operator: "Operador Test", medreg: note("Real Dra") });
     const u = await db.user.findUniqueOrThrow({ where: { id: user.id } });
     expect(u.glnVerifiedAt).not.toBeNull();
-    expect(u.glnVerifiedBy).toMatch(/Operador Test: MedReg/);
+    expect(u.glnVerifiedBy).toMatch(/^Operador Test: MedReg \d{4}-\d{2}-\d{2}: Real Dra, Médica, autorización ZH$/);
     expect((await db.$queryRaw<{ ok: boolean }[]>`SELECT public.is_physician(${user.id}) AS ok`)[0].ok).toBe(true);
     const log = await db.auditLog.findFirstOrThrow({ where: { action: "user.physician_granted", entityId: user.id } });
     expect(log.detail).toMatchObject({ via: "ops.verify_gln", operator: "Operador Test" });
@@ -50,14 +53,14 @@ describe("G1: desde la aplicación un GLN no abre la historia", () => {
     expect((await recentPhysicianGrants(c.ctx.DOCTOR)).map((g) => g.name)).toContain("Dra. Real");
     expect(await recentPhysicianGrants(c.ctx.RECEPTION)).toEqual([]);
     // Enfermería o recepción nunca son «médico», aunque operaciones lo intente.
-    await expect(verifyPhysicianGln({ email: (await db.user.findUniqueOrThrow({ where: { id: c.users.NURSE.id } })).email, operator: "Operador Test", medreg: "MedReg 13/12/2026: no aplica", gln: "7601000000033" }))
+    await expect(verifyPhysicianGln({ email: (await db.user.findUniqueOrThrow({ where: { id: c.users.NURSE.id } })).email, operator: "Operador Test", medreg: note("Huber Sara"), gln: "7601000000033" }))
       .rejects.toThrow(/Solo se comprueba el GLN de un médico/);
   });
 
   it("médico-director por el script de alta: hace falta la nota de MedReg; queda comprobado y registrado", async () => {
     const base = { clinicName: `Clínica ${Date.now()}`, canton: "ZH", edition: "medica" as const, name: "Dra. Directora", operator: "Operador Test", gln: "7601000000026" };
     await expect(bootstrapOwner({ ...base, email: mail("b") })).rejects.toThrow(/MedReg/);
-    const r = await bootstrapOwner({ ...base, email: mail("b"), medreg: "MedReg 13/12/2026: Dra. Directora, Médica, GLN coincide" });
+    const r = await bootstrapOwner({ ...base, email: mail("b"), medreg: note("Directora Dra") });
     expect((await db.user.findUniqueOrThrow({ where: { id: r.userId } })).glnVerifiedAt).not.toBeNull();
     expect(await db.auditLog.count({ where: { action: "user.physician_granted", entityId: r.userId } })).toBe(1);
   });
@@ -73,6 +76,53 @@ describe("G1: desde la aplicación un GLN no abre la historia", () => {
     await setUserRole(c.ctx.OWNER, c.users.DOCTOR.id, "RECEPTION");
     await setUserRole(c.ctx.OWNER, c.users.DOCTOR.id, "DOCTOR");
     expect(await db.auditLog.count({ where: { action: "user.physician_granted", entityId: c.users.DOCTOR.id } })).toBe(1);
+  });
+});
+
+describe("revisión PR 29: T4, nota con formato fijo y caducidad anual", () => {
+  it("T4 · ataque: dirección restablece el doble factor (o la contraseña) de un médico comprobado → no entra como él a las historias", async () => {
+    const c = await makeClinic();
+    expect((await db.$queryRaw<{ ok: boolean }[]>`SELECT public.is_physician(${c.users.DOCTOR.id}) AS ok`)[0].ok).toBe(true);
+    // Dirección recibe contraseña nueva y código de activación: con eso podría configurar SU doble factor.
+    const r = await resetUserMfa(c.ctx.OWNER, c.users.DOCTOR.id, PW);
+    expect(r.activationCode).toBeTruthy();
+    const u = await db.user.findUniqueOrThrow({ where: { id: c.users.DOCTOR.id } });
+    expect(u.glnVerifiedAt).toBeNull();
+    expect(physicianFlag(u)).toBe(false);
+    const ctxAsDoctor = { userId: u.id, clinicId: c.clinic.id, role: u.role, edition: "MEDICAL" as const, physician: physicianFlag(u) };
+    expect(can(ctxAsDoctor, "clinical.view")).toBe(false);
+    expect((await db.$queryRaw<{ ok: boolean }[]>`SELECT public.is_physician(${u.id}) AS ok`)[0].ok).toBe(false);
+    // Queda registrado y avisado en la página de inicio.
+    expect(await db.auditLog.findFirstOrThrow({ where: { action: "user.physician_suspended", entityId: u.id } })).toMatchObject({ userId: c.users.OWNER.id, detail: { via: "mfa_reset" } });
+    expect(await recentPhysicianGrants(c.ctx.OWNER)).toEqual(expect.arrayContaining([expect.objectContaining({ name: "DOCTOR", kind: "suspended" })]));
+    // Soporte lo confirma con el médico: vuelve a tener acceso.
+    await verifyPhysicianGln({ email: u.email, operator: "Operador Test", medreg: note("Weber Marc", "Médico") });
+    expect(physicianFlag(await db.user.findUniqueOrThrow({ where: { id: u.id } }))).toBe(true);
+    // Lo mismo con «contraseña olvidada».
+    await resetUserPassword(c.ctx.OWNER, u.id, PW);
+    expect((await db.user.findUniqueOrThrow({ where: { id: u.id } })).glnVerifiedAt).toBeNull();
+    expect(await db.auditLog.count({ where: { action: "user.physician_suspended", entityId: u.id } })).toBe(2);
+  });
+
+  it("nota de MedReg: formato fijo, fecha de los últimos 7 días, profesión médica", () => {
+    const now = new Date("2026-12-13T10:00:00Z");
+    expect(checkMedregNote("MedReg 2026-12-13: Weber Marc, Médico, autorización ZH", now)).toBeTruthy();
+    expect(checkMedregNote("MedReg 2026-12-08: Pérez Ana, Médica, autorización ninguna", now)).toBeTruthy();
+    for (const bad of [
+      "comprobado", "MedReg 13/12/2026: Weber Marc, Médico, autorización ZH", "MedReg 2026-12-13: Weber Marc, Enfermero, autorización ZH",
+      "MedReg 2026-11-01: Weber Marc, Médico, autorización ZH", "MedReg 2026-12-20: Weber Marc, Médico, autorización ZH", "MedReg 2026-02-31: Weber Marc, Médico, autorización ZH",
+    ]) expect(() => checkMedregNote(bad, now), bad).toThrow(/formato fijo/);
+  });
+
+  it("la comprobación caduca al año (aplicación y base)", async () => {
+    const c = await makeClinic();
+    const old = new Date(Date.now() - 366 * 86400_000);
+    await db.user.update({ where: { id: c.users.DOCTOR.id }, data: { glnVerifiedAt: old } });
+    const u = await db.user.findUniqueOrThrow({ where: { id: c.users.DOCTOR.id } });
+    expect(physicianFlag(u)).toBe(false);
+    expect((await db.$queryRaw<{ ok: boolean }[]>`SELECT public.is_physician(${u.id}) AS ok`)[0].ok).toBe(false);
+    await db.user.update({ where: { id: u.id }, data: { glnVerifiedAt: new Date(Date.now() - 364 * 86400_000) } });
+    expect((await db.$queryRaw<{ ok: boolean }[]>`SELECT public.is_physician(${u.id}) AS ok`)[0].ok).toBe(true);
   });
 });
 
