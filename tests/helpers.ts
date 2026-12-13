@@ -29,7 +29,7 @@ export async function makeClinic() {
   }
   const room = await db.room.create({ data: { clinicId: clinic.id, name: "Sala 1" } });
   const botox = await db.service.create({
-    data: { clinicId: clinic.id, name: "Toxina botulínica 3 zonas", durationMin: 30, priceRappen: 45000, vatRateBp: 810, requiresDoctor: true },
+    data: { clinicId: clinic.id, name: "Toxina botulínica 3 zonas", durationMin: 30, priceRappen: 45000, vatRateBp: 810, requiresDoctor: true, vatRule: "AESTHETIC" },
   });
   const facial = await db.service.create({
     data: { clinicId: clinic.id, name: "Limpieza facial", durationMin: 60, priceRappen: 15000, vatRateBp: 810 },

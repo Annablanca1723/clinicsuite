@@ -16,6 +16,8 @@ export {
   createInvoice,
   addLine,
   removeLine,
+  listProviders,
+  setInvoiceService,
   issueInvoice,
   registerPayment,
   cancelInvoice,

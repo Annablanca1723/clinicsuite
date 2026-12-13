@@ -1,11 +1,11 @@
 import Link from "next/link";
 import type { PaymentMethod } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
-import { addLine, cancelInvoice, getInvoice, issueInvoice, registerPayment, removeLine } from "@/modules/billing";
+import { addLine, cancelInvoice, getInvoice, issueInvoice, listProviders, registerPayment, removeLine, setInvoiceService } from "@/modules/billing";
 import { can } from "@/lib/rbac";
 import { run, str, optStr } from "@/lib/actions";
 import { chf, parseChf, vatLabel } from "@/lib/money";
-import { fDate, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
+import { fDate, isoDay, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { PrintButton } from "@/components/print-button";
 import { PrintedInvoice, type Creditor, type Debtor } from "./printed-invoice";
@@ -22,6 +22,12 @@ async function add(form: FormData) {
       unitPriceRappen: parseChf(str(form, "price")), vatRateBp: Number(str(form, "vat")), tardocCode: optStr(form, "tardocCode"),
     }),
   );
+}
+async function service(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  const id = str(form, "id");
+  await run(back(id), () => setInvoiceService(ctx, id, { serviceDate: str(form, "serviceDate"), providerId: optStr(form, "providerId") }));
 }
 async function remove(form: FormData) {
   "use server";
@@ -50,6 +56,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const inv = await getInvoice(ctx, id);
   const edit = can(ctx, "billing.edit");
+  const providers = edit && inv.status === "DRAFT" && !inv.appointmentId ? await listProviders(ctx) : [];
   const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
   const due = inv.totalRappen - paid;
   // Emitida: se muestra lo copiado al emitir (inmutable). Borrador: lo que hay ahora en la ficha.
@@ -88,7 +95,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <div className="font-medium">{inv.patient.firstName} {inv.patient.lastName}</div>
           <div className="text-stone-600">{shownAddress || <span className="text-amber-700">Sin dirección (obligatoria en facturas de más de 400 CHF)</span>}</div>
           {inv.billingType === "TARDOC" && <div className="text-stone-600">Caja: {inv.status === "DRAFT" ? (inv.patient.insurer ?? "falta") : inv.billedInsurer}</div>}
-          {inv.appointment && <div className="text-stone-500">Tratamiento del {fDate(inv.appointment.startsAt)} con {inv.appointment.practitioner.name}</div>}
+          <div className="text-stone-500" data-testid="service-line">
+            Tratamiento del {inv.serviceDate ? fDate(inv.serviceDate) : <span className="text-amber-700">sin fecha (al emitir se pondrá la de hoy)</span>}
+            {inv.provider ? <> · lo hizo {inv.provider.name}</> : <> · <span className="text-amber-700">sin profesional indicado</span></>}
+          </div>
         </div>
         <table className="table">
           <thead><tr><th>Concepto</th><th>Cant.</th><th>Precio</th><th>IVA</th><th className="text-right">Importe</th>{inv.status === "DRAFT" && edit && <th className="no-print" />}</tr></thead>
@@ -125,7 +135,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <style>{"@media print { @page { size: A4; margin: 0; } }"}</style>
           <PrintedInvoice
             number={inv.number} issuedAt={inv.issuedAt} dueAt={inv.dueAt} reference={inv.paymentReference}
-            creditor={creditor} debtor={debtor} treatmentDate={inv.appointment?.startsAt ?? null}
+            creditor={creditor} debtor={debtor} serviceDate={inv.serviceDate ?? inv.issuedAt} cancelled={inv.status === "CANCELLED"}
             lines={inv.lines.map((l) => ({ ...l, quantity: l.quantity.toString() }))}
             subtotalRappen={inv.subtotalRappen} vatBreakdown={inv.totals.vatBreakdown} totalRappen={inv.totalRappen}
             payableRappen={inv.status === "ISSUED" && due > 0 ? due : null}
@@ -135,6 +145,23 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
 
       {edit && inv.status === "DRAFT" && (
         <div className="no-print space-y-4">
+          {!inv.appointmentId && (
+            <form action={service} className="card grid gap-2 md:grid-cols-6" data-testid="service-form">
+              <h2 className="h2 md:col-span-6">Tratamiento</h2>
+              <input type="hidden" name="id" value={id} />
+              <label className="text-sm md:col-span-2">Fecha del tratamiento
+                <input type="date" name="serviceDate" className="input" defaultValue={inv.serviceDate ? inv.serviceDate.toISOString().slice(0, 10) : isoDay(new Date())} max={isoDay(new Date())} required />
+              </label>
+              <label className="text-sm md:col-span-3">Lo hizo
+                <select name="providerId" className="input" defaultValue={inv.providerId ?? ""}>
+                  <option value="">(solo venta de productos: sin profesional)</option>
+                  {providers.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </select>
+              </label>
+              <button className="btn self-end">Guardar</button>
+              <p className="text-xs text-stone-500 md:col-span-6">Un tratamiento estético solo va sin IVA si lo hace el médico en persona; si lo hace enfermería o una esteticista lleva el 8,1 %.</p>
+            </form>
+          )}
           <form action={add} className="card grid gap-2 md:grid-cols-6">
             <h2 className="h2 md:col-span-6">Añadir línea</h2>
             <input type="hidden" name="id" value={id} />
@@ -142,7 +169,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <input name="quantity" placeholder="Cant." defaultValue="1" className="input" />
             <input name="price" placeholder="Precio CHF" className="input" required />
             <select name="vat" className="input" defaultValue={inv.billingType === "TARDOC" ? "0" : "810"}>
-              <option value="810">IVA 8,1 %</option><option value="260">IVA 2,6 %</option><option value="0">Exento (acto médico)</option>
+              <option value="810">IVA 8,1 %</option><option value="260">IVA 2,6 %</option><option value="0">Sin IVA (tratamiento médico)</option>
             </select>
             {inv.billingType === "TARDOC" && <input name="tardocCode" placeholder="Código TARDOC" className="input md:col-span-2" />}
             <button className="btn md:col-span-6">Añadir</button>

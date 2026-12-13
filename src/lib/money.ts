@@ -53,4 +53,4 @@ export function parseChf(input: string): number {
   return Math.round(Number(s.replace(",", ".")) * 100);
 }
 
-export const vatLabel = (bp: number) => (bp === 0 ? "exento" : `${(bp / 100).toLocaleString("es-CH")} %`);
+export const vatLabel = (bp: number) => (bp === 0 ? "sin IVA" : `${(bp / 100).toLocaleString("es-CH")} %`);

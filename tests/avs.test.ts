@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { createPatient, getPatient, updatePatient } from "@/modules/patients";
-import { addLine, createInvoice, exportBilling, getInvoice, issueInvoice } from "@/modules/billing";
+import { addLine, createInvoice, exportBilling, getInvoice, issueInvoice, setInvoiceService } from "@/modules/billing";
 import { makeClinic } from "./helpers";
 
 describe("AVS solo para facturar al seguro básico (art. 153c LAVS)", () => {
@@ -38,7 +38,9 @@ describe("AVS solo para facturar al seguro básico (art. 153c LAVS)", () => {
     await addLine(c.ctx.RECEPTION, inv.id, { description: "Consulta", quantity: 1, unitPriceRappen: 9000, vatRateBp: 0, tardocCode: "AA.00.0010" });
     // El borrador no lleva copia; la emisión sí, y cifrada.
     await expect(db.invoice.update({ where: { id: inv.id }, data: { status: "ISSUED" } })).rejects.toThrow(/copia de caja y AVS/);
-    await db.user.update({ where: { id: c.users.RECEPTION.id }, data: { gln: "7601000000009" } }); // emite sin cita: GLN de quien emite
+    // Sin cita: consta quien hizo el tratamiento (con su GLN), nunca quien emite.
+    await expect(issueInvoice(c.ctx.RECEPTION, inv.id)).rejects.toThrow(/profesional/);
+    await setInvoiceService(c.ctx.RECEPTION, inv.id, { serviceDate: "2026-12-01", providerId: c.users.DOCTOR.id });
     await issueInvoice(c.ctx.RECEPTION, inv.id);
     const raw = await db.invoice.findUniqueOrThrow({ where: { id: inv.id } });
     expect(raw.billedAhvNumber).toMatch(/^v1:/);

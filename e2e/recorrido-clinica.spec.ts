@@ -260,6 +260,9 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await expect(page.getByTestId("qr-code").locator("svg").first()).toBeVisible();
   await expect(page.getByTestId("qr-receipt")).toContainText("Empfangsschein");
   await expect(page.getByTestId("qr-receipt")).toContainText("CH44 3199 9123 0008 8901 2");
+  // Fecha de la prestación y quien hizo el tratamiento (la esteticista de la cita, no recepción).
+  await expect(page.getByTestId("service-date")).toContainText("Leistungsdatum");
+  await expect(page.locator(".print-only")).toContainText("Leistungserbringer: Nina Rossi");
   if (process.env.INVOICE_PDF) await page.pdf({ path: process.env.INVOICE_PDF, format: "A4", printBackground: true, preferCSSPageSize: true });
   await page.emulateMedia({ media: "screen" });
   await page.selectOption("select[name=method]", "TWINT");

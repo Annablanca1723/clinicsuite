@@ -144,10 +144,12 @@ export async function completeAppointment(ctx: Ctx, id: string) {
       appointmentId: a.id,
       patientId: a.patientId,
       practitionerId: a.practitionerId,
+      startsAt: a.startsAt,
       service: {
         name: a.service.name,
         priceRappen: a.service.priceRappen,
         vatRateBp: a.service.vatRateBp,
+        vatRule: a.service.vatRule,
         billingType: a.service.billingType,
         tardocCode: a.service.tardocCode,
       },

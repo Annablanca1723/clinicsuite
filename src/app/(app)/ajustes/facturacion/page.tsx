@@ -44,7 +44,7 @@ export default async function BillingSettings({ searchParams }: { searchParams: 
         <F label="País" name="country" v={c.country} hint="CH o LI" />
         <F label="Plazo de pago (días)" name="paymentTermDays" v={c.paymentTermDays} hint="Vencimiento = fecha de emisión + plazo" />
         <div className="md:col-span-2"><F label="IBAN o QR-IBAN" name="iban" v={c.iban ? formatIban(c.iban) : ""} hint="Cuenta suiza (CH) o de Liechtenstein (LI). Con QR-IBAN la factura lleva referencia QR; con IBAN normal, referencia ISO 11649 (RF)." /></div>
-        <div className="md:col-span-2"><F label="Nº de IVA" name="vatNumber" v={c.vatNumber} required={false} hint="CHE-123.456.789 MWST. Obligatorio para cobrar IVA; los actos médicos están exentos." /></div>
+        <div className="md:col-span-2"><F label="Nº de IVA" name="vatNumber" v={c.vatNumber} required={false} hint="CHE-123.456.789 MWST. Obligatorio para cobrar IVA. Sin IVA: tratamientos curativos y los estéticos que hace el médico en persona; lo que hace enfermería o una esteticista lleva el 8,1 %." /></div>
         <button className="btn md:col-span-2">Guardar</button>
       </form>
     </div>

@@ -86,6 +86,7 @@ model User {
   notes                ClinicalNote[]
   injections           InjectionRecord[] @relation("InjectionPractitioner")
   supervisedInjections InjectionRecord[] @relation("InjectionSupervisor")
+  providedInvoices     Invoice[]         @relation("InvoiceProvider")
   informedConsents     Consent[]         @relation("ConsentInformedBy")
 }
 
@@ -250,18 +251,27 @@ enum BillingType {
 }
 
 model Service {
-  id             String        @id @default(cuid())
+  id             String         @id @default(cuid())
   clinicId       String
-  clinic         Clinic        @relation(fields: [clinicId], references: [id])
+  clinic         Clinic         @relation(fields: [clinicId], references: [id])
   name           String
   durationMin    Int
   priceRappen    Int
-  vatRateBp      Int           @default(810) // puntos básicos: 810 = 8,1 %; 0 = exento (acto médico)
-  billingType    BillingType   @default(PRIVATE)
+  vatRateBp      Int            @default(810) // puntos básicos: 810 = 8,1 %; 0 = exento (acto médico)
+  billingType    BillingType    @default(PRIVATE)
   tardocCode     String?
-  requiresDoctor Boolean       @default(false)
-  active         Boolean       @default(true)
+  requiresDoctor Boolean        @default(false)
+  /// Cómo se decide el IVA del servicio. FIXED: el tipo de vatRateBp. AESTHETIC: tratamiento solo estético,
+  /// excluido del IVA si lo hace personalmente un médico (art. 21 al. 2 núm. 3 LIVA, art. 34 al. 3 a OIVA),
+  /// 8,1 % si lo hace enfermería o una esteticista (también con supervisión médica, salvo que la fiduciaria diga otra cosa).
+  vatRule        ServiceVatRule @default(FIXED)
+  active         Boolean        @default(true)
   appointments   Appointment[]
+}
+
+enum ServiceVatRule {
+  FIXED
+  AESTHETIC
 }
 
 enum AppointmentStatus {
@@ -477,6 +487,11 @@ model Invoice {
   paymentReference      String?
   creditorSnapshot      Json?
   debtorSnapshot        Json?
+  /// Fecha de la prestación (art. 26 al. 2 d LIVA): la de la cita o la que se indica en el borrador. Inmutable al emitir.
+  serviceDate           DateTime?     @db.Date
+  /// Profesional que hizo el tratamiento (no quien emite). Decide el IVA de los tratamientos estéticos.
+  providerId            String?
+  provider              User?         @relation("InvoiceProvider", fields: [providerId], references: [id], onDelete: Restrict)
   createdAt             DateTime      @default(now())
 
   lines    InvoiceLine[]

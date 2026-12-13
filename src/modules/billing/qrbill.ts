@@ -48,9 +48,9 @@ export function referenceFor(iban: string, invoiceNumber: string): QrBillData["r
   return isQrIban(iban) ? { type: "QRR", value: qrReference(invoiceNumber) } : { type: "SCOR", value: scorReference(invoiceNumber) };
 }
 
-/** Caracteres admitidos (latín básico + suplemento latino + algunos extendidos); el resto se sustituye. */
+/** Juego de caracteres de la IG v2.3, apartado 4.1.1: latín básico, Latin-1, Latin Extended-A, Ș ș Ț ț y €; el resto se sustituye. */
 function clean(s: string | null | undefined, max: number): string {
-  return (s ?? "").replace(/[\r\n]+/g, " ").replace(/[^ -~ -ÿŒœŠšŸŽž€]/g, ".").trim().slice(0, max);
+  return (s ?? "").replace(/[\r\n]+/g, " ").normalize("NFC").replace(/[^\u0020-\u007E\u00A0-\u017F\u0218-\u021B\u20AC]/gu, ".").trim().slice(0, max);
 }
 
 function address(a: QrAddress | null): string[] {

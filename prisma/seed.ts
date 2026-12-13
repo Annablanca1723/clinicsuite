@@ -40,10 +40,11 @@ async function main() {
 
   const svc = (name: string, durationMin: number, chf: number, extra: object = {}) =>
     db.service.create({ data: { clinicId: clinic.id, name, durationMin, priceRappen: chf * 100, ...extra } });
-  const botox = await svc("Toxina botulínica (3 zonas)", 30, 450, { requiresDoctor: true });
-  const filler = await svc("Ácido hialurónico labios (1 ml)", 45, 550, { requiresDoctor: true });
+  // IVA de los tratamientos estéticos: sin IVA si los hace el médico en persona, 8,1 % si no (src/lib/vat.ts).
+  const botox = await svc("Toxina botulínica (3 zonas)", 30, 450, { requiresDoctor: true, vatRule: "AESTHETIC" });
+  const filler = await svc("Ácido hialurónico labios (1 ml)", 45, 550, { requiresDoctor: true, vatRule: "AESTHETIC" });
   const facial = await svc("HydraFacial", 60, 220);
-  await svc("Depilación láser piernas", 60, 290);
+  await svc("Depilación láser piernas", 60, 290, { vatRule: "AESTHETIC" });
   const consult = await svc("Consulta dermatológica (seguro básico)", 20, 90, {
     requiresDoctor: true, vatRateBp: 0, billingType: "TARDOC", tardocCode: "AA.00.0010",
   });
