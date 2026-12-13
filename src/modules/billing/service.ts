@@ -10,7 +10,7 @@ import type { Ctx } from "@/lib/context";
 import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
 import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
-import { serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP } from "@/lib/vat";
+import { isHealthProfessional, serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP, ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL } from "@/lib/vat";
 import { nextIsoDay, parseIsoDay, zurichDayStart } from "@/lib/format";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
@@ -263,11 +263,18 @@ export async function addLine(
   if (!Number.isInteger(line.unitPriceRappen) || line.unitPriceRappen < 0) throw new BusinessError("Precio no válido");
   if (!(SWISS_VAT_RATES_BP as readonly number[]).includes(line.vatRateBp)) throw new BusinessError("Tipo de IVA no válido en Suiza");
   // Un centro no inscrito en el IVA no puede cobrar IVA: la línea va sin IVA (la base lo comprueba también).
-  if (!(await clinicVatRegistered(ctx.clinicId))) line = { ...line, vatRateBp: 0 };
+  const vatRegistered = await clinicVatRegistered(ctx.clinicId);
+  if (!vatRegistered) line = { ...line, vatRateBp: 0 };
   const net = lineNet(line);
   if (line.unitPriceRappen > MAX_LINE_RAPPEN || net > MAX_LINE_RAPPEN) throw new BusinessError("Importe demasiado alto para una línea (máximo 500 000 CHF)");
   await db.$transaction(async (tx) => {
     await lockDraft(tx, ctx, invoiceId);
+    // Aviso temprano (la regla de verdad se aplica al emitir, también en la base): línea sin IVA en un centro
+    // inscrito, con el tratamiento ya asignado a alguien que no es profesional sanitario.
+    if (vatRegistered && line.vatRateBp === 0) {
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { billingType: true, provider: { select: { role: true, gln: true } } } });
+      if (inv.billingType === "PRIVATE" && inv.provider && !isHealthProfessional(inv.provider)) throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
+    }
     await tx.invoiceLine.create({ data: { ...line, invoiceId, lineTotalRappen: net } });
     await recompute(tx, invoiceId);
   });
@@ -349,6 +356,10 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     // Factura válida (art. 26 LIVA y QR-factura): quién factura, a quién, IVA, fecha, vencimiento y referencia.
     if (full.lines.some((l) => l.vatRateBp > 0) && !(issuer.vatRegistered && issuer.vatNumber)) {
       throw new BusinessError("Este centro no está inscrito en el IVA y la factura tiene líneas con IVA: quítalas y vuelve a añadirlas (irán sin IVA), o pon el nº de IVA en Ajustes › Facturación");
+    }
+    // IVA 0 % solo en asistencia sanitaria (médico o enfermería). La base lo comprueba también al emitir.
+    if (full.billingType === "PRIVATE" && issuer.vatRegistered && full.lines.some((l) => l.vatRateBp === 0) && !isHealthProfessional(provider)) {
+      throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
     }
     const totals = invoiceTotals(full.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
     if (totals.total <= 0) throw new BusinessError("Una factura de 0 CHF no se emite: quita la factura o añade el importe");
