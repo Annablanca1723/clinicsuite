@@ -6,6 +6,7 @@ export {
   getPatient,
   createPatient,
   updatePatient,
+  STALE_PATIENT,
   addAnamnesis,
   listAnamneses,
   assertPatient,

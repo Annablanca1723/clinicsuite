@@ -15,7 +15,7 @@ async function save(form: FormData) {
       town: str(form, "town"), country: str(form, "country"), iban: str(form, "iban"),
       vatRegistered: str(form, "vatRegistered") === "yes", vatNumber: optStr(form, "vatNumber"),
       paymentTermDays: str(form, "paymentTermDays"),
-    }),
+    }, Number(str(form, "version"))),
   );
 }
 
@@ -38,6 +38,7 @@ export default async function BillingSettings({ searchParams }: { searchParams: 
       <h1 className="text-xl font-semibold">Datos de facturación</h1>
       <p className="text-sm text-stone-600">Aparecen en cada factura y en su QR-factura. Las facturas ya emitidas no cambian: guardan una copia de estos datos.</p>
       <form action={save} className="card grid gap-3 md:grid-cols-2">
+        <input type="hidden" name="version" value={c.version} />
         <div className="md:col-span-2"><F label={`Nombre ${medical ? "de la clínica" : "del centro"} (como en el registro mercantil)`} name="name" v={c.name} /></div>
         <F label="Calle" name="street" v={c.street} />
         <F label="Número" name="houseNumber" v={c.houseNumber} required={false} />

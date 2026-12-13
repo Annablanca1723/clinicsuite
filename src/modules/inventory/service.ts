@@ -88,7 +88,9 @@ export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: 
   const d = new Prisma.Decimal(delta);
   if (lot.quantity.plus(d).isNegative()) throw new BusinessError("El ajuste dejaría el lote en negativo");
   await db.$transaction(async (tx) => {
-    await tx.lot.update({ where: { id: lotId }, data: { quantity: { increment: d } } });
+    // Atómico: con dos ajustes a la vez, el que dejaría el lote en negativo no entra.
+    const { count } = await tx.lot.updateMany({ where: { id: lotId, ...(d.isNegative() && { quantity: { gte: d.negated() } }) }, data: { quantity: { increment: d } } });
+    if (count === 0) throw new BusinessError("El ajuste dejaría el lote en negativo");
     await tx.stockMovement.create({ data: { lotId, type: "ADJUSTMENT", quantity: d, reason: encryptOpt(reason.trim()), userId: ctx.userId } });
     // El motivo es texto libre (puede nombrar a una paciente): va cifrado en el movimiento, no en el registro.
     await audit(ctx, "stock.adjust", "Lot", lotId, { delta, hasReason: true }, tx);

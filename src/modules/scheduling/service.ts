@@ -8,6 +8,7 @@ import { publish } from "@/lib/events";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
+import { violatedConstraint } from "@/lib/db-errors";
 
 export const appointmentInput = z.object({
   patientId: z.string().min(1),
@@ -19,6 +20,13 @@ export const appointmentInput = z.object({
 });
 
 const ACTIVE: AppointmentStatus[] = ["BOOKED", "CONFIRMED", "ARRIVED", "DONE"];
+
+/** Restricciones EXCLUDE de la agenda (migración «concurrencia») y su mensaje. */
+const OVERLAP_MESSAGES: Record<string, string> = {
+  Appointment_no_overlap_practitioner: "El profesional ya tiene una cita a esa hora",
+  Appointment_no_overlap_room: "La sala está ocupada a esa hora",
+  Appointment_no_overlap_patient: "Esta persona ya tiene otra cita a esa hora",
+};
 
 export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
   assertCan(ctx, "agenda.view");
@@ -93,26 +101,45 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
 
   const startsAt = d.startsAt;
   const endsAt = new Date(startsAt.getTime() + service.durationMin * 60_000);
-  const clash = await db.appointment.findFirst({
-    where: {
-      clinicId: ctx.clinicId,
-      status: { in: ACTIVE },
-      startsAt: { lt: endsAt },
-      endsAt: { gt: startsAt },
-      OR: [{ practitionerId: d.practitionerId }, ...(d.roomId ? [{ roomId: d.roomId }] : [])],
-    },
-  });
-  if (clash) {
-    throw new BusinessError(
-      clash.practitionerId === d.practitionerId ? "El profesional ya tiene una cita a esa hora" : "La sala está ocupada a esa hora",
-    );
+  // Las reservas de una misma clínica se hacen de una en una (cerrojo de transacción por clínica): así el
+  // aviso sale con el motivo exacto y dos reservas a la vez no se bloquean entre sí (sin el cerrojo,
+  // las reglas de profesional y de sala se comprueban en distinto orden y PostgreSQL aborta una por
+  // «deadlock»). Quien decide en última instancia es la base de datos (EXCLUDE), también fuera de aquí.
+  let a;
+  try {
+    a = await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"agenda:" + ctx.clinicId}, 0))`;
+      const clash = await tx.appointment.findFirst({
+        where: {
+          clinicId: ctx.clinicId,
+          status: { in: ACTIVE },
+          startsAt: { lt: endsAt },
+          endsAt: { gt: startsAt },
+          OR: [{ practitionerId: d.practitionerId }, { patientId: d.patientId }, ...(d.roomId ? [{ roomId: d.roomId }] : [])],
+        },
+      });
+      if (clash) {
+        throw new BusinessError(
+          clash.practitionerId === d.practitionerId ? OVERLAP_MESSAGES.Appointment_no_overlap_practitioner
+            : clash.patientId === d.patientId ? OVERLAP_MESSAGES.Appointment_no_overlap_patient
+            : OVERLAP_MESSAGES.Appointment_no_overlap_room,
+        );
+      }
+      return tx.appointment.create({
+        data: { ...d, notes: encryptOpt(d.notes?.trim() || null), roomId: d.roomId || null, clinicId: ctx.clinicId, startsAt, endsAt },
+      });
+    });
+  } catch (e) {
+    throw overlapError(e);
   }
-
-  const a = await db.appointment.create({
-    data: { ...d, notes: encryptOpt(d.notes?.trim() || null), roomId: d.roomId || null, clinicId: ctx.clinicId, startsAt, endsAt },
-  });
   await audit(ctx, "appointment.create", "Appointment", a.id);
   return a;
+}
+
+/** Traduce una regla de la agenda incumplida (EXCLUDE) a su aviso; cualquier otro error sigue igual. */
+function overlapError(e: unknown): unknown {
+  const msg = OVERLAP_MESSAGES[violatedConstraint(e) ?? ""];
+  return msg ? new BusinessError(msg) : e;
 }
 
 export async function setAppointmentStatus(ctx: Ctx, id: string, status: AppointmentStatus) {
@@ -121,9 +148,14 @@ export async function setAppointmentStatus(ctx: Ctx, id: string, status: Appoint
   const a = await db.appointment.findFirst({ where: { id, clinicId: ctx.clinicId } });
   if (!a) throw new NotFoundError("Cita");
   if (a.status === "DONE") throw new BusinessError("Una cita cerrada no se puede reabrir");
-  const updated = await db.appointment.update({ where: { id }, data: { status } });
+  // Solo si sigue en el estado que se leyó: si otra persona la cambió a la vez, no se pisa.
+  // Reactivar una cita anulada puede chocar con otra que ya ocupa el hueco: lo dice la base y se avisa.
+  const { count } = await db.appointment
+    .updateMany({ where: { id, clinicId: ctx.clinicId, status: a.status }, data: { status } })
+    .catch((e) => { throw overlapError(e); });
+  if (count === 0) throw new BusinessError("Otra persona ha cambiado esta cita a la vez: revisa la agenda");
   await audit(ctx, "appointment.status", "Appointment", id, { from: a.status, to: status });
-  return updated;
+  return db.appointment.findUniqueOrThrow({ where: { id } });
 }
 
 /**
@@ -139,7 +171,13 @@ export async function completeAppointment(ctx: Ctx, id: string) {
   if (a.status === "DONE") return a;
 
   return db.$transaction(async (tx) => {
-    const done = await tx.appointment.update({ where: { id }, data: { status: "DONE" } });
+    // Solo una persona la cierra: la segunda (a la vez) ve que ya está cerrada y no publica nada.
+    const { count } = await tx.appointment.updateMany({ where: { id, status: { in: ["BOOKED", "CONFIRMED", "ARRIVED"] } }, data: { status: "DONE" } });
+    const done = await tx.appointment.findUniqueOrThrow({ where: { id } });
+    if (count === 0) {
+      if (done.status === "DONE") return done;
+      throw new BusinessError("La cita está anulada");
+    }
     await publish(tx, ctx, "appointment.completed", {
       appointmentId: a.id,
       patientId: a.patientId,

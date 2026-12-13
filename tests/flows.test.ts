@@ -62,9 +62,16 @@ describe("agenda", () => {
         patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: c.services.botox.id, startsAt: at(10, 15),
       }),
     ).rejects.toThrow(/ya tiene una cita/);
+    // La misma persona no puede estar en dos citas a la vez; otra persona en la misma sala tampoco.
     await expect(
       createAppointment(c.ctx.RECEPTION, {
-        patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, roomId: c.room.id, startsAt: at(10, 15),
+        patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, startsAt: at(10, 15),
+      }),
+    ).rejects.toThrow(/Esta persona ya tiene otra cita/);
+    const other = await createPatient(c.ctx.RECEPTION, { firstName: "Nora", lastName: "Graf" });
+    await expect(
+      createAppointment(c.ctx.RECEPTION, {
+        patientId: other.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, roomId: c.room.id, startsAt: at(10, 15),
       }),
     ).rejects.toThrow(/sala está ocupada/);
     await expect(

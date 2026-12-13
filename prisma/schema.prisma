@@ -32,6 +32,8 @@ enum Role {
 model Clinic {
   id                    String   @id @default(cuid())
   name                  String
+  /// Bloqueo optimista de los ajustes: sube en cada cambio (trigger bump_version).
+  version               Int      @default(0)
   canton                String   @default("ZH")
   edition               Edition  @default(MEDICAL)
   vatNumber             String? // CHE-xxx.xxx.xxx MWST (con dígito de control)
@@ -155,6 +157,8 @@ model Patient {
   marketingConsent Boolean   @default(false)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
+  /// Bloqueo optimista: sube en cada cambio (trigger bump_version); guardar exige la versión que se leyó.
+  version          Int       @default(0)
 
   anamneses    Anamnesis[]
   appointments Appointment[]
@@ -303,6 +307,8 @@ model Appointment {
   status         AppointmentStatus @default(BOOKED)
   notes          String? // enc (puede contener datos de salud)
   createdAt      DateTime          @default(now())
+  /// Bloqueo optimista: sube en cada cambio (trigger bump_version).
+  version        Int               @default(0)
 
   injections    InjectionRecord[]
   clinicalNotes ClinicalNote[]
