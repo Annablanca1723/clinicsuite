@@ -2,6 +2,7 @@
 // nadie de dirección que pueda hacerlo desde la aplicación. Solo se usa desde scripts/alta-direccion.ts,
 // con acceso al servidor, y siempre deja constancia en el registro de accesos con el nombre del operador.
 import { z } from "zod";
+import { GLN_INVALID, isValidGln } from "./gs1";
 import { db } from "./db";
 import { hashPassword, newActivation } from "./auth";
 import { readableCode } from "./codes";
@@ -18,7 +19,7 @@ const bootstrapInput = z.object({
   // Obligatoria y sin valor por defecto: una clínica médica dada de alta como estética no podría guardar su historia.
   edition: z.enum(["medica", "estetica"], { message: "Edición: medica o estetica" }),
   // Solo si quien dirige es médico (médico-director): con GLN ve historias e inyecta; sin GLN, no (secreto médico).
-  gln: z.string().trim().regex(/^\d{13}$/, "El GLN tiene 13 dígitos").optional().or(z.literal("").transform(() => undefined)),
+  gln: z.string().trim().regex(/^\d{13}$/, "El GLN tiene 13 dígitos").refine(isValidGln, GLN_INVALID).optional().or(z.literal("").transform(() => undefined)),
 });
 
 /** Contraseña inicial aleatoria y legible (≈80 bits), válida 72 h. */

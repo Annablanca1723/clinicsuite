@@ -270,6 +270,8 @@ export async function addLine(
   // La cantidad se guarda con 2 decimales: con más, la línea impresa no cuadraría con su importe.
   if (Math.abs(line.quantity * 100 - Math.round(line.quantity * 100)) > 1e-9) throw new BusinessError("La cantidad admite como mucho 2 decimales");
   if (!Number.isInteger(line.unitPriceRappen) || line.unitPriceRappen < 0) throw new BusinessError("Precio no válido");
+  // Ronda de 117 pruebas, 68: una línea de 0 CHF casi siempre es un precio olvidado.
+  if (line.unitPriceRappen === 0) throw new BusinessError("Falta el precio: una línea de 0 CHF no se factura (si es un regalo, no hace falta ponerlo en la factura)");
   if (!(SWISS_VAT_RATES_BP as readonly number[]).includes(line.vatRateBp)) throw new BusinessError("Tipo de IVA no válido en Suiza");
   // Un centro no inscrito en el IVA no puede cobrar IVA: la línea va sin IVA (la base lo comprueba también).
   const vatRegistered = await clinicVatRegistered(ctx.clinicId);

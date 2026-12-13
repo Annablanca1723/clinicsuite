@@ -21,7 +21,7 @@ export async function makeClinic() {
     const u = await db.user.create({
       data: {
         clinicId: clinic.id, role, name: role, email: `${role.toLowerCase()}-${tag}@test.ch`,
-        passwordHash: "x", gln: role === "DOCTOR" ? "7601000000000" : null,
+        passwordHash: "x", gln: role === "DOCTOR" ? "7601000000002" : null,
       },
     });
     users[role] = u;

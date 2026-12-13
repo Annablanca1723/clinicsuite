@@ -205,6 +205,10 @@ export async function recordInjection(
   const supervisingDoctorId = isPhysician(ctx) ? null : input.supervisingDoctorId ?? null;
   if (!isPhysician(ctx)) await assertActiveDoctor(ctx, supervisingDoctorId, "el médico responsable de la inyección");
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
+  // Límite técnico del dato (columna de 10 cifras con 2 decimales), no un límite de dosis: la dosis es decisión
+  // del médico y la aplicación no la interpreta (MedDO). Sin esto, «1e9» acababa en «Error inesperado».
+  if (!Number.isFinite(input.quantity) || input.quantity >= 1e6) throw new BusinessError("Cantidad no válida: revisa la cifra (unidades o ml)");
+  if (Math.abs(input.quantity * 100 - Math.round(input.quantity * 100)) > 1e-9) throw new BusinessError("La cantidad admite como mucho 2 decimales");
   if (!input.zone.trim()) throw new BusinessError("Indica la zona");
   if (input.appointmentId) await assertAppointment(ctx, input.appointmentId, input.patientId);
   const qty = new Prisma.Decimal(input.quantity);
