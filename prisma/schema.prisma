@@ -35,6 +35,9 @@ model Clinic {
   canton                String   @default("ZH")
   edition               Edition  @default(MEDICAL)
   vatNumber             String? // CHE-xxx.xxx.xxx MWST (con dígito de control)
+  /// Inscrita en el IVA. false = no sujeta (p. ej. menos de 100 000 CHF al año, art. 10 LIVA): todo se factura
+  /// sin IVA y sin nº de IVA. true exige nº de IVA (CHECK Clinic_vat_registration). Se elige en Ajustes › Facturación.
+  vatRegistered         Boolean  @default(false)
   /// Datos de facturación (QR-factura: dirección estructurada, IBAN o QR-IBAN suizo).
   street                String?
   houseNumber           String?

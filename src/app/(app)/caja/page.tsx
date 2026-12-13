@@ -34,7 +34,7 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
             ))}
           </div>
           <table className="table">
-            <thead><tr><th>Nº</th><th>Fecha</th><th>Paciente</th><th>Tipo</th><th>Total</th><th>Estado</th></tr></thead>
+            <thead><tr><th>Nº</th><th>Fecha</th><th>{EDITION_INFO[ctx.edition].client}</th><th>Tipo</th><th>Total</th><th>Estado</th></tr></thead>
             <tbody>
               {invoices.map((i) => (
                 <tr key={i.id}>

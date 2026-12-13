@@ -288,4 +288,25 @@ test("edición estética: sin nada médico en pantalla", async ({ page }) => {
   // Una pantalla médica, pedida directamente, no se abre.
   await page.goto(page.url() + "/fotos-retiradas");
   await expect(page).toHaveURL(/denegado=1/);
+
+  // Ningún texto de clínica en las demás pantallas (2ª ronda S14).
+  const MEDICAL_WORDS = /paciente|clínica|toxina|rellenos|tratamiento médico|médic|enfermería/i;
+  for (const url of ["/", "/agenda", "/caja", "/stock", "/ajustes/facturacion", "/ajustes/usuarios"]) {
+    await page.goto(url);
+    await expect(page.locator("main"), url).not.toContainText(MEDICAL_WORDS);
+  }
+
+  // Un centro no sujeto a IVA factura sin bloquearse y sin marcar nada como médico (2ª ronda N1).
+  await page.goto("/ajustes/facturacion");
+  await expect(page.getByTestId("vat-registration").locator("input[value=no]")).toBeChecked();
+  await page.goto("/caja");
+  await page.selectOption("select[name=patientId]", { label: "Steiner, Julia" });
+  await Promise.all([page.waitForURL(/\/caja\/c/), page.click("button:has-text('Crear borrador')")]);
+  await expect(page.getByTestId("no-vat")).toBeVisible();
+  await page.fill("input[name=description]", "Corte y peinado");
+  await page.fill("input[name=price]", "80");
+  await submit(page, "Añadir");
+  await submit(page, "Emitir factura");
+  await expect(page.locator("text=/Factura \\d{4}-\\d{5}/")).toBeVisible();
+  await expect(page.locator("main")).not.toContainText(MEDICAL_WORDS);
 });

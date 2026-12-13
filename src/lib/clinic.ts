@@ -35,20 +35,28 @@ export const clinicBillingInput = z.object({
   town: z.string().trim().min(1, "Falta la población").max(35),
   country: z.string().trim().toUpperCase().regex(/^(CH|LI)$/, "La clínica tiene que estar en Suiza o Liechtenstein").default("CH"),
   iban: z.string().transform(compactIban).refine(isValidSwissIban, "IBAN no válido: tiene que ser una cuenta suiza o de Liechtenstein (CH o LI)"),
+  /** Inscrita en el IVA: con nº de IVA. No sujeta: sin nº de IVA y todo sin IVA. */
+  vatRegistered: z.boolean(),
   vatNumber: z.string().trim().optional().nullable().transform((v, c) => {
     if (!v) return null;
     const n = normalizeVatNumber(v);
     if (!n) c.addIssue({ code: "custom", message: "Nº de IVA no válido: formato CHE-123.456.789 MWST (o TVA/IVA) con su dígito de control" });
     return n;
   }),
-  paymentTermDays: z.coerce.number().int().min(0).max(120),
+  paymentTermDays: z.coerce.number({ message: "El plazo de pago tiene que ser un número de días" })
+    .int("El plazo de pago tiene que ser un número entero de días")
+    .min(0, "El plazo de pago no puede ser negativo")
+    .max(120, "El plazo de pago es de 120 días como mucho"),
+}).transform((d, c) => {
+  if (d.vatRegistered && !d.vatNumber) c.addIssue({ code: "custom", message: "Si está inscrita en el IVA, escribe el nº de IVA" });
+  return d.vatRegistered ? d : { ...d, vatNumber: null };
 });
 
 export async function getClinicBilling(ctx: Ctx) {
   assertCan(ctx, "settings.edit");
   return db.clinic.findUniqueOrThrow({
     where: { id: ctx.clinicId },
-    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatNumber: true, paymentTermDays: true, canton: true },
+    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatRegistered: true, vatNumber: true, paymentTermDays: true, canton: true },
   });
 }
 
@@ -60,19 +68,25 @@ export async function updateClinicBilling(ctx: Ctx, input: z.input<typeof clinic
   if (!isValidPostalCode(d.postalCode, d.country)) throw new BusinessError("El código postal no es válido");
   await db.clinic.update({ where: { id: ctx.clinicId }, data: d });
   // Sin el IBAN en el registro (solo que cambió).
-  await audit(ctx, "clinic.billing_update", "Clinic", ctx.clinicId, { vatNumber: !!d.vatNumber, paymentTermDays: d.paymentTermDays });
+  await audit(ctx, "clinic.billing_update", "Clinic", ctx.clinicId, { vatRegistered: d.vatRegistered, vatNumber: !!d.vatNumber, paymentTermDays: d.paymentTermDays });
 }
 
 /** Lo que la caja necesita para emitir: datos de quien factura. Lanza si faltan. Sin permiso propio (lo usa la caja). */
 export async function clinicIssuer(ctx: Ctx, tx: Prisma.TransactionClient = db) {
   const c = await tx.clinic.findUniqueOrThrow({
     where: { id: ctx.clinicId },
-    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatNumber: true, paymentTermDays: true, canton: true },
+    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatRegistered: true, vatNumber: true, paymentTermDays: true, canton: true },
   });
   if (!c.street || !c.postalCode || !c.town || !c.iban || !isValidSwissIban(c.iban)) {
     throw new BusinessError("Faltan los datos de facturación de la clínica (dirección e IBAN): dirección los completa en Ajustes › Facturación");
   }
   return { ...c, street: c.street, postalCode: c.postalCode, town: c.town, iban: compactIban(c.iban) };
+}
+
+/** ¿Está inscrita en el IVA? Si no, todo se factura sin IVA. Sin permiso propio (lo usa la caja). */
+export async function clinicVatRegistered(clinicId: string, tx: Prisma.TransactionClient = db): Promise<boolean> {
+  const c = await tx.clinic.findUniqueOrThrow({ where: { id: clinicId }, select: { vatRegistered: true } });
+  return c.vatRegistered;
 }
 
 /** Idioma de la QR-factura y de la factura impresa según el cantón (la QR-factura solo admite DE, FR, IT o EN). */

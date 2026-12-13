@@ -83,10 +83,11 @@ describe("factura válida al emitir (F5, art. 26 LIVA, QR-factura)", () => {
     await expect(issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 9000)).id)).rejects.toThrow(/datos de facturación de la clínica/);
   });
 
-  it("con IVA hace falta el nº de IVA; por encima de 400 CHF, la dirección de la paciente", async () => {
+  it("con IVA hace falta estar inscrita; por encima de 400 CHF, la dirección de la paciente", async () => {
     const c = await makeClinic();
-    await db.clinic.update({ where: { id: c.clinic.id }, data: { vatNumber: null } });
-    await expect(issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 10000, 810)).id)).rejects.toThrow(/nº de IVA/);
+    const withVat = await draftWith(c, 10000, 810);
+    await db.clinic.update({ where: { id: c.clinic.id }, data: { vatRegistered: false, vatNumber: null } });
+    await expect(issueInvoice(c.ctx.RECEPTION, withVat.id)).rejects.toThrow(/no está inscrito en el IVA/);
     await db.patient.update({ where: { id: c.patient.id }, data: { street: null, houseNumber: null, postalCode: null, town: null } });
     await expect(issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 45000)).id)).rejects.toThrow(/dirección completa de la paciente/);
     // Hasta 400 CHF basta sin dirección: la QR-factura deja «pagable por» en blanco.
@@ -123,7 +124,7 @@ describe("factura válida al emitir (F5, art. 26 LIVA, QR-factura)", () => {
   it("ajustes: solo dirección; IBAN y nº de IVA comprobados; las facturas emitidas guardan los datos antiguos", async () => {
     const c = await makeClinic();
     const before = await issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 9000)).id);
-    const ok = { name: "Clínica Nueva", street: "Seestrasse", houseNumber: "5", postalCode: "8002", town: "Zürich", country: "CH", iban: "CH93 0076 2011 6238 5295 7", vatNumber: "che-123.456.788 mwst", paymentTermDays: "10" };
+    const ok = { name: "Clínica Nueva", street: "Seestrasse", houseNumber: "5", postalCode: "8002", town: "Zürich", country: "CH", iban: "CH93 0076 2011 6238 5295 7", vatRegistered: true, vatNumber: "che-123.456.788 mwst", paymentTermDays: "10" };
     await expect(updateClinicBilling(c.ctx.RECEPTION, ok)).rejects.toThrow(/Sin permiso/);
     await expect(updateClinicBilling(c.ctx.OWNER, { ...ok, iban: "CH93 0076 2011 6238 5295 8" })).rejects.toThrow(/IBAN no válido/);
     await expect(updateClinicBilling(c.ctx.OWNER, { ...ok, vatNumber: "CHE-123.456.789 MWST" })).rejects.toThrow(/IVA no válido/);
@@ -197,20 +198,20 @@ describe("revisión fiscal PR 13: la base de datos guarda la factura", () => {
     })).rejects.toThrow(/nº de IVA/);
   });
 
-  it("M3: si alguien añade una línea con IVA mientras se emite, la emisión espera y la rechaza", async () => {
+  it("M3: si alguien añade una línea mientras se emite, la emisión espera y lo comprueba con la línea nueva", async () => {
     const c = await makeClinic();
-    await db.clinic.update({ where: { id: c.clinic.id }, data: { vatNumber: null } });
-    const d = await draftWith(c, 9000, 0);
+    await db.patient.update({ where: { id: c.patient.id }, data: { street: null, houseNumber: null, postalCode: null, town: null } });
+    const d = await draftWith(c, 30000, 0);
     let issuing: Promise<unknown> | undefined;
     await db.$transaction(async (tx) => {
-      // La otra persona ya está añadiendo la línea (su transacción tiene la factura con FOR SHARE).
-      await tx.invoiceLine.create({ data: { invoiceId: d.id, description: "Crema", quantity: 1, unitPriceRappen: 3500, vatRateBp: 810, lineTotalRappen: 3500 } });
+      // La otra persona ya está añadiendo la línea (su transacción tiene la factura con FOR SHARE): el total pasa de 400 CHF.
+      await tx.invoiceLine.create({ data: { invoiceId: d.id, description: "Crema", quantity: 1, unitPriceRappen: 20000, vatRateBp: 0, lineTotalRappen: 20000 } });
       issuing = issueInvoice(c.ctx.RECEPTION, d.id).catch((e: Error) => e);
       await new Promise((r) => setTimeout(r, 300));
     });
     const res = await issuing;
     expect(res).toBeInstanceOf(Error);
-    expect((res as Error).message).toMatch(/nº de IVA/);
+    expect((res as Error).message).toMatch(/dirección completa/);
     expect((await db.invoice.findUniqueOrThrow({ where: { id: d.id } })).status).toBe("DRAFT");
   });
 
@@ -310,5 +311,38 @@ describe("revisión fiscal PR 13: caracteres del QR (S4)", () => {
     expect(p[5]).toBe("Praxis Dr. Łukasz Wiśniewski");
     expect(p[21]).toBe("Ștefan Țepeș");
     expect(p[29]).toBe("€ .");
+  });
+});
+
+describe("2ª ronda de pruebas N1: centros no sujetos a IVA", () => {
+  it("ajustes: inscrita exige nº de IVA; no sujeta lo borra; mensajes en español", async () => {
+    const c = await makeClinic();
+    const base = { name: "Instituto", street: "Seestrasse", houseNumber: "5", postalCode: "8002", town: "Zürich", country: "CH", iban: "CH9300762011623852957", paymentTermDays: "30" };
+    await expect(updateClinicBilling(c.ctx.OWNER, { ...base, vatRegistered: true, vatNumber: null })).rejects.toThrow(/escribe el nº de IVA/);
+    await updateClinicBilling(c.ctx.OWNER, { ...base, vatRegistered: false, vatNumber: "CHE-123.456.788 MWST" });
+    expect(await getClinicBilling(c.ctx.OWNER)).toMatchObject({ vatRegistered: false, vatNumber: null });
+    await expect(updateClinicBilling(c.ctx.OWNER, { ...base, vatRegistered: false, paymentTermDays: "-1" })).rejects.toThrow(/no puede ser negativo/);
+    await expect(updateClinicBilling(c.ctx.OWNER, { ...base, vatRegistered: false, paymentTermDays: "500" })).rejects.toThrow(/120 días/);
+    // La base no admite estar inscrita sin número, ni lo contrario.
+    await expect(db.clinic.update({ where: { id: c.clinic.id }, data: { vatRegistered: true } })).rejects.toThrow();
+  });
+
+  it("sin IVA: las líneas y la factura de la cita van al 0 % y se emite sin bloquearse", async () => {
+    const c = await makeClinic();
+    await db.clinic.update({ where: { id: c.clinic.id }, data: { vatRegistered: false, vatNumber: null } });
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Corte", quantity: 1, unitPriceRappen: 8000, vatRateBp: 810 });
+    expect((await db.invoiceLine.findFirstOrThrow({ where: { invoiceId: inv.id } })).vatRateBp).toBe(0);
+    await expect(db.invoiceLine.create({ data: { invoiceId: inv.id, description: "x", quantity: 1, unitPriceRappen: 1, vatRateBp: 810, lineTotalRappen: 1 } })).rejects.toThrow(/no está inscrito/);
+    const issued = await issueInvoice(c.ctx.RECEPTION, inv.id);
+    expect([issued.totalRappen, issued.vatRappen]).toEqual([8000, 0]);
+    expect(issued.creditorSnapshot).toMatchObject({ vatNumber: null });
+
+    const startsAt = new Date(); startsAt.setDate(startsAt.getDate() - 1); startsAt.setHours(10, 0, 0, 0);
+    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, startsAt });
+    await completeAppointment(c.ctx.RECEPTION, appt.id);
+    const draft = await db.invoice.findUniqueOrThrow({ where: { appointmentId: appt.id }, include: { lines: true } });
+    expect(draft.lines[0].vatRateBp).toBe(0);
+    expect((await issueInvoice(c.ctx.RECEPTION, draft.id)).totalRappen).toBe(15000);
   });
 });
