@@ -1,9 +1,10 @@
 import Link from "next/link";
 import type { PaymentMethod } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
+import { orNotFound } from "@/lib/pages";
 import { addLine, cancelInvoice, getInvoice, issueInvoice, listProviders, registerPayment, removeLine, setInvoiceService } from "@/modules/billing";
 import { can } from "@/lib/rbac";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { chf, parseChf, vatLabel } from "@/lib/money";
 import { fDate, isoDay, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
@@ -17,7 +18,7 @@ async function add(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
   const id = str(form, "id");
-  await run(back(id), () =>
+  await runOnce(form, ctx, back(id), () =>
     addLine(ctx, id, {
       description: str(form, "description"), quantity: Number(str(form, "quantity").replace(",", ".") || 1),
       unitPriceRappen: parseChf(str(form, "price")), vatRateBp: Number(str(form, "vat")), tardocCode: optStr(form, "tardocCode"),
@@ -28,34 +29,34 @@ async function service(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
   const id = str(form, "id");
-  await run(back(id), () => setInvoiceService(ctx, id, { serviceDate: str(form, "serviceDate"), providerId: optStr(form, "providerId") }));
+  await runOnce(form, ctx, back(id), () => setInvoiceService(ctx, id, { serviceDate: str(form, "serviceDate"), providerId: optStr(form, "providerId") }));
 }
 async function remove(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
-  await run(back(str(form, "id")), () => removeLine(ctx, str(form, "id"), str(form, "lineId")));
+  await runOnce(form, ctx, back(str(form, "id")), () => removeLine(ctx, str(form, "id"), str(form, "lineId")));
 }
 async function issue(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
-  await run(back(str(form, "id")), () => issueInvoice(ctx, str(form, "id")));
+  await runOnce(form, ctx, back(str(form, "id")), () => issueInvoice(ctx, str(form, "id")));
 }
 async function pay(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
-  await run(back(str(form, "id")), () => registerPayment(ctx, str(form, "id"), str(form, "method") as PaymentMethod, parseChf(str(form, "amount"))));
+  await runOnce(form, ctx, back(str(form, "id")), () => registerPayment(ctx, str(form, "id"), str(form, "method") as PaymentMethod, parseChf(str(form, "amount"))));
 }
 async function cancel(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
-  await run(back(str(form, "id")), () => cancelInvoice(ctx, str(form, "id"), str(form, "reason")));
+  await runOnce(form, ctx, back(str(form, "id")), () => cancelInvoice(ctx, str(form, "id"), str(form, "reason")));
 }
 
 export default async function InvoicePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("billing.view");
   const { id } = await params;
   const sp = await searchParams;
-  const inv = await getInvoice(ctx, id);
+  const inv = await orNotFound(getInvoice(ctx, id));
   const edit = can(ctx, "billing.edit");
   const medical = ctx.edition === "MEDICAL";
   const T = EDITION_INFO[ctx.edition];

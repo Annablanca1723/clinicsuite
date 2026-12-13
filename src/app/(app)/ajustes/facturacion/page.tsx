@@ -1,6 +1,6 @@
 import { requireCtx } from "@/lib/session";
 import { getClinicBilling, updateClinicBilling } from "@/lib/clinic";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { formatIban } from "@/lib/swiss";
 import { Flash } from "@/components/flash";
 
@@ -9,7 +9,7 @@ const BACK = "/ajustes/facturacion";
 async function save(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("settings.edit");
-  await run(BACK, () =>
+  await runOnce(form, ctx, BACK, () =>
     updateClinicBilling(ctx, {
       name: str(form, "name"), street: str(form, "street"), houseNumber: optStr(form, "houseNumber"), postalCode: str(form, "postalCode"),
       town: str(form, "town"), country: str(form, "country"), iban: str(form, "iban"),

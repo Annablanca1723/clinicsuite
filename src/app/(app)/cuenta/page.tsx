@@ -1,6 +1,6 @@
 import { requireCtx } from "@/lib/session";
 import { changeOwnPassword } from "@/lib/users";
-import { run, str } from "@/lib/actions";
+import { runOnce, str } from "@/lib/actions";
 import { BusinessError } from "@/lib/errors";
 import { PASSWORD_MIN, regenerateRecoveryCodes, remainingRecoveryCodes } from "@/lib/auth";
 import { ROLE_LABEL } from "@/lib/rbac";
@@ -9,7 +9,7 @@ import { Flash } from "@/components/flash";
 async function change(form: FormData) {
   "use server";
   const { ctx, sessionId } = await requireCtx(undefined, { allowPasswordChangePending: true });
-  await run("/cuenta", async () => {
+  await runOnce(form, ctx, "/cuenta", async () => {
     if (str(form, "next") !== str(form, "repeat")) throw new BusinessError("Las dos contraseñas nuevas no coinciden");
     await changeOwnPassword(ctx, str(form, "current"), str(form, "next"), sessionId);
   });
@@ -18,7 +18,7 @@ async function change(form: FormData) {
 async function newCodes(form: FormData) {
   "use server";
   const { ctx, sessionId } = await requireCtx(undefined, { allowPasswordChangePending: true });
-  await run("/cuenta", () => regenerateRecoveryCodes(ctx, sessionId, str(form, "password")), "/cuenta/recuperacion");
+  await runOnce(form, ctx, "/cuenta", () => regenerateRecoveryCodes(ctx, sessionId, str(form, "password")), "/cuenta/recuperacion");
 }
 
 export default async function Account({ searchParams }: { searchParams: Promise<Record<string, string>> }) {

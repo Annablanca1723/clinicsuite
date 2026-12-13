@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
+import { orNotFound } from "@/lib/pages";
 import { addAnamnesis, clinicalWarnings, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
 import { activeLegalHold, releaseLegalHold, collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto } from "@/modules/clinical";
@@ -10,7 +11,7 @@ import { listPatientAppointments } from "@/modules/scheduling";
 import { listPatientInvoices } from "@/modules/billing";
 import { usableLots } from "@/modules/inventory";
 import { can, isPhysician } from "@/lib/rbac";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { chf } from "@/lib/money";
 import { fDate, fDateTime, isoDay, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
@@ -33,7 +34,7 @@ async function saveData(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("patient.edit");
   const id = str(form, "id");
-  await run(back(id), () =>
+  await runOnce(form, ctx, back(id), () =>
     updatePatient(ctx, id, {
       firstName: str(form, "firstName"), lastName: str(form, "lastName"), birthDate: optStr(form, "birthDate"),
       sex: optStr(form, "sex"), phone: optStr(form, "phone"), email: optStr(form, "email"), street: optStr(form, "street"), houseNumber: optStr(form, "houseNumber"),
@@ -51,27 +52,27 @@ async function saveAnamnesis(form: FormData) {
   const { ctx } = await requireCtx("clinical.edit");
   const id = str(form, "id");
   const answers = Object.fromEntries(ANAMNESIS_QUESTIONS.map((q) => [q.key, str(form, q.key)]));
-  await run(back(id), () => addAnamnesis(ctx, id, answers));
+  await runOnce(form, ctx, back(id), () => addAnamnesis(ctx, id, answers));
 }
 
 async function addNote(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("clinical.edit");
   const id = str(form, "id");
-  await run(back(id), () => createNote(ctx, id, str(form, "body"), optStr(form, "appointmentId")));
+  await runOnce(form, ctx, back(id), () => createNote(ctx, id, str(form, "body"), optStr(form, "appointmentId")));
 }
 
 async function sign(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("clinical.sign");
-  await run(back(str(form, "id")), () => signNote(ctx, str(form, "noteId")));
+  await runOnce(form, ctx, back(str(form, "id")), () => signNote(ctx, str(form, "noteId")));
 }
 
 async function inject(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("injection.create");
   const id = str(form, "id");
-  await run(back(id), () =>
+  await runOnce(form, ctx, back(id), () =>
     recordInjection(ctx, {
       patientId: id, lotId: str(form, "lotId"), zone: str(form, "zone"),
       quantity: Number(str(form, "quantity").replace(",", ".")), appointmentId: optStr(form, "appointmentId"),
@@ -84,7 +85,7 @@ async function consent(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("consent.collect");
   const id = str(form, "id");
-  await run(back(id), () =>
+  await runOnce(form, ctx, back(id), () =>
     collectConsent(ctx, { patientId: id, templateId: str(form, "templateId"), signedByName: str(form, "signedByName"), signatureData: optStr(form, "signature"), shownSha256: optStr(form, "shownSha256") ?? "", informedById: optStr(form, "informedById") }),
   );
 }
@@ -95,7 +96,7 @@ async function photo(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("clinical.edit");
   const id = str(form, "id");
-  await run(back(id), async () => {
+  await runOnce(form, ctx, back(id), async () => {
     const file = form.get("photo");
     if (!(file instanceof File) || file.size === 0) throw new BusinessError("Elige o haz una foto");
     await uploadPhoto(ctx, {
@@ -108,13 +109,13 @@ async function photo(form: FormData) {
 async function retract(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("clinical.edit");
-  await run(back(str(form, "id")), () => retractPhoto(ctx, str(form, "photoId"), str(form, "reason")));
+  await runOnce(form, ctx, back(str(form, "id")), () => retractPhoto(ctx, str(form, "photoId"), str(form, "reason")));
 }
 
 async function releaseHold(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("patient.view");
-  await run(back(str(form, "id")), async () => {
+  await runOnce(form, ctx, back(str(form, "id")), async () => {
     // Al levantarlo, los datos pueden destruirse cuando venza su plazo: hace falta confirmarlo.
     if (form.get("confirm") !== "on") throw new BusinessError("Marca la casilla para confirmar que la reclamación o el requerimiento está cerrado");
     await releaseLegalHold(ctx, str(form, "id"));
@@ -124,7 +125,7 @@ async function releaseHold(form: FormData) {
 async function revoke(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("consent.collect");
-  await run(back(str(form, "id")), async () => {
+  await runOnce(form, ctx, back(str(form, "id")), async () => {
     // Revocar no se puede deshacer: hace falta confirmarlo.
     if (form.get("confirm") !== "on") throw new BusinessError("Marca la casilla para confirmar la revocación (no se puede deshacer)");
     await revokeConsent(ctx, str(form, "consentId"));
@@ -135,7 +136,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const { ctx, user } = await requireCtx("patient.view");
   const { id } = await params;
   const sp = await searchParams;
-  const p = await getPatient(ctx, id);
+  const p = await orNotFound(getPatient(ctx, id));
   const clinical = can(ctx, "clinical.view");
   const medical = ctx.edition === "MEDICAL";
   const [record, anamneses, lots, templates, appts, invoices, photos] = await Promise.all([

@@ -7,7 +7,7 @@ import { completeAppointment, createAppointment, listAppointments, listResources
 import { invoiceForAppointment } from "@/modules/billing";
 import { listPatients } from "@/modules/patients";
 import { can } from "@/lib/rbac";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { fDate, fTime, isoDay, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
@@ -15,7 +15,7 @@ async function create(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("agenda.edit");
   const day = str(form, "day");
-  await run(`/agenda?dia=${day}`, () =>
+  await runOnce(form, ctx, `/agenda?dia=${day}`, () =>
     createAppointment(ctx, {
       patientId: str(form, "patientId"),
       practitionerId: str(form, "practitionerId"),
@@ -30,7 +30,7 @@ async function create(form: FormData) {
 async function status(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("agenda.edit");
-  await run(`/agenda?dia=${str(form, "day")}`, () => setAppointmentStatus(ctx, str(form, "id"), str(form, "status") as AppointmentStatus));
+  await runOnce(form, ctx, `/agenda?dia=${str(form, "day")}`, () => setAppointmentStatus(ctx, str(form, "id"), str(form, "status") as AppointmentStatus));
 }
 
 async function complete(form: FormData) {
@@ -38,7 +38,7 @@ async function complete(form: FormData) {
   const { ctx } = await requireCtx("agenda.edit");
   const day = str(form, "day");
   const id = str(form, "id");
-  await run(`/agenda?dia=${day}`, async () => {
+  await runOnce(form, ctx, `/agenda?dia=${day}`, async () => {
     await completeAppointment(ctx, id);
     return can(ctx, "billing.view") ? invoiceForAppointment(ctx, id) : null;
   }, (inv) => (inv ? `/caja/${inv.id}` : `/agenda?dia=${day}&ok=1`));

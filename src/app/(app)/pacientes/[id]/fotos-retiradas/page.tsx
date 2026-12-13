@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
+import { orNotFound } from "@/lib/pages";
+import { assertPatient } from "@/modules/patients";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
 import { activeLegalHold, assertRetractedViewer, listRetractedPhotos, RETRACT_REASONS, RETRACTED_ACCESS_REASONS } from "@/modules/clinical";
 import { BusinessError } from "@/lib/errors";
-import { run, str } from "@/lib/actions";
+import { runOnce, str } from "@/lib/actions";
 import { fDate, fDateTime } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { isPhysician } from "@/lib/rbac";
@@ -18,7 +20,7 @@ async function open(form: FormData) {
   const { ctx, sessionId } = await requireCtx("clinical.view");
   const id = str(form, "id");
   const reason = str(form, "reason").trim();
-  await run(`/pacientes/${id}/fotos-retiradas`, async () => {
+  await runOnce(form, ctx, `/pacientes/${id}/fotos-retiradas`, async () => {
     await assertRetractedViewer(ctx, id);
     if (!Object.hasOwn(RETRACTED_ACCESS_REASONS, reason)) throw new BusinessError("Indica el motivo de la consulta");
     await setNotice(sessionId, `${PREFIX}|${id}|${reason}`);
@@ -37,6 +39,7 @@ export default async function RetractedPhotos({ params, searchParams }: { params
   const { ctx, sessionId } = await requireCtx("clinical.view");
   const { id } = await params;
   const sp = await searchParams;
+  await orNotFound(assertPatient(ctx, id));
   if (!isPhysician(ctx)) {
     await assertRetractedViewer(ctx, id).catch(() => undefined); // deja el intento en el registro
     return <p className="text-sm text-stone-600">Solo un médico puede consultar fotos retiradas.</p>;

@@ -3,14 +3,14 @@ import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { createPatient, listPatients } from "@/modules/patients";
 import { can } from "@/lib/rbac";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { fDate } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
 async function create(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("patient.edit");
-  await run("/pacientes", () =>
+  await runOnce(form, ctx, "/pacientes", () =>
     createPatient(ctx, {
       firstName: str(form, "firstName"),
       lastName: str(form, "lastName"),
