@@ -22,6 +22,7 @@ export {
   removeLine,
   listProviders,
   setInvoiceService,
+  setInvoiceLanguage,
   issueInvoice,
   registerPayment,
   cancelInvoice,

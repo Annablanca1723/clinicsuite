@@ -8,7 +8,7 @@ import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
 import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
-import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
+import { clinicIssuer, clinicVatRegistered, invoiceLanguage, isInvoiceLanguage, type InvoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
 import {
   isHealthProfessional, isPhysicianOf, NURSE_ZERO_VAT_NEEDS_CURATIVE, PRODUCT_NEVER_ZERO_VAT, serviceVatRateBp, swissDay,
@@ -348,6 +348,20 @@ export async function setInvoiceService(ctx: Ctx, invoiceId: string, input: { se
 }
 
 /**
+ * Idioma de la factura impresa (S3): por defecto el del cantón; en cantones bilingües o para una paciente de
+ * otra lengua se elige en el borrador. Se copia al emitir y ya no cambia.
+ */
+export async function setInvoiceLanguage(ctx: Ctx, invoiceId: string, language: InvoiceLanguage | null) {
+  assertCan(ctx, "billing.edit");
+  if (language !== null && !isInvoiceLanguage(language)) throw new BusinessError("Idioma no válido");
+  await db.$transaction(async (tx) => {
+    await lockDraft(tx, ctx, invoiceId);
+    await tx.invoice.update({ where: { id: invoiceId }, data: { language } });
+    await audit(ctx, "invoice.language", "Invoice", invoiceId, { language }, tx);
+  });
+}
+
+/**
  * Emitir: asigna número correlativo por año (sin huecos) y, si es TARDOC, la envía al conector.
  * Todo se comprueba DENTRO de la transacción con la factura bloqueada (FOR UPDATE): nadie puede añadir
  * una línea entre la comprobación y la emisión (revisión fiscal M3).
@@ -408,7 +422,7 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     const dueAt = new Date(issuedAt.getTime() + issuer.paymentTermDays * 86_400_000);
     const creditorSnapshot = {
       name: issuer.name, street: issuer.street, houseNumber: issuer.houseNumber, postalCode: issuer.postalCode, town: issuer.town,
-      country: issuer.country, iban: issuer.iban, vatNumber: issuer.vatNumber, language: invoiceLanguage(issuer.canton),
+      country: issuer.country, iban: issuer.iban, vatNumber: issuer.vatNumber, language: isInvoiceLanguage(full.language) ? full.language : invoiceLanguage(issuer.canton),
       provider: provider ? { name: provider.name, gln: provider.gln ?? null } : null,
     };
     const debtorSnapshot = { name: debtor.name, address: debtor.address };
