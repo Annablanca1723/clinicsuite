@@ -56,7 +56,10 @@ async function saveAnamnesis(form: FormData) {
   const { ctx } = await requireCtx("clinical.edit");
   const id = str(form, "id");
   const answers = Object.fromEntries(ANAMNESIS_QUESTIONS.map((q) => [q.key, str(form, q.key)]));
-  await runOnce(form, ctx, back(id), () => addAnamnesis(ctx, id, answers));
+  // Sin versión de partida (formulario antiguo en caché) cuenta como conflicto: mejor repetir que pisar.
+  const raw = str(form, "baseVersion");
+  const base = /^\d+$/.test(raw) ? Number(raw) : -1;
+  await runOnce(form, ctx, back(id), () => addAnamnesis(ctx, id, answers, base));
 }
 
 async function addNote(form: FormData) {
@@ -602,6 +605,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {!anamnesesR.ok ? <BlockError what="La anamnesis" failures={failed(anamnesesR)} /> : (
             <form action={saveAnamnesis} className="space-y-2">
               <input type="hidden" name="id" value={id} />
+              <input type="hidden" name="baseVersion" value={last?.version ?? 0} />
               {ANAMNESIS_QUESTIONS.map((q) => (
                 <div key={q.key}>
                   <label className="label">{q.label}</label>

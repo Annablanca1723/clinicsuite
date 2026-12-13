@@ -160,3 +160,23 @@ describe("notas de tratamiento de la esteticista (ronda, escenario 10)", () => {
     await expect(createTreatmentNote(b.ctx.THERAPIST, b.patient.id, "x")).rejects.toThrow(/Sin permiso/);
   });
 });
+
+describe("anamnesis guardada a la vez por dos personas (ronda 2, escenario 221)", () => {
+  it("la segunda que guarda sobre la misma versión recibe aviso y no borra lo de la primera", async () => {
+    const c = await makeClinic();
+    // Las dos abren la ficha sin anamnesis (versión 0) y guardan cada una un dato distinto.
+    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "Látex", medicacion: "" }, 0);
+    await expect(addAnamnesis(c.ctx.NURSE, c.patient.id, { alergias: "", medicacion: "Ibuprofeno" }, 0)).rejects.toThrow(/Otra persona ha guardado/);
+    const list = await listAnamneses(c.ctx.DOCTOR, c.patient.id);
+    expect(list).toHaveLength(1);
+    expect(list[0].data.alergias).toBe("Látex");
+    // Tras ver la nueva versión, sí puede guardar (y mantiene la alergia).
+    await addAnamnesis(c.ctx.NURSE, c.patient.id, { alergias: "Látex", medicacion: "Ibuprofeno" }, 1);
+    // De verdad a la vez: de 10 que parten de la misma versión, solo entra una.
+    const res = await Promise.allSettled(Array.from({ length: 10 }, (_, i) => addAnamnesis(c.ctx.DOCTOR, c.patient.id, { observaciones: `n${i}` }, 2)));
+    expect(res.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(await db.anamnesis.count({ where: { patientId: c.patient.id } })).toBe(3);
+    // Un formulario sin versión de partida (-1) nunca pisa.
+    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, { observaciones: "x" }, -1)).rejects.toThrow(/Otra persona/);
+  });
+});
