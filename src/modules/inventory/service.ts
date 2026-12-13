@@ -57,9 +57,11 @@ export async function createProduct(
       SELECT "id" FROM "Product"
       WHERE "clinicId" = ${ctx.clinicId}
         AND public.cs_unaccent(lower("name")) = public.cs_unaccent(lower(${name}))
-        AND coalesce(public.cs_unaccent(lower("brand")), '') = coalesce(public.cs_unaccent(lower(${brand}::text)), '')
+        -- Misma marca, o una de las dos sin marca (el «Sérum» sin marca es el mismo que el «Sérum» de Lumen).
+        AND (coalesce(public.cs_unaccent(lower("brand")), '') = coalesce(public.cs_unaccent(lower(${brand}::text)), '')
+             OR "brand" IS NULL OR ${brand}::text IS NULL)
       LIMIT 1`;
-    if (dup.length) throw new BusinessError("Ya hay un producto con ese nombre y esa marca: registra la entrada en el que ya existe");
+    if (dup.length) throw new BusinessError("Ya hay un producto con ese nombre: registra la entrada en el que ya existe (si es otro, indica la marca de los dos)");
     const p = await tx.product.create({
       data: { ...input, name, brand, minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
     });
@@ -168,7 +170,7 @@ export async function reverseInjectionConsumption(tx: Tx, ctx: Ctx, input: { inj
  * Retirada de lote: qué pacientes recibieron producto de este lote.
  * Es lo que pide Swissmedic o el fabricante ante una alerta.
  */
-export async function lotRecall(ctx: Ctx, lotId: string) {
+export async function lotRecall(ctx: Ctx, lotId: string, opts: { export?: boolean } = {}) {
   assertCan(ctx, "clinical.view");
   const lot = await db.lot.findFirst({
     where: { id: lotId, product: { clinicId: ctx.clinicId } },
@@ -189,7 +191,7 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
   if (!lot) throw new NotFoundError("Lote");
   // Qué pacientes se vieron (ids internos): permite responder a «¿quién ha visto mis datos?».
   const patientIds = [...new Set(lot.injections.map((i) => i.patient.id))];
-  await audit(ctx, "lot.recall_view", "Lot", lotId, { patients: patientIds.length, patientIds: patientIds.slice(0, 500) });
+  await audit(ctx, opts.export ? "lot.recall_export" : "lot.recall_view", "Lot", lotId, { patients: patientIds.length, patientIds: patientIds.slice(0, 500) });
   return {
     ...lot,
     movements: lot.movements.map((m) => ({ ...m, reason: decryptOpt(m.reason) })),

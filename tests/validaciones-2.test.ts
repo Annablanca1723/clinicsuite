@@ -72,6 +72,10 @@ describe("caja (68) y stock (83)", () => {
     await createProduct(c.ctx.OWNER, p);
     await expect(createProduct(c.ctx.OWNER, { ...p, name: " serum vitamina c ", brand: "LUMIERE" })).rejects.toThrow(/Ya hay un producto/);
     await createProduct(c.ctx.OWNER, { ...p, brand: "Otra" });
+    // Sin marca, el mismo nombre que uno con marca también es repetido (ronda de 117 pruebas, 83); y al revés.
+    await expect(createProduct(c.ctx.OWNER, { ...p, brand: null })).rejects.toThrow(/Ya hay un producto/);
+    await createProduct(c.ctx.OWNER, { ...p, name: "Tónico", brand: null });
+    await expect(createProduct(c.ctx.OWNER, { ...p, name: "tonico", brand: "Lumière" })).rejects.toThrow(/Ya hay un producto/);
     const r = await Promise.allSettled([1, 2, 3].map(() => createProduct(c.ctx.OWNER, { ...p, name: "Crema solar", brand: null })));
     expect(r.filter((x) => x.status === "fulfilled")).toHaveLength(1);
   });

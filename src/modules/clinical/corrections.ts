@@ -27,6 +27,13 @@ export const INJECTION_FIX_LABEL: Record<CorrectionReason | VoidReason, string> 
   NO_ADMINISTRADA: "no se llegó a administrar", DUPLICADA: "anotada dos veces", PACIENTE_EQUIVOCADA: "anotada en otra paciente",
 };
 
+/** Estado de una inyección para la retirada de lote (F14, C5): las anuladas siguen apareciendo, marcadas. */
+export function injectionStatusLabel(v: { reasons: string[]; replacement: { lot: { lotNumber: string } } | null } | null, expiredAtAdministration = false) {
+  const why = v?.reasons.map((r) => INJECTION_FIX_LABEL[r as CorrectionReason | VoidReason] ?? r).join(", ");
+  const base = !v ? "Válida" : v.replacement ? `Anulada: corregida (${why}) · lote bueno ${v.replacement.lot.lotNumber}` : `Anulada: ${why}`;
+  return expiredAtAdministration ? `${base} · caducado en la administración` : base;
+}
+
 /** Hasta 7 días puede corregir quien la registró; después, solo un médico («corrección tardía»). */
 export const CORRECTION_WINDOW_MS = 7 * 86_400_000;
 

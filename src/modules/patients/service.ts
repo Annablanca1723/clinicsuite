@@ -327,3 +327,12 @@ export async function insuranceForInvoice(patientId: string, tx: Prisma.Transact
   const p = await tx.patient.findUniqueOrThrow({ where: { id: patientId }, select: { insurer: true, insuranceNumber: true, ahvNumber: true } });
   return { insurer: p.insurer, insuranceNumber: decryptOpt(p.insuranceNumber), ahvNumber: decryptOpt(p.ahvNumber) };
 }
+
+/** Nombres de fichas por id, para mostrar el registro de accesos de forma legible (solo de la clínica). */
+export async function patientNames(ctx: Ctx, ids: string[]) {
+  assertCan(ctx, "patient.view");
+  const unique = [...new Set(ids)].slice(0, 500);
+  if (!unique.length) return new Map<string, string>();
+  const rows = await db.patient.findMany({ where: { clinicId: ctx.clinicId, id: { in: unique } }, select: { id: true, firstName: true, lastName: true } });
+  return new Map(rows.map((r) => [r.id, `${r.lastName}, ${r.firstName}`]));
+}

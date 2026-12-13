@@ -238,6 +238,12 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   // La anulada sigue en la lista, marcada; la buena, válida.
   await expect(page.locator("tr", { hasText: "glabela" }).getByTestId("recall-status")).toContainText("Anulada: corregida (zona equivocada)");
   await expect(page.locator("tr", { hasText: "entrecejo" }).getByTestId("recall-status")).toHaveText("Válida");
+  // La lista se descarga en CSV para avisar a las pacientes (ronda de 117 pruebas, 87).
+  const csvRes = await page.request.get(await page.getByTestId("recall-csv").getAttribute("href") as string);
+  expect(csvRes.headers()["content-type"]).toContain("text/csv");
+  const csvText = await csvRes.text();
+  expect(csvText).toContain(apellido);
+  expect(csvText).toContain("Anulada: corregida (zona equivocada)");
   await expect(page.locator("td", { hasText: "Distribuidor X" }).first()).toBeVisible();
   // Un lote de la demo con inyección sembrada (C4521A) también se abre.
   await page.goto("/stock");
@@ -578,3 +584,21 @@ test("abono de una factura cobrada: número propio, devolución y factura sin ca
   await expect(page.getByTestId("credit-note")).toContainText("Gutschrift");
   await expect(page.getByTestId("credit-note")).not.toContainText("sin abrir");
 });
+
+test("registro de accesos legible, con filtro por fecha y persona (ronda de 117 pruebas, 107 y 115)", async ({ page }) => {
+  await loginDemo(page, "direccion@lumen.demo");
+  await page.goto("/pacientes");
+  await page.click("a:has-text('Meier')");
+  await page.goto("/auditoria");
+  await expect(page.locator("input[type=date][name=desde]")).toBeVisible();
+  const row = page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).first();
+  await expect(row).toContainText("Meier, Laura");
+  await expect(page.locator("main")).not.toContainText("patient.view");
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+  await page.fill("input[name=desde]", today);
+  await page.fill("input[name=hasta]", today);
+  await page.click("button:has-text('Filtrar')");
+  await expect(page).toHaveURL(/desde=\d{4}-\d{2}-\d{2}/);
+  await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).first()).toBeVisible();
+});
+
