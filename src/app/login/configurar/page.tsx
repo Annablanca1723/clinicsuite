@@ -11,7 +11,7 @@ async function confirm(form: FormData) {
     await setSessionCookie(await confirmEnrollment((await sessionToken()) ?? "", str(form, "activation"), str(form, "code"), await clientIp()));
   } catch (e) {
     const msg = e instanceof LoginError ? e.message : "Error al activar el doble factor";
-    redirect(msg.includes("Vuelve a iniciar") ? `/login?error=${encodeURIComponent(msg)}` : `/login/configurar?error=${encodeURIComponent(msg)}`);
+    redirect(msg.includes("Vuelve a iniciar") ? `/login?error=${encodeURIComponent(msg)}&t=${Date.now()}` : `/login/configurar?error=${encodeURIComponent(msg)}&t=${Date.now()}`);
   }
   redirect("/cuenta/recuperacion");
 }

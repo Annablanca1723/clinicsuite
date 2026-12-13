@@ -41,7 +41,7 @@ async function complete(form: FormData) {
   await runOnce(form, ctx, `/agenda?dia=${day}`, async () => {
     await completeAppointment(ctx, id);
     return can(ctx, "billing.view") ? invoiceForAppointment(ctx, id) : null;
-  }, (inv) => (inv ? `/caja/${inv.id}` : `/agenda?dia=${day}&ok=1`));
+  }, (inv) => (inv ? `/caja/${inv.id}` : `/agenda?dia=${day}&ok=1&t=${Date.now()}`));
 }
 
 export default async function Agenda({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
@@ -64,16 +64,19 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
   return (
     <div className="space-y-6">
       <Flash sp={sp} />
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h1 className="h1">Agenda · {fDate(from)}</h1>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           <Link className="btn-secondary" href={`/agenda?dia=${isoDay(prev)}`}>← Día anterior</Link>
           <Link className="btn-secondary" href="/agenda">Hoy</Link>
           <Link className="btn-secondary" href={`/agenda?dia=${isoDay(to)}`}>Día siguiente →</Link>
         </div>
       </div>
 
-      <div className="grid gap-4" style={{ gridTemplateColumns: `repeat(${Math.max(cols.length, 1)}, minmax(220px, 1fr))` }}>
+      {/* Móvil: un profesional debajo de otro. Tablet y escritorio: una columna por profesional, con
+          desplazamiento lateral si no caben (p. ej. 5 o más). */}
+      <div className="overflow-x-auto">
+      <div className="grid gap-4 md:[grid-template-columns:var(--cols)]" style={{ "--cols": `repeat(${Math.max(cols.length, 1)}, minmax(220px, 1fr))` } as React.CSSProperties}>
         {cols.map((p) => (
           <section key={p.id} className="card p-3">
             <h2 className="mb-2 text-sm font-semibold">{p.name}</h2>
@@ -110,6 +113,7 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
             </div>
           </section>
         ))}
+      </div>
       </div>
 
       {edit && (

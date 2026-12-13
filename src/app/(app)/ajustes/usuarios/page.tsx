@@ -25,7 +25,7 @@ async function hideNotice() {
   "use server";
   const { sessionId } = await requireCtx("settings.edit");
   await clearNotice(sessionId);
-  redirect(BACK);
+  redirect(`${BACK}?t=${Date.now()}`);
 }
 async function toggle(form: FormData) {
   "use server";

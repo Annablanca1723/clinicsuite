@@ -10,7 +10,7 @@ async function check(form: FormData) {
     await setSessionCookie(await verifyMfa((await sessionToken()) ?? "", str(form, "code"), await clientIp()));
   } catch (e) {
     const msg = e instanceof LoginError ? e.message : "Error al comprobar el código";
-    redirect(msg.includes("Vuelve a iniciar") ? `/login?error=${encodeURIComponent(msg)}` : `/login/codigo?error=${encodeURIComponent(msg)}&t=${Date.now()}`);
+    redirect(msg.includes("Vuelve a iniciar") ? `/login?error=${encodeURIComponent(msg)}&t=${Date.now()}` : `/login/codigo?error=${encodeURIComponent(msg)}&t=${Date.now()}`);
   }
   redirect("/");
 }
