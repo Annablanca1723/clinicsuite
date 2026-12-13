@@ -50,7 +50,7 @@ async function pay(form: FormData) {
 }
 async function credit(form: FormData) {
   "use server";
-  const { ctx } = await requireCtx("billing.edit");
+  const { ctx } = await requireCtx("billing.credit");
   const id = str(form, "id");
   const all = form.get("all") === "on";
   const lines = all ? ("ALL" as const) : form.getAll("lineId").map((v) => {
@@ -78,7 +78,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const vatRegistered = inv.clinic.vatRegistered;
   const providers = edit && inv.status === "DRAFT" && !inv.appointmentId ? await listProviders(ctx) : [];
   const { paid, credited, refunded, due } = inv.balance;
-  const creditable = edit && (inv.status === "ISSUED" || inv.status === "PAID") && inv.billingType === "PRIVATE";
+  const creditable = can(ctx, "billing.credit") && (inv.status === "ISSUED" || inv.status === "PAID") && inv.billingType === "PRIVATE";
   // Emitida: se muestra lo copiado al emitir (inmutable). Borrador: lo que hay ahora en la ficha.
   const creditor = inv.creditorSnapshot as unknown as Creditor | null;
   const debtor = inv.debtorSnapshot as unknown as Debtor | null;
@@ -246,7 +246,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               <input type="hidden" name="id" value={id} />
               <input name="reason" placeholder="Motivo" className="input" required />
               <button className="btn-danger w-full">Anular</button>
-              <p className="text-xs text-stone-500">La factura no se borra: queda anulada con su número. Si ya se ha cobrado algo, se corrige con un abono.</p>
+              <p className="text-xs text-stone-500">La factura no se borra: queda anulada con su número. Si ya se ha cobrado algo, se corrige con un abono (lo hace dirección).</p>
             </form>
           )}
         </div>

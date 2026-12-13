@@ -95,6 +95,7 @@ model User {
   injections           InjectionRecord[] @relation("InjectionPractitioner")
   supervisedInjections InjectionRecord[] @relation("InjectionSupervisor")
   providedInvoices     Invoice[]         @relation("InvoiceProvider")
+  creditNotes          CreditNote[]      @relation("CreditNoteUser")
   informedConsents     Consent[]         @relation("ConsentInformedBy")
 }
 
@@ -574,6 +575,7 @@ model CreditNote {
   refundRappen   Int            @default(0)
   refundMethod   PaymentMethod?
   userId         String
+  user           User           @relation("CreditNoteUser", fields: [userId], references: [id], onDelete: Restrict)
 
   lines CreditNoteLine[]
 

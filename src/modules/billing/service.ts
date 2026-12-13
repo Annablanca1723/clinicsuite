@@ -511,7 +511,8 @@ export type CreditSelection = "ALL" | { invoiceLineId: string; quantity: number 
  * transacción con la factura bloqueada; la base comprueba las mismas reglas (migración «abonos»).
  */
 export async function creditInvoice(ctx: Ctx, invoiceId: string, input: { lines: CreditSelection; reason: string; refundMethod?: PaymentMethod | null }) {
-  assertCan(ctx, "billing.edit");
+  // Solo dirección: separar quien cobra de quien corrige (revisión fiscal PR 31, M3).
+  assertCan(ctx, "billing.credit");
   const reason = input.reason.trim();
   if (!reason) throw new BusinessError("Indica el motivo del abono");
   if (reason.length > 500) throw new BusinessError("El motivo es demasiado largo (máximo 500 caracteres)");
@@ -598,19 +599,39 @@ export async function creditInvoice(ctx: Ctx, invoiceId: string, input: { lines:
   });
 }
 
-/** Un abono con su factura (para verlo e imprimirlo). */
+/** Un abono con su factura (para verlo e imprimirlo), con el IVA por tipo tal como lo comprueba la base. */
 export async function getCreditNote(ctx: Ctx, invoiceId: string, creditNoteId: string) {
   assertCan(ctx, "billing.view");
   const note = await db.creditNote.findFirst({
     where: { id: creditNoteId, invoiceId, clinicId: ctx.clinicId },
-    include: { lines: true, invoice: { select: { id: true, number: true, issuedAt: true, serviceDate: true, patientId: true, creditorSnapshot: true, debtorSnapshot: true } } },
+    include: {
+      lines: true,
+      invoice: {
+        select: {
+          id: true, number: true, issuedAt: true, serviceDate: true, patientId: true, creditorSnapshot: true, debtorSnapshot: true, totalRappen: true,
+          lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true } },
+          creditNotes: { select: { id: true, number: true, totalRappen: true, lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true } } } },
+        },
+      },
+    },
   });
   if (!note) throw new NotFoundError("Abono");
   await audit(ctx, "invoice.credit.view", "Invoice", invoiceId, { creditNoteId, patientId: note.invoice.patientId });
-  return {
-    ...note, reason: decrypt(note.reason),
-    totals: invoiceTotals(note.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))),
-  };
+  const own = invoiceTotals(note.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
+  // El último abono (el que deja la factura a cero) lleva, por tipo, el IVA facturado menos el ya abonado (M1, R2).
+  const others = note.invoice.creditNotes.filter((c) => c.id !== note.id);
+  const isFinal = others.every((c) => c.number < note.number) && others.reduce((s, c) => s + c.totalRappen, 0) + note.totalRappen === note.invoice.totalRappen;
+  let vatBreakdown = own.vatBreakdown;
+  if (isFinal) {
+    const billed = invoiceTotals(note.invoice.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))).vatBreakdown;
+    const before = others.flatMap((c) => invoiceTotals(c.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))).vatBreakdown);
+    vatBreakdown = own.vatBreakdown.map((b) => ({
+      ...b,
+      vatRappen: (billed.find((x) => x.rateBp === b.rateBp)?.vatRappen ?? 0) - before.filter((x) => x.rateBp === b.rateBp).reduce((s, x) => s + x.vatRappen, 0),
+    }));
+  }
+  const { invoice, ...rest } = note;
+  return { ...rest, invoice: { id: invoice.id, number: invoice.number, issuedAt: invoice.issuedAt, serviceDate: invoice.serviceDate, creditorSnapshot: invoice.creditorSnapshot, debtorSnapshot: invoice.debtorSnapshot }, reason: decrypt(note.reason), vatBreakdown };
 }
 
 /** Cierre de caja del día: cobros por método, menos lo devuelto con abonos ese día. */

@@ -49,6 +49,7 @@ CREATE INDEX "CreditNoteLine_creditNoteId_idx" ON "CreditNoteLine"("creditNoteId
 CREATE INDEX "CreditNoteLine_invoiceLineId_idx" ON "CreditNoteLine"("invoiceLineId");
 
 ALTER TABLE "CreditNote" ADD CONSTRAINT "CreditNote_invoiceId_fkey" FOREIGN KEY ("invoiceId") REFERENCES "Invoice"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
+ALTER TABLE "CreditNote" ADD CONSTRAINT "CreditNote_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "CreditNoteLine" ADD CONSTRAINT "CreditNoteLine_creditNoteId_fkey" FOREIGN KEY ("creditNoteId") REFERENCES "CreditNote"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 ALTER TABLE "CreditNoteLine" ADD CONSTRAINT "CreditNoteLine_invoiceLineId_fkey" FOREIGN KEY ("invoiceLineId") REFERENCES "InvoiceLine"("id") ON DELETE RESTRICT ON UPDATE CASCADE;
 
@@ -90,6 +91,13 @@ BEGIN
   IF inv.billing <> 'PRIVATE' THEN
     RAISE EXCEPTION 'Una factura TARDOC se corrige con la caja de enfermedad, no con un abono';
   END IF;
+  -- R1 (revisión fiscal PR 31): quien hace el abono es de la misma clínica.
+  IF NOT EXISTS (SELECT 1 FROM public."User" u WHERE u."id" = NEW."userId" AND u."clinicId" = NEW."clinicId") THEN
+    RAISE EXCEPTION 'Quien hace el abono tiene que ser de la misma clínica';
+  END IF;
+  -- M2 (revisión fiscal PR 31): la fecha del abono es el momento en que se hace. Nunca atrasada ni adelantada:
+  -- la reducción del IVA cuenta en el periodo en que se concede (art. 41 LIVA) y la devolución, en la caja de hoy.
+  NEW."issuedAt" := now() AT TIME ZONE 'UTC';
   RETURN NEW;
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER credit_note_insert_check BEFORE INSERT ON "CreditNote" FOR EACH ROW EXECUTE FUNCTION public.credit_note_insert_check();
@@ -117,16 +125,59 @@ BEGIN
 END $$ LANGUAGE plpgsql;
 CREATE TRIGGER credit_note_line_check BEFORE INSERT ON "CreditNoteLine" FOR EACH ROW EXECUTE FUNCTION public.credit_note_line_check();
 
--- Al terminar la transacción (diferido, cuando ya están las líneas): el abono cuadra con sus líneas, no se abona
--- más que el total de la factura, no se devuelve más de lo cobrado y no queda nada cobrado de más.
+-- IVA por tipo de un conjunto de líneas, con el mismo redondeo que la factura (src/lib/money.ts invoiceTotals):
+-- base agrupada por tipo y round(base × bp / 10 000) por tipo.
+CREATE FUNCTION public.cs_vat_of(base BIGINT, bp INT) RETURNS BIGINT AS $$
+  SELECT round(base::numeric * bp / 10000)::bigint
+$$ LANGUAGE sql IMMUTABLE;
+
+-- Al terminar la transacción (diferido, cuando ya están las líneas): el abono cuadra con sus líneas, su IVA es
+-- el que corresponde a cada tipo (M1 de la revisión fiscal PR 31), no se abona más que lo facturado, no se
+-- devuelve más de lo cobrado y no queda nada cobrado de más.
+--  · Abono que deja la factura a cero (el último): por cada tipo, IVA = IVA facturado − IVA ya abonado, y
+--    total = total facturado − total ya abonado (sin restos de redondeo).
+--  · Cualquier otro: IVA = Σ por tipo round(base × bp / 10 000); total = base + IVA redondeado a 5 cts.
 CREATE FUNCTION public.credit_note_totals_check() RETURNS trigger AS $$
-DECLARE sub BIGINT; n INT; inv RECORD;
+DECLARE sub BIGINT; n INT; inv RECORD; credited BIGINT; expected_vat BIGINT; final BOOLEAN; left_qty NUMERIC;
 BEGIN
   SELECT COALESCE(SUM("lineTotalRappen"), 0), COUNT(*) INTO sub, n FROM public."CreditNoteLine" WHERE "creditNoteId" = NEW."id";
   IF n = 0 THEN RAISE EXCEPTION 'Un abono necesita al menos una línea'; END IF;
   IF sub <> NEW."subtotalRappen" THEN RAISE EXCEPTION 'El subtotal del abono no cuadra con sus líneas'; END IF;
   SELECT "totalRappen", "subtotalRappen", "vatRappen" INTO inv FROM public."Invoice" WHERE "id" = NEW."invoiceId";
-  IF public.cs_invoice_credited(NEW."invoiceId") > inv."totalRappen"
+  credited := public.cs_invoice_credited(NEW."invoiceId");
+  final := credited = inv."totalRappen";
+
+  IF final THEN
+    -- Por tipo: lo facturado menos lo abonado en los abonos anteriores (todos ellos no finales).
+    SELECT COALESCE(SUM(public.cs_vat_of(f.base, f.bp) - COALESCE(p.vat, 0)), 0) INTO expected_vat
+      FROM (SELECT "vatRateBp" AS bp, SUM("lineTotalRappen") AS base FROM public."InvoiceLine" WHERE "invoiceId" = NEW."invoiceId" GROUP BY 1) f
+      LEFT JOIN (
+        SELECT x.bp, SUM(public.cs_vat_of(x.base, x.bp)) AS vat FROM (
+          SELECT l."creditNoteId", l."vatRateBp" AS bp, SUM(l."lineTotalRappen") AS base
+            FROM public."CreditNoteLine" l JOIN public."CreditNote" c ON c."id" = l."creditNoteId"
+           WHERE c."invoiceId" = NEW."invoiceId" AND c."id" <> NEW."id" GROUP BY 1, 2) x
+        GROUP BY x.bp) p ON p.bp = f.bp;
+    IF NEW."vatRappen" <> expected_vat THEN
+      RAISE EXCEPTION 'El IVA del abono no es el que corresponde a cada tipo (debería ser %)', expected_vat;
+    END IF;
+  ELSE
+    SELECT COALESCE(SUM(public.cs_vat_of(base, bp)), 0) INTO expected_vat
+      FROM (SELECT "vatRateBp" AS bp, SUM("lineTotalRappen") AS base FROM public."CreditNoteLine" WHERE "creditNoteId" = NEW."id" GROUP BY 1) t;
+    IF NEW."vatRappen" <> expected_vat THEN
+      RAISE EXCEPTION 'El IVA del abono no es el que corresponde a cada tipo (debería ser %)', expected_vat;
+    END IF;
+    IF NEW."totalRappen" <> round((NEW."subtotalRappen" + NEW."vatRappen")::numeric / 5) * 5 THEN
+      RAISE EXCEPTION 'El total del abono no es base + IVA redondeado a 5 cts.';
+    END IF;
+    -- Si ya está abonada toda la cantidad, este abono tenía que ser el último (y cuadrar con el total).
+    SELECT COALESCE(SUM(il."quantity" - COALESCE((SELECT SUM(cl."quantity") FROM public."CreditNoteLine" cl WHERE cl."invoiceLineId" = il."id"), 0)), 0)
+      INTO left_qty FROM public."InvoiceLine" il WHERE il."invoiceId" = NEW."invoiceId";
+    IF left_qty = 0 THEN
+      RAISE EXCEPTION 'Este abono deja abonada toda la factura: tiene que cuadrar con su total';
+    END IF;
+  END IF;
+
+  IF credited > inv."totalRappen"
      OR (SELECT SUM("subtotalRappen") FROM public."CreditNote" WHERE "invoiceId" = NEW."invoiceId") > inv."subtotalRappen"
      OR (SELECT SUM("vatRappen") FROM public."CreditNote" WHERE "invoiceId" = NEW."invoiceId") > inv."vatRappen" THEN
     RAISE EXCEPTION 'Se abonaría más de lo facturado';
@@ -135,7 +186,7 @@ BEGIN
     RAISE EXCEPTION 'No se puede devolver más de lo cobrado';
   END IF;
   IF public.cs_invoice_paid(NEW."invoiceId") - public.cs_invoice_refunded(NEW."invoiceId")
-     > inv."totalRappen" - public.cs_invoice_credited(NEW."invoiceId") THEN
+     > inv."totalRappen" - credited THEN
     RAISE EXCEPTION 'Tras el abono queda dinero cobrado de más: registra la devolución';
   END IF;
   RETURN NULL;

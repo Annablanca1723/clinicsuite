@@ -11,7 +11,7 @@ import type { Creditor, Debtor } from "../../printed-invoice";
 type Lang = "de" | "fr" | "it";
 const T: Record<Lang, Record<string, string>> = {
   de: {
-    title: "Gutschrift", date: "Datum", ref: "Korrektur zu Rechnung", of: "vom", treatment: "Leistungsdatum", vat: "MWST-Nr.", item: "Leistung", qty: "Menge",
+    title: "Rechnungskorrektur / Gutschrift", date: "Datum", ref: "Korrektur zu Rechnung", of: "vom", treatment: "Leistungsdatum", vat: "MWST-Nr.", item: "Leistung", qty: "Menge",
     price: "Preis", vatRate: "MWST", amount: "Betrag", subtotal: "Zwischentotal", total: "Gutschrift total CHF", exempt: "von der Steuer ausgenommen",
     refund: "Zurückerstattet", CASH: "bar", CARD: "Karte", TWINT: "TWINT", TRANSFER: "Überweisung",
   },
@@ -41,8 +41,8 @@ export default async function CreditNotePage({ params, searchParams }: { params:
   const showVat = !!creditor.vatNumber;
   const addr = (a: { name: string; street?: string | null; houseNumber?: string | null; postalCode?: string; town?: string }) =>
     [a.name, [a.street, a.houseNumber].filter(Boolean).join(" "), [a.postalCode, a.town].filter(Boolean).join(" ")].filter((l) => l && l.trim());
-  // Lo abonado se reparte por tipo de IVA; la última nota de una factura cuadra el IVA total (puede diferir en 1 cto.).
-  const byRate = note.totals.vatBreakdown;
+  // IVA por tipo: el último abono de una factura lleva lo que falta de cada tipo (cuadra exacto con la factura).
+  const byRate = note.vatBreakdown;
 
   return (
     <div className="mx-auto max-w-3xl space-y-4">
@@ -82,7 +82,6 @@ export default async function CreditNotePage({ params, searchParams }: { params:
         <div className="ml-auto w-80 space-y-1 text-sm">
           <Row k={t.subtotal} v={amt(note.subtotalRappen)} />
           {showVat && byRate.filter((b) => b.rateBp > 0).map((b) => <Row key={b.rateBp} k={`${t.vatRate} ${pct(b.rateBp)} (${amt(b.netRappen)})`} v={amt(b.vatRappen)} />)}
-          {showVat && note.vatRappen !== note.totals.vat && <Row k={t.vatRate} v={amt(note.vatRappen)} />}
           <Row k={t.total} v={amt(note.totalRappen)} bold />
           {note.refundRappen > 0 && note.refundMethod && <Row k={`${t.refund} (${t[note.refundMethod]})`} v={amt(note.refundRappen)} />}
         </div>
