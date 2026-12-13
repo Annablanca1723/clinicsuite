@@ -16,6 +16,7 @@ import type { Ctx } from "@/lib/context";
 import { audit, auditSystem } from "@/lib/audit";
 import { db } from "@/lib/db";
 import { violatedConstraint } from "@/lib/db-errors";
+import { safeErrorSummary } from "@/lib/safe-error";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { defineQueue, enqueue, exponential, openJobPayloadValues, PermanentJobError } from "@/lib/jobs";
 import { can } from "@/lib/rbac";
@@ -93,7 +94,7 @@ export async function openExport(ctx: Ctx, requestId: string) {
   await audit(ctx, "patient.export_download", "Patient", r.patientId, { requestId: r.id });
   const plain = new PassThrough();
   pipeline(encrypted, decryptStream(), plain).catch((e) => {
-    console.error(`[ALERTA] Exportación ${r.id}: la descarga falló a mitad`, e instanceof Error ? e.message : e);
+    console.error(`[ALERTA] Exportación ${r.id}: la descarga falló a mitad`, safeErrorSummary(e));
   });
   return { stream: plain, fileName: `exportacion-${r.createdAt.toISOString().slice(0, 10)}-${r.id.slice(-6)}.zip`, bytes: Number(r.bytes) };
 }
@@ -162,7 +163,7 @@ export async function runExport(requestId: string, signal: AbortSignal, attemptT
       return n.count === 1;
     });
     if (!won) {
-      await store.remove(key).catch((e) => console.error(`[ALERTA] Exportación ${r.id}: no se pudo borrar el fichero de un intento sobrante`, e instanceof Error ? e.message : e));
+      await store.remove(key).catch((e) => console.error(`[ALERTA] Exportación ${r.id}: no se pudo borrar el fichero de un intento sobrante`, safeErrorSummary(e)));
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -196,7 +197,7 @@ export async function exportMaintenance(now = new Date()) {
       await auditSystem(r.clinicId, "patient.export_expired", "Patient", r.patientId, { requestId: r.id });
       removed++;
     } catch (e) {
-      console.error(`[ALERTA] No se pudo borrar la exportación caducada ${r.id}`, e instanceof Error ? e.message : e);
+      console.error(`[ALERTA] No se pudo borrar la exportación caducada ${r.id}`, safeErrorSummary(e));
     }
   }
   const open = await openJobPayloadValues(exportQueue.name, "requestId");

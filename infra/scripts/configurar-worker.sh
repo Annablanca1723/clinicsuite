@@ -13,7 +13,7 @@ for u in copia@.service copia-horaria.timer copia-diaria.timer restaurar-prueba.
 done
 copiar "$W" "$SECRETOS/copias.env" /etc/clinicsuite/copias.env
 copiar "$W" "$SECRETOS/copias-clave.txt" /etc/clinicsuite/copias-clave.txt
-printf 'DOMINIO=%s\nEMAIL_AVISOS=%s\nIMAGEN=%s\n' "$(salida .dominio.value)" "$(salida .email_avisos.value)" "$(salida .imagen.value)" \
+printf 'DOMINIO=%s\nEMAIL_AVISOS=%s\nIMAGEN=%s\nENTORNO=%s\n' "$(salida .dominio.value)" "$(salida .email_avisos.value)" "$(salida .imagen.value)" "$ENTORNO" \
   | remoto "$W" "sudo sh -c 'cat > /etc/clinicsuite/entorno.env'"
 # Clave de DNS (solo TXT _acme-challenge): directamente del estado de Terraform al worker, por la entrada
 # estándar (ni en disco local ni en argumentos). Los servidores web no la tienen nunca.

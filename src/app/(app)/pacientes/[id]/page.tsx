@@ -16,6 +16,9 @@ import { chf } from "@/lib/money";
 import { fDate, fDateTime, isoDay, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { SignaturePad } from "@/components/signature-pad";
+import { BlockError, BlockedAction } from "@/components/block-error";
+import { failed, load, valueOr } from "@/lib/blocks";
+import { consentBlockers, injectionBlockers, photoUploadBlockers } from "./gates";
 
 const ANAMNESIS_QUESTIONS: { key: string; label: string }[] = [
   { key: "alergias", label: "Alergias (medicamentos, lidocaína, látex…)" },
@@ -139,21 +142,39 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const p = await orNotFound(getPatient(ctx, id));
   const clinical = can(ctx, "clinical.view");
   const medical = ctx.edition === "MEDICAL";
-  const [record, anamneses, lots, templates, appts, invoices, photos] = await Promise.all([
-    clinical ? getClinicalRecord(ctx, id) : null,
-    clinical ? listAnamneses(ctx, id) : [],
-    can(ctx, "injection.create") ? usableLots(ctx) : [],
-    can(ctx, "consent.collect") ? listConsentTemplates(ctx) : [],
-    listPatientAppointments(ctx, id),
-    can(ctx, "billing.view") ? listPatientInvoices(ctx, id) : [],
-    clinical ? listPhotos(ctx, id) : [],
+  const injects = can(ctx, "injection.create");
+  // Cada parte se carga por separado: si una falla, esa parte avisa y el resto de la ficha funciona.
+  const [recordR, anamnesesR, lotsR, templatesR, apptsR, invoicesR, photosR, photoConsentR, warningsR, validConsentsR, doctorsR, holdR] = await Promise.all([
+    load("historia clínica", async () => (clinical ? getClinicalRecord(ctx, id) : null)),
+    load("anamnesis", async () => (clinical ? listAnamneses(ctx, id) : [])),
+    load("lotes", async () => (injects ? usableLots(ctx) : [])),
+    load("plantillas de consentimiento", async () => (can(ctx, "consent.collect") ? listConsentTemplates(ctx) : [])),
+    load("citas", () => listPatientAppointments(ctx, id)),
+    load("facturas", async () => (can(ctx, "billing.view") ? listPatientInvoices(ctx, id) : [])),
+    load("fotos", async () => (clinical ? listPhotos(ctx, id) : [])),
+    load("consentimiento de fotos", async () => (clinical ? hasPhotoConsent(ctx, id) : false)),
+    load("avisos clínicos", async () => (injects ? (await clinicalWarnings(ctx, id)).items : [])),
+    load("consentimientos vigentes", async () => (injects ? validTreatmentConsents(ctx, id) : [])),
+    load("médicos", async () => (injects || can(ctx, "consent.collect") ? listActiveDoctors(ctx) : [])),
+    // Bloqueo legal: dirección lo ve y lo levanta aquí, sin ver datos de salud (sea o no médica).
+    load("bloqueo legal", async () => (ctx.role === "OWNER" && medical ? activeLegalHold(ctx, id) : null)),
   ]);
-  const photoConsent = clinical ? await hasPhotoConsent(ctx, id) : false;
-  const warnings = can(ctx, "injection.create") ? (await clinicalWarnings(ctx, id)).items : [];
-  const validConsents = can(ctx, "injection.create") ? await validTreatmentConsents(ctx, id) : [];
-  const doctors = can(ctx, "injection.create") || can(ctx, "consent.collect") ? await listActiveDoctors(ctx) : [];
-  // Bloqueo legal: dirección lo ve y lo levanta aquí, sin ver datos de salud (sea o no médica).
-  const hold = ctx.role === "OWNER" && medical ? await activeLegalHold(ctx, id) : null;
+  const record = valueOr(recordR, null);
+  const anamneses = valueOr(anamnesesR, []);
+  const lots = valueOr(lotsR, []);
+  const templates = valueOr(templatesR, []);
+  const appts = valueOr(apptsR, []);
+  const invoices = valueOr(invoicesR, []);
+  const photos = valueOr(photosR, []);
+  const photoConsent = valueOr(photoConsentR, false);
+  const warnings = valueOr(warningsR, []);
+  const validConsents = valueOr(validConsentsR, []);
+  const doctors = valueOr(doctorsR, []);
+  const hold = valueOr(holdR, null);
+  // Seguridad clínica: estos formularios solo se ofrecen si TODO lo que necesitan se ha cargado (./gates.ts).
+  const injectionBlocked = injectionBlockers({ record: recordR, warnings: warningsR, anamneses: anamnesesR, validConsents: validConsentsR, lots: lotsR, doctors: doctorsR });
+  const consentBlocked = consentBlockers({ templates: templatesR, doctors: doctorsR });
+  const photoUploadBlocked = photoUploadBlockers({ photoConsent: photoConsentR });
   const productName = new Map(lots.map((l) => [l.product.id, l.product.name]));
   // Consentimiento elegido para firmar: su texto completo se muestra antes de la firma.
   const toSign = templates.find((t) => t.id === sp.consentimiento) ?? null;
@@ -179,6 +200,12 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
 
       <div className="grid gap-6 xl:grid-cols-2">
         {/* Inyectables */}
+        {clinical && !recordR.ok && (
+          <section className="card">
+            <h2 className="h2">Inyectables, notas y consentimientos</h2>
+            <BlockError what="La historia clínica" failures={failed(recordR)} />
+          </section>
+        )}
         {record && (
           <section className="card">
             <h2 className="h2">Inyectables y trazabilidad</h2>
@@ -197,7 +224,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               </tbody>
             </table>
             {record.injections.length === 0 && <p className="text-sm text-stone-500">Sin registros.</p>}
-            {can(ctx, "injection.create") && (
+            {injects && injectionBlocked.length > 0 && <BlockedAction action="Registrar una inyección" failures={injectionBlocked} />}
+            {injects && injectionBlocked.length === 0 && (
               <form action={inject} className="mt-4 grid gap-2 md:grid-cols-5">
                 <input type="hidden" name="id" value={id} />
                 {/* En qué consentimiento se basa: el médico decide si vuelve a informar. */}
@@ -281,7 +309,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         {clinical && (
           <section className="card xl:col-span-2">
             <h2 className="h2">Fotos clínicas</h2>
-            {!photoConsent && <p data-testid="photo-consent-missing" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Sin consentimiento para fotos clínicas: la paciente tiene que firmar el consentimiento «fotos clínicas» en la tablet (sección Consentimientos).</p>}
+            {!photosR.ok && <BlockError what="La galería de fotos" failures={failed(photosR)} />}
+            {photoConsentR.ok && !photoConsent && <p data-testid="photo-consent-missing" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">Sin consentimiento para fotos clínicas: la paciente tiene que firmar el consentimiento «fotos clínicas» en la tablet (sección Consentimientos).</p>}
             {photoZones.map((zone) => (
               <div key={zone} className="mb-4">
                 <div className="mb-1 text-xs font-medium uppercase tracking-wide text-stone-500">{zone}</div>
@@ -301,7 +330,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
                 </div>
               </div>
             ))}
-            {photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
+            {photosR.ok && photos.length === 0 && <p className="text-sm text-stone-500">Sin fotos.</p>}
+            {can(ctx, "clinical.edit") && photoUploadBlocked.length > 0 && <BlockedAction action="Subir fotos" failures={photoUploadBlocked} />}
             {isPhysician(ctx) && <Link href={`/pacientes/${id}/fotos-retiradas`} className="text-xs text-stone-500 underline">Fotos retiradas</Link>}
             {can(ctx, "clinical.edit") && photoConsent && (
               <form action={photo} className="mt-2 grid gap-2 md:grid-cols-6">
@@ -320,6 +350,12 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           </section>
         )}
 
+        {!holdR.ok && (
+          <section className="card">
+            <h2 className="h2">Bloqueo legal</h2>
+            <BlockError what="El estado del bloqueo legal" failures={failed(holdR)} />
+          </section>
+        )}
         {hold && (
           <section className="card border-amber-300 bg-amber-50" data-testid="legal-hold">
             <h2 className="h2">Bloqueo legal activo</h2>
@@ -353,8 +389,9 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               ))}
               {record.consents.length === 0 && <li className="text-stone-500">Ninguno firmado.</li>}
             </ul>
-          ) : <p className="text-sm text-stone-500">El detalle de consentimientos lo ve el personal clínico.</p>}
-          {can(ctx, "consent.collect") && templates.length > 0 && (
+          ) : clinical ? <BlockError what="La lista de consentimientos" failures={failed(recordR)} /> : <p className="text-sm text-stone-500">El detalle de consentimientos lo ve el personal clínico.</p>}
+          {can(ctx, "consent.collect") && consentBlocked.length > 0 && <BlockedAction action="Recoger un consentimiento" failures={consentBlocked} />}
+          {can(ctx, "consent.collect") && consentBlocked.length === 0 && templates.length > 0 && (
             <div className="mt-4 space-y-2">
               <div className="flex flex-wrap gap-2 text-sm">
                 <span className="text-stone-600">Firmar:</span>
@@ -388,6 +425,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         {clinical && (
           <section className="card">
             <h2 className="h2">Anamnesis {last && <span className="text-xs font-normal text-stone-500">versión {last.version}, {fDate(last.createdAt)}</span>}</h2>
+            {/* Si no se ha cargado, NO se ofrece el formulario: guardarlo vacío crearía una versión en blanco. */}
+            {!anamnesesR.ok ? <BlockError what="La anamnesis" failures={failed(anamnesesR)} /> : (
             <form action={saveAnamnesis} className="space-y-2">
               <input type="hidden" name="id" value={id} />
               {ANAMNESIS_QUESTIONS.map((q) => (
@@ -398,6 +437,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               ))}
               {can(ctx, "clinical.edit") && <button className="btn">Guardar como nueva versión</button>}
             </form>
+            )}
             {anamneses.length > 1 && <p className="mt-2 text-xs text-stone-500">{anamneses.length - 1} versiones anteriores guardadas.</p>}
           </section>
         )}
@@ -444,6 +484,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
         {/* Citas y facturas */}
         <section className="card">
           <h2 className="h2">Citas</h2>
+          {!apptsR.ok && <BlockError what="La lista de citas" failures={failed(apptsR)} />}
           <table className="table">
             <tbody>
               {appts.map((a) => (
@@ -451,7 +492,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               ))}
             </tbody>
           </table>
-          {appts.length === 0 && <p className="text-sm text-stone-500">Sin citas.</p>}
+          {apptsR.ok && appts.length === 0 && <p className="text-sm text-stone-500">Sin citas.</p>}
+          {!invoicesR.ok && <><h2 className="h2 mt-6">Facturas</h2><BlockError what="La lista de facturas" failures={failed(invoicesR)} /></>}
           {invoices.length > 0 && (
             <>
               <h2 className="h2 mt-6">Facturas</h2>

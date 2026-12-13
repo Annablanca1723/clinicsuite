@@ -5,10 +5,15 @@ import { codeAt, currentStep } from "../src/lib/totp";
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
 const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"; // ver prisma/seed.ts
 
-/** Escribe un código de la app; si el del intervalo actual ya se usó (otra prueba), usa el siguiente. */
+/**
+ * Escribe un código de la app. Cada código vale una sola vez: si otra prueba ya gastó el del intervalo actual y
+ * el siguiente, espera al primer intervalo sin usar (como haría una persona: esperar al código nuevo).
+ */
 async function enterCode(page: Page, secret: string, button: string) {
-  for (const offset of [0, 1]) {
-    await page.fill("input[name=code]", codeAt(secret, currentStep() + offset));
+  const start = currentStep();
+  for (const step of [start, start + 1, start + 2]) {
+    while (currentStep() < step - 1) await page.waitForTimeout(1000); // se acepta ±1 intervalo
+    await page.fill("input[name=code]", codeAt(secret, step));
     // Se espera a una URL distinta de la actual (tras un primer intento fallido, la actual ya lleva «error»).
     const before = page.url();
     await Promise.all([page.waitForURL((u) => u.href !== before && (!u.pathname.startsWith("/login") || u.search.includes("error"))), page.click(`button:has-text('${button}')`)]);
@@ -403,4 +408,55 @@ test("exportación nLPD: se prepara en segundo plano (worker) y se descarga el Z
     worker.kill("SIGTERM");
     await new Promise((r) => worker.once("exit", r));
   }
+});
+
+test("en bloques: si falla una parte, el resto funciona; sin avisos clínicos no se ofrece inyectar", async ({ page, context }) => {
+  await loginDemo(page, "medico@lumen.demo");
+  await page.goto("/pacientes");
+  await page.fill("input[name=firstName]", "Bea");
+  await page.fill("input[name=lastName]", `Bloques${Date.now()}`);
+  await Promise.all([page.waitForURL(/\/pacientes\/c/), page.click("button:has-text('Crear ficha')")]);
+  const ficha = page.url().split("?")[0];
+  const fallos = async (list: string) => {
+    await context.addCookies([{ name: "clinicsuite_fallos", value: encodeURIComponent(list).replace(/%2C/g, ","), url: new URL("/", ficha).toString() }]);
+    await page.goto(ficha);
+  };
+
+  // Fallan las citas y las fotos: avisos en su sitio, y los datos de la paciente se siguen guardando.
+  await fallos("citas,fotos");
+  await expect(page.locator("[data-testid=block-error][data-section=citas]")).toBeVisible();
+  await expect(page.locator("[data-testid=block-error][data-section=fotos]")).toBeVisible();
+  await expect(page.locator("h1")).toContainText("Bea");
+  await page.fill("input[name=phone]", "+41 79 123 45 67");
+  await submit(page, "Guardar datos");
+  await expect(page.locator("input[name=phone]")).toHaveValue("+41 79 123 45 67");
+
+  // Fallan los avisos clínicos: el formulario de inyección NO se ofrece (seguridad clínica).
+  await fallos("avisos clínicos");
+  await expect(page.locator("[data-testid=blocked-action]")).toContainText("Registrar una inyección");
+  await expect(page.locator("button:has-text('Registrar punto de inyección')")).toHaveCount(0);
+  await expect(page.getByTestId("injection-warnings")).toHaveCount(0);
+
+  // Falla la anamnesis: no se ofrece guardarla (se guardaría una versión en blanco).
+  await fallos("anamnesis");
+  await expect(page.locator("[data-testid=block-error][data-section=anamnesis]")).toBeVisible();
+  await expect(page.locator("button:has-text('Guardar como nueva versión')")).toHaveCount(0);
+  // …y tampoco inyectar: la casilla «He revisado la anamnesis» no se puede marcar sin verla (revisión clínica A1).
+  await expect(page.locator("[data-testid=blocked-action]")).toContainText("Registrar una inyección");
+  await expect(page.locator("button:has-text('Registrar punto de inyección')")).toHaveCount(0);
+
+  // Una pantalla entera que falla (Caja) se queda en su sección: el menú y la Agenda siguen.
+  await fallos("pantalla:caja");
+  await page.goto("/caja");
+  await expect(page.locator("[data-testid=error-page][data-section=Caja]")).toBeVisible();
+  await expect(page.locator("aside a:has-text('Agenda')")).toBeVisible();
+  await page.click("aside a:has-text('Agenda')");
+  await expect(page.locator("[data-testid=error-page]")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/agenda/);
+
+  // Sin fallos simulados todo vuelve a la normalidad.
+  await context.clearCookies({ name: "clinicsuite_fallos" });
+  await page.goto(ficha);
+  await expect(page.locator("[data-testid=block-error]")).toHaveCount(0);
+  await expect(page.locator("button:has-text('Registrar punto de inyección')")).toHaveCount(1);
 });

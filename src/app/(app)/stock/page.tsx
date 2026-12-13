@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { pageFault } from "@/lib/blocks";
 import type { ProductUnit } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
 import { adjustLot, createProduct, listStock, receiveLot } from "@/modules/inventory";
@@ -37,6 +38,7 @@ async function adjust(form: FormData) {
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("stock.view");
+  await pageFault("stock");
   const sp = await searchParams;
   const products = await listStock(ctx);
   const edit = can(ctx, "stock.edit");

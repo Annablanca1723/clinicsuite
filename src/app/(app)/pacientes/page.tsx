@@ -1,4 +1,5 @@
 import { EDITION_INFO } from "@/lib/edition";
+import { pageFault } from "@/lib/blocks";
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
 import { createPatient, listPatients } from "@/modules/patients";
@@ -25,6 +26,7 @@ async function create(form: FormData) {
 
 export default async function Patients({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("patient.view");
+  await pageFault("pacientes");
   const sp = await searchParams;
   const patients = await listPatients(ctx, sp.q ?? "");
   return (

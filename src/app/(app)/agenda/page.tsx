@@ -1,4 +1,5 @@
 import "@/modules/wiring";
+import { pageFault } from "@/lib/blocks";
 import Link from "next/link";
 import type { AppointmentStatus } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
@@ -46,6 +47,7 @@ async function complete(form: FormData) {
 
 export default async function Agenda({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("agenda.view");
+  await pageFault("agenda");
   const sp = await searchParams;
   const day = sp.dia ?? isoDay(new Date());
   const from = new Date(`${day}T00:00`);

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { db } from "@/lib/db";
+import { BusinessError } from "@/lib/errors";
 import { claim, complete, defineQueue, enqueue, PermanentJobError, Worker, type QueueSpec } from "@/lib/jobs";
 import { makeClinic } from "./helpers";
 
@@ -106,13 +107,13 @@ describe("cola de trabajos", () => {
   it("agotados los intentos queda DEAD (visible, no se pierde) y avisa una sola vez", async () => {
     const q = queue({ maxAttempts: 3 });
     const dead: string[] = [];
-    const w = new Worker({ log: quiet }).register(q, async () => { throw new Error("siempre falla"); }, async (_p, info) => { dead.push(info.error); });
+    const w = new Worker({ log: quiet }).register(q, async () => { throw new BusinessError("siempre falla"); }, async (_p, info) => { dead.push(info.error); });
     await enqueue(q, { n: 1 });
     await runUntilIdle([w], q);
     const [j] = await jobsOf(q);
     expect(j.status).toBe("DEAD");
     expect(j.attempts).toBe(3);
-    expect(j.lastError).toMatch(/siempre falla/);
+    expect(j.lastError).toMatch(/siempre falla/); // nuestros errores conservan el mensaje; los ajenos, solo tipo y código
     expect(dead).toHaveLength(1);
   });
 
