@@ -18,10 +18,14 @@ export interface DomainEvents {
     appointmentId: string;
     patientId: string;
     practitionerId: string;
+    /** Inicio de la cita: da la fecha de la prestación de la factura. */
+    startsAt: Date;
     service: {
       name: string;
       priceRappen: number;
       vatRateBp: number;
+      /** FIXED: vale vatRateBp. AESTHETIC: el IVA depende de si lo hace el médico en persona (src/lib/vat.ts). */
+      vatRule: "FIXED" | "AESTHETIC";
       billingType: "PRIVATE" | "TARDOC";
       tardocCode: string | null;
     };

@@ -112,13 +112,14 @@ describe("cita completa: inyectable con lote, nota, consentimiento y factura", (
 
     await completeAppointment(c.ctx.RECEPTION, appt.id);
     const invoice = (await invoiceForAppointment(c.ctx.RECEPTION, appt.id))!;
-    expect(invoice.totalRappen).toBe(48645); // 450.00 + 8,1 % = 486.45
+    // Estético hecho por el médico en persona: sin IVA (art. 34 al. 3 a OIVA).
+    expect(invoice.totalRappen).toBe(45000);
     await addLine(c.ctx.RECEPTION, invoice.id, { description: "Crema post-tratamiento", quantity: 1, unitPriceRappen: 3500, vatRateBp: 810 });
     const issued = await issueInvoice(c.ctx.RECEPTION, invoice.id);
     expect(issued.number).toMatch(/^\d{4}-00001$/);
     const updated = await db.invoice.findUniqueOrThrow({ where: { id: invoice.id } });
-    expect(updated.totalRappen).toBe(52430); // 485.00 + 39.29 IVA = 524.29 -> 524.30
-    await registerPayment(c.ctx.RECEPTION, invoice.id, "TWINT", 52430);
+    expect(updated.totalRappen).toBe(48785); // 450.00 sin IVA + 35.00 + 2.84 IVA (8,1 %) = 487.84 -> 487.85
+    await registerPayment(c.ctx.RECEPTION, invoice.id, "TWINT", 48785);
     expect((await db.invoice.findUniqueOrThrow({ where: { id: invoice.id } })).status).toBe("PAID");
     await expect(cancelInvoice(c.ctx.RECEPTION, invoice.id, "error")).rejects.toThrow(/cobros/);
   });

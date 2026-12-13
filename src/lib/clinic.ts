@@ -1,5 +1,11 @@
 // Ajustes de la clínica que necesitan los módulos (la tabla Clinic es de la plataforma).
+import type { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { db } from "@/lib/db";
+import { audit } from "@/lib/audit";
+import { assertCan } from "@/lib/rbac";
+import { BusinessError } from "@/lib/errors";
+import { compactIban, isValidPostalCode, isValidSwissIban, normalizeVatNumber } from "@/lib/swiss";
 import type { Ctx } from "@/lib/context";
 
 /** Meses que vale un consentimiento de tratamiento firmado en esta clínica (12 por defecto). */
@@ -17,4 +23,61 @@ export function addMonths(signedAt: Date, months: number): Date {
   const last = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate();
   d.setUTCDate(Math.min(day, last));
   return d;
+}
+
+// ---------- Datos de facturación de la clínica (dirección solo dirección) ----------
+
+export const clinicBillingInput = z.object({
+  name: z.string().trim().min(2, "Falta el nombre de la clínica").max(70),
+  street: z.string().trim().min(1, "Falta la calle").max(70),
+  houseNumber: z.string().trim().max(16).optional().nullable().transform((v) => v || null),
+  postalCode: z.string().trim().min(1, "Falta el código postal").max(16),
+  town: z.string().trim().min(1, "Falta la población").max(35),
+  country: z.string().trim().toUpperCase().regex(/^(CH|LI)$/, "La clínica tiene que estar en Suiza o Liechtenstein").default("CH"),
+  iban: z.string().transform(compactIban).refine(isValidSwissIban, "IBAN no válido: tiene que ser una cuenta suiza o de Liechtenstein (CH o LI)"),
+  vatNumber: z.string().trim().optional().nullable().transform((v, c) => {
+    if (!v) return null;
+    const n = normalizeVatNumber(v);
+    if (!n) c.addIssue({ code: "custom", message: "Nº de IVA no válido: formato CHE-123.456.789 MWST (o TVA/IVA) con su dígito de control" });
+    return n;
+  }),
+  paymentTermDays: z.coerce.number().int().min(0).max(120),
+});
+
+export async function getClinicBilling(ctx: Ctx) {
+  assertCan(ctx, "settings.edit");
+  return db.clinic.findUniqueOrThrow({
+    where: { id: ctx.clinicId },
+    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatNumber: true, paymentTermDays: true, canton: true },
+  });
+}
+
+export async function updateClinicBilling(ctx: Ctx, input: z.input<typeof clinicBillingInput>) {
+  assertCan(ctx, "settings.edit");
+  const r = clinicBillingInput.safeParse(input);
+  if (!r.success) throw new BusinessError(r.error.issues.map((i) => i.message).join(". "));
+  const d = r.data;
+  if (!isValidPostalCode(d.postalCode, d.country)) throw new BusinessError("El código postal no es válido");
+  await db.clinic.update({ where: { id: ctx.clinicId }, data: d });
+  // Sin el IBAN en el registro (solo que cambió).
+  await audit(ctx, "clinic.billing_update", "Clinic", ctx.clinicId, { vatNumber: !!d.vatNumber, paymentTermDays: d.paymentTermDays });
+}
+
+/** Lo que la caja necesita para emitir: datos de quien factura. Lanza si faltan. Sin permiso propio (lo usa la caja). */
+export async function clinicIssuer(ctx: Ctx, tx: Prisma.TransactionClient = db) {
+  const c = await tx.clinic.findUniqueOrThrow({
+    where: { id: ctx.clinicId },
+    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatNumber: true, paymentTermDays: true, canton: true },
+  });
+  if (!c.street || !c.postalCode || !c.town || !c.iban || !isValidSwissIban(c.iban)) {
+    throw new BusinessError("Faltan los datos de facturación de la clínica (dirección e IBAN): dirección los completa en Ajustes › Facturación");
+  }
+  return { ...c, street: c.street, postalCode: c.postalCode, town: c.town, iban: compactIban(c.iban) };
+}
+
+/** Idioma de la QR-factura y de la factura impresa según el cantón (la QR-factura solo admite DE, FR, IT o EN). */
+export function invoiceLanguage(canton: string): "de" | "fr" | "it" {
+  if (["GE", "VD", "NE", "JU"].includes(canton)) return "fr";
+  if (canton === "TI") return "it";
+  return "de";
 }

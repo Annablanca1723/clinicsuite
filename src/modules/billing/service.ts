@@ -7,7 +7,10 @@ import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
-import { assertPatient, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
+import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
+import { clinicIssuer, invoiceLanguage } from "@/lib/clinic";
+import { referenceFor } from "./qrbill";
+import { serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP } from "@/lib/vat";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
@@ -28,7 +31,7 @@ export async function getInvoice(ctx: Ctx, id: string) {
   assertCan(ctx, "billing.view");
   const inv = await db.invoice.findFirst({
     where: { id, clinicId: ctx.clinicId },
-    include: { lines: true, payments: true, patient: true, appointment: { include: { practitioner: true, service: true } }, clinic: true },
+    include: { lines: true, payments: true, patient: true, provider: { select: { id: true, name: true, gln: true } }, appointment: { include: { practitioner: true, service: true } }, clinic: true },
   });
   if (!inv) throw new NotFoundError("Factura");
   await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
@@ -56,12 +59,17 @@ export async function invoiceForAppointment(ctx: Ctx, appointmentId: string) {
 export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["appointment.completed"]) {
   const existing = await tx.invoice.findUnique({ where: { appointmentId: e.appointmentId } });
   if (existing) return;
-  const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp: e.service.vatRateBp }]);
+  // El IVA del tratamiento estético depende de quién lo hace (src/lib/vat.ts), no de quién factura.
+  const performer = await tx.user.findUnique({ where: { id: e.practitionerId }, select: { role: true, gln: true } });
+  const vatRateBp = serviceVatRateBp(e.service, performer);
+  const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp }]);
   const inv = await tx.invoice.create({
     data: {
       clinicId: ctx.clinicId,
       patientId: e.patientId,
       appointmentId: e.appointmentId,
+      providerId: e.practitionerId,
+      serviceDate: swissDay(e.startsAt),
       billingType: e.service.billingType,
       subtotalRappen: t.subtotal,
       vatRappen: t.vat,
@@ -71,14 +79,14 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
           description: e.service.name,
           quantity: 1,
           unitPriceRappen: e.service.priceRappen,
-          vatRateBp: e.service.vatRateBp,
+          vatRateBp,
           tardocCode: e.service.tardocCode,
           lineTotalRappen: e.service.priceRappen,
         },
       },
     },
   });
-  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed" }, tx);
+  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp }, tx);
 }
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
@@ -110,14 +118,28 @@ async function draft(ctx: Ctx, id: string) {
   return inv;
 }
 
+/**
+ * Bloquea la factura (SELECT … FOR UPDATE) dentro de la transacción y comprueba que sigue en borrador.
+ * Emitir y cambiar líneas pasan siempre por aquí: si dos personas lo hacen a la vez, una espera a la otra.
+ */
+async function lockDraft(tx: Tx, ctx: Ctx, id: string) {
+  const rows = await tx.$queryRaw<{ status: string }[]>`SELECT "status"::text AS status FROM "Invoice" WHERE "id" = ${id} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
+  if (!rows.length) throw new NotFoundError("Factura");
+  if (rows[0].status !== "DRAFT") throw new BusinessError("Solo se pueden cambiar facturas en borrador");
+}
+
 async function recompute(tx: Tx, invoiceId: string) {
   const lines = await tx.invoiceLine.findMany({ where: { invoiceId } });
   const t = invoiceTotals(lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
+  if (t.total > MAX_INVOICE_RAPPEN) throw new BusinessError("El total de la factura supera el máximo de 1 000 000 CHF");
   await tx.invoice.update({
     where: { id: invoiceId },
     data: { subtotalRappen: t.subtotal, vatRappen: t.vat, totalRappen: t.total },
   });
 }
+
+const MAX_LINE_RAPPEN = 50_000_000; // 500 000 CHF por línea
+const MAX_INVOICE_RAPPEN = 100_000_000; // 1 000 000 CHF por factura (muy por debajo del límite int4)
 
 export async function addLine(
   ctx: Ctx,
@@ -125,49 +147,105 @@ export async function addLine(
   line: { description: string; quantity: number; unitPriceRappen: number; vatRateBp: number; tardocCode?: string | null },
 ) {
   assertCan(ctx, "billing.edit");
-  await draft(ctx, invoiceId);
   if (!line.description.trim()) throw new BusinessError("Falta la descripción");
-  if (!(line.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
-  if (![0, 260, 380, 810].includes(line.vatRateBp)) throw new BusinessError("Tipo de IVA no válido en Suiza");
+  if (!Number.isFinite(line.quantity) || !(line.quantity > 0) || line.quantity > 10_000) throw new BusinessError("La cantidad debe ser un número mayor que cero");
+  // La cantidad se guarda con 2 decimales: con más, la línea impresa no cuadraría con su importe.
+  if (Math.abs(line.quantity * 100 - Math.round(line.quantity * 100)) > 1e-9) throw new BusinessError("La cantidad admite como mucho 2 decimales");
+  if (!Number.isInteger(line.unitPriceRappen) || line.unitPriceRappen < 0) throw new BusinessError("Precio no válido");
+  if (!(SWISS_VAT_RATES_BP as readonly number[]).includes(line.vatRateBp)) throw new BusinessError("Tipo de IVA no válido en Suiza");
+  const net = lineNet(line);
+  if (line.unitPriceRappen > MAX_LINE_RAPPEN || net > MAX_LINE_RAPPEN) throw new BusinessError("Importe demasiado alto para una línea (máximo 500 000 CHF)");
   await db.$transaction(async (tx) => {
-    await tx.invoiceLine.create({ data: { ...line, invoiceId, lineTotalRappen: lineNet(line) } });
+    await lockDraft(tx, ctx, invoiceId);
+    await tx.invoiceLine.create({ data: { ...line, invoiceId, lineTotalRappen: net } });
     await recompute(tx, invoiceId);
   });
 }
 
 export async function removeLine(ctx: Ctx, invoiceId: string, lineId: string) {
   assertCan(ctx, "billing.edit");
-  await draft(ctx, invoiceId);
   await db.$transaction(async (tx) => {
+    await lockDraft(tx, ctx, invoiceId);
     await tx.invoiceLine.deleteMany({ where: { id: lineId, invoiceId } });
     await recompute(tx, invoiceId);
   });
 }
 
-/** Emitir: asigna número correlativo por año (sin huecos) y, si es TARDOC, la envía al conector. */
+/** Profesionales que pueden constar como quien hizo el tratamiento (no recepción). */
+export async function listProviders(ctx: Ctx) {
+  assertCan(ctx, "billing.view");
+  return db.user.findMany({
+    where: { clinicId: ctx.clinicId, active: true, role: { in: ["OWNER", "DOCTOR", "NURSE", "THERAPIST"] } },
+    select: { id: true, name: true, role: true, gln: true },
+    orderBy: { name: "asc" },
+  });
+}
+
+/**
+ * Borrador sin cita: fecha de la prestación y profesional que hizo el tratamiento (art. 26 al. 2 LIVA).
+ * En las facturas de una cita los dos vienen de la cita y no se cambian aquí.
+ */
+export async function setInvoiceService(ctx: Ctx, invoiceId: string, input: { serviceDate: string; providerId: string | null }) {
+  assertCan(ctx, "billing.edit");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.serviceDate)) throw new BusinessError("Fecha del tratamiento no válida");
+  const serviceDate = new Date(`${input.serviceDate}T00:00:00Z`);
+  if (Number.isNaN(serviceDate.getTime()) || serviceDate > swissDay(new Date())) throw new BusinessError("La fecha del tratamiento no puede ser futura");
+  if (input.providerId) {
+    const ok = await db.user.count({ where: { id: input.providerId, clinicId: ctx.clinicId, active: true, role: { in: ["OWNER", "DOCTOR", "NURSE", "THERAPIST"] } } });
+    if (!ok) throw new BusinessError("Elige un profesional de la clínica");
+  }
+  await db.$transaction(async (tx) => {
+    await lockDraft(tx, ctx, invoiceId);
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId } });
+    if (inv.appointmentId) throw new BusinessError("La fecha y el profesional de esta factura vienen de la cita");
+    await tx.invoice.update({ where: { id: invoiceId }, data: { serviceDate, providerId: input.providerId } });
+    await audit(ctx, "invoice.service", "Invoice", invoiceId, { providerId: input.providerId }, tx);
+  });
+}
+
+/**
+ * Emitir: asigna número correlativo por año (sin huecos) y, si es TARDOC, la envía al conector.
+ * Todo se comprueba DENTRO de la transacción con la factura bloqueada (FOR UPDATE): nadie puede añadir
+ * una línea entre la comprobación y la emisión (revisión fiscal M3).
+ */
 export async function issueInvoice(ctx: Ctx, id: string) {
   assertCan(ctx, "billing.edit");
-  const inv = await draft(ctx, id);
-  const lineCount = await db.invoiceLine.count({ where: { invoiceId: id } });
-  if (lineCount === 0) throw new BusinessError("La factura no tiene líneas");
-
-  const loadFull = () =>
-    db.invoice.findUniqueOrThrow({
-      where: { id },
-      include: { lines: true, patient: true, appointment: { include: { practitioner: true } } },
-    });
-  const providerOf = async (full: Awaited<ReturnType<typeof loadFull>>) =>
-    full.appointment?.practitioner ?? (await db.user.findUniqueOrThrow({ where: { id: ctx.userId } }));
-
-  // TARDOC: se valida ANTES de numerar, para no dejar facturas emitidas que la caja rechazaría.
-  if (inv.billingType === "TARDOC") {
-    const full = await loadFull();
-    const errors = validateTardoc({ invoice: full, patient: full.patient, provider: await providerOf(full) });
-    if (errors.length) throw new BusinessError(errors.join(". "));
-  }
-
+  await draft(ctx, id);
+  const issuer = await clinicIssuer(ctx);
   const year = new Date().getFullYear();
+
   const issued = await db.$transaction(async (tx) => {
+    await lockDraft(tx, ctx, id);
+    const full = await tx.invoice.findUniqueOrThrow({
+      where: { id },
+      include: { lines: true, patient: true, provider: true, appointment: { include: { practitioner: true } } },
+    });
+    if (full.lines.length === 0) throw new BusinessError("La factura no tiene líneas");
+    // Quien hizo el tratamiento (nunca quien emite): el de la cita o el elegido en el borrador.
+    const provider = full.provider ?? full.appointment?.practitioner ?? null;
+
+    // TARDOC: se valida ANTES de numerar, para no dejar facturas emitidas que la caja rechazaría.
+    if (full.billingType === "TARDOC") {
+      if (!provider) throw new BusinessError("Indica el profesional que hizo el tratamiento");
+      const errors = validateTardoc({ invoice: full, patient: full.patient, provider });
+      if (errors.length) throw new BusinessError(errors.join(". "));
+    }
+
+    // Factura válida (art. 26 LIVA y QR-factura): quién factura, a quién, IVA, fecha, vencimiento y referencia.
+    if (full.lines.some((l) => l.vatRateBp > 0) && !issuer.vatNumber) {
+      throw new BusinessError("Para cobrar IVA, la factura necesita el nº de IVA de la clínica (Ajustes › Facturación)");
+    }
+    const totals = invoiceTotals(full.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
+    if (totals.total <= 0) throw new BusinessError("Una factura de 0 CHF no se emite: quita la factura o añade el importe");
+    if (totals.total > MAX_INVOICE_RAPPEN) throw new BusinessError("El total de la factura supera el máximo de 1 000 000 CHF");
+    const debtor = await billingAddress(full.patientId, tx);
+    // Hasta 400 CHF basta un tique sin destinatario (art. 26 al. 3 LIVA + art. 57 OIVA); por encima, su dirección.
+    if (!debtor.address && totals.total > 40_000) {
+      throw new BusinessError("Falta la dirección completa de la paciente (calle, código postal y población) para una factura de más de 400 CHF");
+    }
+    // Fecha de la prestación (art. 26 al. 2 d LIVA): la de la cita, la indicada en el borrador o, si no, hoy.
+    const serviceDate = full.serviceDate ?? swissDay(new Date());
+
     const counter = await tx.invoiceCounter.upsert({
       where: { clinicId_year: { clinicId: ctx.clinicId, year } },
       create: { clinicId: ctx.clinicId, year, last: 1 },
@@ -175,16 +253,31 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     });
     const number = `${year}-${String(counter.last).padStart(5, "0")}`;
     // TARDOC: copia de los datos de seguro con los que se emite (la ficha puede cambiar después).
-    const billed = inv.billingType === "TARDOC" ? await billedInsuranceCopy(tx, inv.patientId) : {};
-    const out = await tx.invoice.update({ where: { id }, data: { status: "ISSUED", number, issuedAt: new Date(), ...billed } });
+    const billed = full.billingType === "TARDOC" ? await billedInsuranceCopy(tx, full.patientId) : {};
+    const issuedAt = new Date();
+    const dueAt = new Date(issuedAt.getTime() + issuer.paymentTermDays * 86_400_000);
+    const creditorSnapshot = {
+      name: issuer.name, street: issuer.street, houseNumber: issuer.houseNumber, postalCode: issuer.postalCode, town: issuer.town,
+      country: issuer.country, iban: issuer.iban, vatNumber: issuer.vatNumber, language: invoiceLanguage(issuer.canton),
+      provider: provider ? { name: provider.name, gln: provider.gln ?? null } : null,
+    };
+    const debtorSnapshot = { name: debtor.name, address: debtor.address };
+    const out = await tx.invoice.update({
+      where: { id },
+      data: {
+        status: "ISSUED", number, issuedAt, dueAt, paymentReference: referenceFor(issuer.iban, number).value,
+        serviceDate, providerId: provider?.id ?? null,
+        subtotalRappen: totals.subtotal, vatRappen: totals.vat, totalRappen: totals.total,
+        creditorSnapshot, debtorSnapshot, ...billed,
+      },
+    });
     await audit(ctx, "invoice.issue", "Invoice", id, { number }, tx);
     return out;
   });
 
-  if (inv.billingType === "TARDOC") {
-    const full = await loadFull();
-    const provider = await providerOf(full);
-    const res = await tardocConnector().submit({ invoice: full, patient: billedPatient(full), provider });
+  if (issued.billingType === "TARDOC") {
+    const full = await db.invoice.findUniqueOrThrow({ where: { id }, include: { lines: true, patient: true, provider: true } });
+    const res = await tardocConnector().submit({ invoice: full, patient: billedPatient(full), provider: full.provider! });
     await db.invoice.update({ where: { id }, data: { externalRef: res.externalRef } });
     await audit(ctx, "invoice.tardoc_submit", "Invoice", id, res);
   }
@@ -193,13 +286,15 @@ export async function issueInvoice(ctx: Ctx, id: string) {
 
 export async function registerPayment(ctx: Ctx, invoiceId: string, method: PaymentMethod, amountRappen: number) {
   assertCan(ctx, "billing.edit");
-  if (!(amountRappen > 0)) throw new BusinessError("El importe debe ser mayor que cero");
-  const inv = await db.invoice.findFirst({ where: { id: invoiceId, clinicId: ctx.clinicId }, include: { payments: true } });
-  if (!inv) throw new NotFoundError("Factura");
-  if (inv.status !== "ISSUED") throw new BusinessError("Solo se cobran facturas emitidas y pendientes");
-  const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0) + amountRappen;
-  if (paid > inv.totalRappen) throw new BusinessError("El cobro supera el total pendiente");
+  if (!Number.isInteger(amountRappen) || !(amountRappen > 0)) throw new BusinessError("El importe debe ser mayor que cero");
   await db.$transaction(async (tx) => {
+    // Bloqueada: dos cobros a la vez no pueden superar el total.
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
+    if (!rows.length) throw new NotFoundError("Factura");
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { payments: true } });
+    if (inv.status !== "ISSUED") throw new BusinessError("Solo se cobran facturas emitidas y pendientes");
+    const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0) + amountRappen;
+    if (paid > inv.totalRappen) throw new BusinessError("El cobro supera el total pendiente");
     await tx.payment.create({ data: { invoiceId, method, amountRappen, userId: ctx.userId } });
     if (paid === inv.totalRappen) await tx.invoice.update({ where: { id: invoiceId }, data: { status: "PAID" } });
     await audit(ctx, "invoice.payment", "Invoice", invoiceId, { method, amountRappen }, tx);
@@ -209,13 +304,16 @@ export async function registerPayment(ctx: Ctx, invoiceId: string, method: Payme
 /** Una factura emitida nunca se borra: se anula y queda en el registro. */
 export async function cancelInvoice(ctx: Ctx, id: string, reason: string) {
   assertCan(ctx, "billing.edit");
-  const inv = await db.invoice.findFirst({ where: { id, clinicId: ctx.clinicId }, include: { payments: true } });
-  if (!inv) throw new NotFoundError("Factura");
-  if (inv.status === "CANCELLED") return;
-  if (inv.payments.length) throw new BusinessError("Tiene cobros registrados: haz primero el abono");
   if (!reason.trim()) throw new BusinessError("Indica el motivo de la anulación");
-  await db.invoice.update({ where: { id }, data: { status: "CANCELLED", cancelReason: encryptOpt(reason.trim()) } });
-  await audit(ctx, "invoice.cancel", "Invoice", id, { hasReason: true });
+  await db.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Invoice" WHERE "id" = ${id} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
+    if (!rows.length) throw new NotFoundError("Factura");
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id }, include: { payments: true } });
+    if (inv.status === "CANCELLED") return;
+    if (inv.status === "PAID" || inv.payments.length) throw new BusinessError("Tiene cobros registrados: haz primero el abono");
+    await tx.invoice.update({ where: { id }, data: { status: "CANCELLED", cancelReason: encryptOpt(reason.trim()) } });
+    await audit(ctx, "invoice.cancel", "Invoice", id, { hasReason: true }, tx);
+  });
 }
 
 /** Cierre de caja del día: cobros por método. */
