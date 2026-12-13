@@ -2,7 +2,7 @@ import type { BillingType, InvoiceLineKind, Patient, PaymentMethod, Prisma } fro
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
-import { assertCan } from "@/lib/rbac";
+import { assertCan, GLN_VERIFICATION_VALID_MS } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
@@ -171,7 +171,7 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
   const existing = await tx.invoice.findUnique({ where: { appointmentId: e.appointmentId } });
   if (existing) return;
   // El IVA del tratamiento estético depende de quién lo hace (src/lib/vat.ts), no de quién factura.
-  const performer = await tx.user.findUnique({ where: { id: e.practitionerId }, select: { role: true, gln: true } });
+  const performer = await tx.user.findUnique({ where: { id: e.practitionerId }, select: { role: true, gln: true, glnVerifiedAt: true } });
   // Un centro no inscrito en el IVA lo factura todo sin IVA.
   const vatRateBp = (await clinicVatRegistered(ctx.clinicId, tx)) ? serviceVatRateBp(e.service, performer) : 0;
   const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp }]);
@@ -289,7 +289,7 @@ export async function addLine(
     // Aviso temprano (la regla de verdad se aplica al emitir, también en la base): línea sin IVA en un centro
     // inscrito, con el tratamiento ya asignado a alguien que no es profesional sanitario.
     if (vatRegistered && line.vatRateBp === 0) {
-      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { billingType: true, provider: { select: { role: true, gln: true, clinicId: true } } } });
+      const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, select: { billingType: true, provider: { select: { role: true, gln: true, glnVerifiedAt: true, clinicId: true } } } });
       if (inv.billingType === "PRIVATE" && inv.provider) {
         if (!isHealthProfessional(inv.provider, ctx.clinicId)) throw new BusinessError(ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL);
         if (!isPhysicianOf(inv.provider, ctx.clinicId) && !curative) throw new BusinessError(NURSE_ZERO_VAT_NEEDS_CURATIVE);
@@ -318,7 +318,7 @@ export async function listProviders(ctx: Ctx) {
   return db.user.findMany({
     where: {
       clinicId: ctx.clinicId, active: true,
-      OR: [{ role: { in: ["DOCTOR", "NURSE", "THERAPIST"] } }, { role: "OWNER", ...(ctx.edition === "MEDICAL" ? { gln: { not: null } } : {}) }],
+      OR: [{ role: { in: ["DOCTOR", "NURSE", "THERAPIST"] } }, { role: "OWNER", ...(ctx.edition === "MEDICAL" ? { gln: { not: null }, glnVerifiedAt: { gt: new Date(Date.now() - GLN_VERIFICATION_VALID_MS) } } : {}) }],
     },
     select: { id: true, name: true, role: true, gln: true },
     orderBy: { name: "asc" },

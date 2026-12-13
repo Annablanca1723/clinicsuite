@@ -10,6 +10,7 @@ import { checkPassword, PASSWORD_MIN } from "./password-policy";
 import { hashCode, normalizeCode, readableCode } from "./codes";
 import type { Ctx } from "./context";
 import { BusinessError } from "./errors";
+import { physicianFlag } from "./rbac";
 
 export { PASSWORD_MIN };
 export const SESSION_HOURS = 10;
@@ -266,7 +267,7 @@ export async function logout(token: string) {
 }
 
 export function ctxFromSession(s: PendingSession, ip?: string | null): Ctx {
-  return { userId: s.user.id, clinicId: s.user.clinicId, role: s.user.role, edition: s.user.clinic.edition, physician: !!s.user.gln, ip };
+  return { userId: s.user.id, clinicId: s.user.clinicId, role: s.user.role, edition: s.user.clinic.edition, physician: physicianFlag(s.user), ip };
 }
 
 /** Un dato que se muestra en pantalla un rato corto: cifrado y con caducidad dentro del propio valor. */

@@ -76,6 +76,9 @@ model User {
   role                Role
   passwordHash        String
   gln                 String? // GLN del profesional (necesario para TARDOC)
+  /// Cuándo y quién comprobó el GLN en MedReg. Sin esto, un GLN no da acceso de médico (revisión PR 28, G1).
+  glnVerifiedAt       DateTime?
+  glnVerifiedBy       String?
   active              Boolean        @default(true)
   totpSecret          String? // enc; secreto del doble factor (TOTP). Null = aún no configurado
   totpLastStep        Int? // último intervalo TOTP aceptado: impide reutilizar un código

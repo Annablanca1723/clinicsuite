@@ -272,8 +272,8 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
 
   it("IVA del tratamiento estético: sin IVA solo si lo hace el médico en persona", async () => {
     const aesthetic = { vatRule: "AESTHETIC" as const, vatRateBp: 810 };
-    expect(serviceVatRateBp(aesthetic, { role: "DOCTOR", gln: "7601000000002" })).toBe(0);
-    expect(serviceVatRateBp(aesthetic, { role: "OWNER", gln: "7601000000002" })).toBe(0);
+    expect(serviceVatRateBp(aesthetic, { role: "DOCTOR", gln: "7601000000002", glnVerifiedAt: new Date() })).toBe(0);
+    expect(serviceVatRateBp(aesthetic, { role: "OWNER", gln: "7601000000002", glnVerifiedAt: new Date() })).toBe(0);
     expect(serviceVatRateBp(aesthetic, { role: "OWNER", gln: null })).toBe(810);
     expect(serviceVatRateBp(aesthetic, { role: "NURSE", gln: null })).toBe(810);
     expect(serviceVatRateBp(aesthetic, { role: "THERAPIST", gln: null })).toBe(810);

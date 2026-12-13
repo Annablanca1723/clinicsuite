@@ -13,6 +13,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "test:e2e": "playwright test",
     "alta:direccion": "tsx scripts/alta-direccion.ts",
+    "verificar:gln": "tsx scripts/verificar-gln.ts",
     "conservacion": "tsx scripts/conservacion.ts",
     "worker": "tsx src/worker/main.ts",
     "build:worker": "esbuild src/worker/main.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/worker.mjs"

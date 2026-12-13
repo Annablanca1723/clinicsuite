@@ -67,13 +67,26 @@ export interface Actor {
  */
 const HEALTH_DATA: Permission[] = [...MEDICAL_ONLY, "privacy.export"];
 
-/** Médico a efectos clínicos: rol médico, o dirección con GLN (médico-director). */
+/**
+ * ¿Tiene esta cuenta un GLN comprobado en MedReg? Solo eso la hace médico (revisión PR 28, G1): un GLN con el
+ * dígito de control bien calculado se puede inventar. Misma regla que is_physician() en la base.
+ */
+export function physicianFlag(u: { gln: string | null; glnVerifiedAt?: Date | null }, now = Date.now()): boolean {
+  // La comprobación caduca al año: una autorización de ejercicio se puede retirar (revisión PR 29).
+  return !!u.gln && !!u.glnVerifiedAt && now - u.glnVerifiedAt.getTime() < GLN_VERIFICATION_VALID_MS;
+}
+
+/** Validez de la comprobación en MedReg: 365 días. Igual que en is_physician() de la base. */
+export const GLN_VERIFICATION_VALID_MS = 365 * 86400_000;
+
+/** Médico a efectos clínicos: rol médico o dirección (médico-director), con el GLN comprobado. */
 export function isPhysician(actor: { role: Role; physician?: boolean }): boolean {
-  return actor.role === "DOCTOR" || (actor.role === "OWNER" && !!actor.physician);
+  return (actor.role === "DOCTOR" || actor.role === "OWNER") && !!actor.physician;
 }
 
 export function can(actor: Actor, perm: Permission): boolean {
-  if (actor.edition === "MEDICAL" && actor.role === "OWNER" && !actor.physician && HEALTH_DATA.includes(perm)) return false;
+  // Dirección sin GLN comprobado, o un médico cuyo GLN aún no se ha comprobado: sin datos de salud.
+  if (actor.edition === "MEDICAL" && (actor.role === "OWNER" || actor.role === "DOCTOR") && !actor.physician && HEALTH_DATA.includes(perm)) return false;
   return EDITION_ROLES[actor.edition].includes(actor.role) && MATRIX[actor.role].includes(perm) && EDITION[actor.edition].has(perm);
 }
 
