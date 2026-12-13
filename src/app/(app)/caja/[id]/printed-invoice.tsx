@@ -4,7 +4,7 @@ import QRCode from "qrcode";
 import { formatReference, qrPayload, type QrAddress } from "@/modules/billing";
 import { formatIban } from "@/lib/swiss";
 
-type Lang = "de" | "fr" | "it";
+type Lang = "de" | "fr" | "it" | "en";
 
 const T: Record<Lang, Record<string, string>> = {
   de: {
@@ -27,6 +27,14 @@ const T: Record<Lang, Record<string, string>> = {
     receipt: "Ricevuta", payment: "Sezione pagamento", account: "Conto / Pagabile a", reference: "Riferimento", info: "Informazioni supplementari",
     payableBy: "Pagabile da", payableByBlank: "Pagabile da (nome/indirizzo)", currency: "Valuta", sum: "Importo", acceptance: "Punto di accettazione",
     cut: "Da staccare prima del versamento", treatment: "Data della prestazione",
+  },
+  // Inglés: textos de la parte de pago según la guía de SIX (Swiss Implementation Guidelines QR-bill).
+  en: {
+    invoice: "Invoice", date: "Date", due: "Payable by", vat: "VAT No.", provider: "Service provider", item: "Service", qty: "Quantity",
+    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total CHF", exempt: "excluded from VAT", cancelled: "CANCELLED", rounded: "(rounded to 5 cts.)",
+    receipt: "Receipt", payment: "Payment part", account: "Account / Payable to", reference: "Reference", info: "Additional information",
+    payableBy: "Payable by", payableByBlank: "Payable by (name/address)", currency: "Currency", sum: "Amount", acceptance: "Acceptance point",
+    cut: "Separate before paying in", treatment: "Date of service",
   },
 };
 
@@ -70,7 +78,7 @@ function addressLines(a: { name: string } & Partial<Omit<QrAddress, "name">>) {
 const SWISS_CROSS = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19.8 19.8"><rect width="19.8" height="19.8" fill="#fff"/><rect x="1.4" y="1.4" width="17" height="17" fill="#000"/><rect x="8.3" y="4" width="3.3" height="11" fill="#fff"/><rect x="4.4" y="8.3" width="11" height="3.3" fill="#fff"/></svg>`;
 
 export async function PrintedInvoice(p: PrintedInvoiceProps) {
-  const t = T[p.creditor.language];
+  const t = T[p.creditor.language] ?? T.de;
   const reference = { type: p.reference.startsWith("RF") ? ("SCOR" as const) : ("QRR" as const), value: p.reference };
   const debtorQr = p.debtor.address ? { name: p.debtor.name, ...p.debtor.address } : null;
   // Sin nº de IVA la clínica no cobra IVA: no se imprime la columna (revisión fiscal S1).

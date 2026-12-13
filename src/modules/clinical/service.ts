@@ -26,15 +26,25 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
     }),
     db.injectionRecord.findMany({
       where: { patientId },
-      include: { lot: { include: { product: true } }, practitioner: { select: { name: true } }, supervisingDoctor: { select: { name: true } } },
-      orderBy: { createdAt: "desc" },
+      include: {
+        lot: { include: { product: true } }, practitioner: { select: { name: true } }, supervisingDoctor: { select: { name: true } },
+        // Corrección (F14): el original anulado enlaza al registro bueno, y el bueno al original.
+        void: { include: { voidedBy: { select: { name: true } }, replacement: { select: { id: true, lot: { select: { lotNumber: true } } } } } },
+        movedTo: { select: { id: true } },
+        wrongPatientOf: { select: { id: true } },
+      },
+      orderBy: [{ administeredAt: "desc" }, { createdAt: "desc" }],
     }),
     db.consent.findMany({ where: { patientId }, include: { template: true, informedBy: { select: { name: true } } }, orderBy: { signedAt: "desc" } }),
   ]);
   await audit(ctx, "clinical.view", "Patient", patientId);
   return {
     notes: notes.map((n) => ({ ...n, body: decrypt(n.body) })),
-    injections: injections.map((i) => ({ ...i, zone: decrypt(i.zone) })),
+    injections: injections.map((i) => ({
+      ...i,
+      zone: decrypt(i.zone),
+      void: i.void && { ...i.void, detail: decrypt(i.void.detail) },
+    })),
     consents: consents.map(({ signatureData, ...c }) => ({ ...c, hasSignature: !!signatureData })),
   };
 }
@@ -254,7 +264,12 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
   const [consents, notes, injections, photos] = await Promise.all([
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
     db.clinicalNote.findMany({ where: { patientId } }),
-    db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
+    // Una inyección anotada en esta ficha por error, siendo de OTRA paciente (F14, C6), no es dato de esta.
+    db.injectionRecord.findMany({
+      where: { patientId, NOT: { void: { reasons: { has: "PACIENTE_EQUIVOCADA" } } } },
+      include: { lot: { include: { product: true } }, void: true },
+      orderBy: { administeredAt: "asc" },
+    }),
     // Una foto retirada por ser de OTRA paciente no es dato de esta: ni imagen, ni zona, ni fecha, ni huella.
     db.clinicalPhoto.findMany({ where: { patientId, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] } }),
   ]);
@@ -265,7 +280,12 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     consents,
     notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
-      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
+      date: i.administeredAt, recordedAt: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
+      // Las anulaciones y correcciones también son datos de la paciente (art. 25 nLPD): salen marcadas.
+      ...(i.void && { voided: { at: i.void.createdAt, reasons: i.void.reasons, detail: decrypt(i.void.detail), late: i.void.late } }),
+      ...(i.correctsId && { correctionOf: i.correctsId }),
+      ...(i.expiredAtAdministration && { expiredAtAdministration: true }),
+      id: i.id,
     })),
   };
 }

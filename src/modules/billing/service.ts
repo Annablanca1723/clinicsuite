@@ -1,14 +1,14 @@
 import type { BillingType, InvoiceLineKind, Patient, PaymentMethod, Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { decryptOpt, encryptOpt } from "@/lib/crypto";
+import { decrypt, decryptOpt, encrypt, encryptOpt } from "@/lib/crypto";
 import { assertCan, GLN_VERIFICATION_VALID_MS } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
-import { invoiceTotals, lineNet } from "@/lib/money";
+import { chf, invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
 import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
-import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
+import { clinicIssuer, clinicVatRegistered, invoiceLanguage, isInvoiceLanguage, type InvoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
 import {
   isHealthProfessional, isPhysicianOf, NURSE_ZERO_VAT_NEEDS_CURATIVE, PRODUCT_NEVER_ZERO_VAT, serviceVatRateBp, swissDay,
@@ -21,7 +21,8 @@ type Tx = Prisma.TransactionClient;
 
 /** Facturas por página en Caja: con miles, se pagina y se dice cuántas hay (nunca se corta en silencio). */
 export const INVOICE_PAGE_SIZE = 50;
-const INVOICE_STATUSES = ["DRAFT", "ISSUED", "PAID", "CANCELLED"] as const;
+const INVOICE_STATUSES = ["DRAFT", "ISSUED", "PAID", "CANCELLED", "CREDITED"] as const;
+const PAYMENT_METHODS: readonly PaymentMethod[] = ["CASH", "CARD", "TWINT", "TRANSFER"];
 
 export interface InvoiceFilter {
   /** DRAFT, ISSUED, PAID, CANCELLED; cualquier otro valor = todas. */
@@ -92,8 +93,9 @@ export async function listInvoices(ctx: Ctx, f: InvoiceFilter = {}) {
       ? { OR: [{ createdAt: { gt: before.createdAt } }, { createdAt: before.createdAt, id: { gt: before.id } }] }
       : null;
   const dir = before ? "asc" : "desc";
-  const live = { AND: [where, { status: { in: ["ISSUED", "PAID"] as ("ISSUED" | "PAID")[] } }] };
-  const [found, count, billed, issued, paidOfIssued] = await db.$transaction(
+  const live = { AND: [where, { status: { in: ["ISSUED", "PAID", "CREDITED"] as ("ISSUED" | "PAID" | "CREDITED")[] } }] };
+  const issuedOnly = { AND: [where, { status: "ISSUED" as const }] };
+  const [found, count, billed, issued, paidOfIssued, creditedLive, creditOfIssued] = await db.$transaction(
     [
       db.invoice.findMany({
         where: keyset ? { AND: [where, keyset] } : where,
@@ -107,6 +109,9 @@ export async function listInvoices(ctx: Ctx, f: InvoiceFilter = {}) {
       // Pendiente de cobro = emitidas del filtro menos lo ya cobrado de ellas (cobros parciales).
       db.invoice.aggregate({ where: { AND: [where, { status: "ISSUED" }] }, _sum: { totalRappen: true } }),
       db.payment.aggregate({ where: { invoice: { AND: [where, { status: "ISSUED" }] } }, _sum: { amountRappen: true } }),
+      // Abonos: restan de lo facturado; en las pendientes, restan de lo que falta (y lo devuelto vuelve a faltar).
+      db.creditNote.aggregate({ where: { invoice: live }, _sum: { totalRappen: true } }),
+      db.creditNote.aggregate({ where: { invoice: issuedOnly }, _sum: { totalRappen: true, refundRappen: true } }),
     ],
     { isolationLevel: "RepeatableRead" },
   );
@@ -125,10 +130,10 @@ export async function listInvoices(ctx: Ctx, f: InvoiceFilter = {}) {
     pageSize,
     nextCursor,
     prevCursor,
-    /** Facturado: suma de las emitidas y pagadas del filtro (sin anuladas ni borradores). */
-    billedRappen: billed._sum.totalRappen ?? 0,
-    /** Pendiente de cobro: emitidas del filtro menos lo ya cobrado de ellas. */
-    openRappen: Math.max(0, (issued._sum.totalRappen ?? 0) - (paidOfIssued._sum.amountRappen ?? 0)),
+    /** Facturado: emitidas, pagadas y abonadas del filtro, menos sus abonos (sin anuladas ni borradores). */
+    billedRappen: (billed._sum.totalRappen ?? 0) - (creditedLive._sum.totalRappen ?? 0),
+    /** Pendiente de cobro: emitidas del filtro menos lo ya cobrado y lo abonado de ellas. */
+    openRappen: Math.max(0, (issued._sum.totalRappen ?? 0) - (paidOfIssued._sum.amountRappen ?? 0) - (creditOfIssued._sum.totalRappen ?? 0) + (creditOfIssued._sum.refundRappen ?? 0)),
   };
 }
 
@@ -142,11 +147,35 @@ export async function getInvoice(ctx: Ctx, id: string) {
   assertCan(ctx, "billing.view");
   const inv = await db.invoice.findFirst({
     where: { id, clinicId: ctx.clinicId },
-    include: { lines: true, payments: true, patient: true, provider: { select: { id: true, name: true, gln: true } }, appointment: { include: { practitioner: true, service: true } }, clinic: true },
+    include: {
+      lines: { include: { creditNoteLines: { select: { quantity: true } } } }, payments: true, patient: true,
+      provider: { select: { id: true, name: true, gln: true } }, appointment: { include: { practitioner: true, service: true } }, clinic: true,
+      creditNotes: { orderBy: { issuedAt: "asc" }, select: { id: true, number: true, issuedAt: true, totalRappen: true, refundRappen: true, refundMethod: true } },
+    },
   });
   if (!inv) throw new NotFoundError("Factura");
   await audit(ctx, "invoice.view", "Invoice", id, { patientId: inv.patientId });
-  return { ...inv, cancelReason: decryptOpt(inv.cancelReason), billedInsurer: decryptOpt(inv.billedInsurer), totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))) };
+  const lines = inv.lines.map(({ creditNoteLines, ...l }) => ({ ...l, creditedQuantity: hundredths(creditNoteLines.reduce((q, c) => q + toHundredths(c.quantity), 0)) }));
+  return {
+    ...inv, lines, cancelReason: decryptOpt(inv.cancelReason), billedInsurer: decryptOpt(inv.billedInsurer),
+    totals: invoiceTotals(inv.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))),
+    balance: invoiceBalance(inv),
+  };
+}
+
+/** Cantidad con 2 decimales → centésimas enteras (para comparar sin errores de coma flotante). */
+const toHundredths = (q: Prisma.Decimal | number) => Math.round(Number(q) * 100);
+const hundredths = (h: number) => h / 100;
+
+/**
+ * Lo que debe la paciente: total − abonado − (cobrado − devuelto). Abonos y devoluciones salen de los abonos
+ * (notas de crédito); una factura emitida nunca cambia su total.
+ */
+export function invoiceBalance(inv: { totalRappen: number; payments: { amountRappen: number }[]; creditNotes: { totalRappen: number; refundRappen: number }[] }) {
+  const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
+  const credited = inv.creditNotes.reduce((s, c) => s + c.totalRappen, 0);
+  const refunded = inv.creditNotes.reduce((s, c) => s + c.refundRappen, 0);
+  return { paid, credited, refunded, due: inv.totalRappen - credited - (paid - refunded) };
 }
 
 export async function listPatientInvoices(ctx: Ctx, patientId: string) {
@@ -206,10 +235,11 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
   assertCan(ctx, "billing.view");
-  const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true } });
+  const rows = await db.invoice.findMany({ where: { patientId, clinicId: ctx.clinicId }, include: { lines: true, payments: true, creditNotes: { include: { lines: true } } } });
   await audit(ctx, "invoice.export", "Patient", patientId, { count: rows.length });
   return rows.map((r) => ({
     ...r, cancelReason: decryptOpt(r.cancelReason),
+    creditNotes: r.creditNotes.map((c) => ({ ...c, reason: decrypt(c.reason) })),
     billedInsurer: decryptOpt(r.billedInsurer), billedInsuranceNumber: decryptOpt(r.billedInsuranceNumber), billedAhvNumber: decryptOpt(r.billedAhvNumber),
   }));
 }
@@ -348,6 +378,20 @@ export async function setInvoiceService(ctx: Ctx, invoiceId: string, input: { se
 }
 
 /**
+ * Idioma de la factura impresa (S3): por defecto el del cantón; en cantones bilingües o para una paciente de
+ * otra lengua se elige en el borrador. Se copia al emitir y ya no cambia.
+ */
+export async function setInvoiceLanguage(ctx: Ctx, invoiceId: string, language: InvoiceLanguage | null) {
+  assertCan(ctx, "billing.edit");
+  if (language !== null && !isInvoiceLanguage(language)) throw new BusinessError("Idioma no válido");
+  await db.$transaction(async (tx) => {
+    await lockDraft(tx, ctx, invoiceId);
+    await tx.invoice.update({ where: { id: invoiceId }, data: { language } });
+    await audit(ctx, "invoice.language", "Invoice", invoiceId, { language }, tx);
+  });
+}
+
+/**
  * Emitir: asigna número correlativo por año (sin huecos) y, si es TARDOC, la envía al conector.
  * Todo se comprueba DENTRO de la transacción con la factura bloqueada (FOR UPDATE): nadie puede añadir
  * una línea entre la comprobación y la emisión (revisión fiscal M3).
@@ -408,7 +452,7 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     const dueAt = new Date(issuedAt.getTime() + issuer.paymentTermDays * 86_400_000);
     const creditorSnapshot = {
       name: issuer.name, street: issuer.street, houseNumber: issuer.houseNumber, postalCode: issuer.postalCode, town: issuer.town,
-      country: issuer.country, iban: issuer.iban, vatNumber: issuer.vatNumber, language: invoiceLanguage(issuer.canton),
+      country: issuer.country, iban: issuer.iban, vatNumber: issuer.vatNumber, language: isInvoiceLanguage(full.language) ? full.language : invoiceLanguage(issuer.canton),
       provider: provider ? { name: provider.name, gln: provider.gln ?? null } : null,
     };
     const debtorSnapshot = { name: debtor.name, address: debtor.address };
@@ -441,12 +485,14 @@ export async function registerPayment(ctx: Ctx, invoiceId: string, method: Payme
     // Bloqueada: dos cobros a la vez no pueden superar el total.
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
     if (!rows.length) throw new NotFoundError("Factura");
-    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { payments: true } });
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id: invoiceId }, include: { payments: true, creditNotes: true } });
     if (inv.status !== "ISSUED") throw new BusinessError("Solo se cobran facturas emitidas y pendientes");
-    const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0) + amountRappen;
-    if (paid > inv.totalRappen) throw new BusinessError("El cobro supera el total pendiente");
+    if (!PAYMENT_METHODS.includes(method)) throw new BusinessError("Forma de pago no válida");
+    // Lo que queda por pagar ya descuenta los abonos (revisión fiscal PR 13: abonos, art. 41 LIVA).
+    const { due } = invoiceBalance(inv);
+    if (amountRappen > due) throw new BusinessError(`El cobro supera lo que queda por pagar (${chf(due)})`);
     await tx.payment.create({ data: { invoiceId, method, amountRappen, userId: ctx.userId } });
-    if (paid === inv.totalRappen) await tx.invoice.update({ where: { id: invoiceId }, data: { status: "PAID" } });
+    if (amountRappen === due) await tx.invoice.update({ where: { id: invoiceId }, data: { status: "PAID" } });
     await audit(ctx, "invoice.payment", "Invoice", invoiceId, { method, amountRappen }, tx);
   });
 }
@@ -458,31 +504,170 @@ export async function cancelInvoice(ctx: Ctx, id: string, reason: string) {
   await db.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Invoice" WHERE "id" = ${id} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
     if (!rows.length) throw new NotFoundError("Factura");
-    const inv = await tx.invoice.findUniqueOrThrow({ where: { id }, include: { payments: true } });
+    const inv = await tx.invoice.findUniqueOrThrow({ where: { id }, include: { payments: true, creditNotes: { select: { id: true } } } });
     if (inv.status === "CANCELLED") return;
-    if (inv.status === "PAID" || inv.payments.length) throw new BusinessError("Tiene cobros registrados: haz primero el abono");
+    // R1: con cobros o abonos ya no se anula (la base lo impide también): se corrige con un abono.
+    if (inv.status === "PAID" || inv.status === "CREDITED" || inv.payments.length || inv.creditNotes.length) {
+      throw new BusinessError("Tiene cobros o abonos: corrígela con un abono (y la devolución, si ya se cobró)");
+    }
     await tx.invoice.update({ where: { id }, data: { status: "CANCELLED", cancelReason: encryptOpt(reason.trim()) } });
     await audit(ctx, "invoice.cancel", "Invoice", id, { hasReason: true }, tx);
   });
 }
 
-/** Cierre de caja del día: cobros por método. */
+/** Qué se abona: líneas de la factura con la cantidad, o «ALL» = todo lo que queda sin abonar. */
+export type CreditSelection = "ALL" | { invoiceLineId: string; quantity: number }[];
+
+/**
+ * Abono (nota de crédito, art. 41 LIVA): corrige una factura emitida o cobrada sin tocarla. Documento propio con
+ * número de su serie (C-AAAA-00001), referencia a la factura y lo abonado con el mismo precio e IVA. Si con el
+ * abono queda cobrado de más, registra la devolución (y hay que decir cómo se devuelve). Todo dentro de una
+ * transacción con la factura bloqueada; la base comprueba las mismas reglas (migración «abonos»).
+ */
+export async function creditInvoice(ctx: Ctx, invoiceId: string, input: { lines: CreditSelection; reason: string; refundMethod?: PaymentMethod | null }) {
+  // Solo dirección: separar quien cobra de quien corrige (revisión fiscal PR 31, M3).
+  assertCan(ctx, "billing.credit");
+  const reason = input.reason.trim();
+  if (!reason) throw new BusinessError("Indica el motivo del abono");
+  if (reason.length > 500) throw new BusinessError("El motivo es demasiado largo (máximo 500 caracteres)");
+  const refundMethod = input.refundMethod ?? null;
+  if (refundMethod && !PAYMENT_METHODS.includes(refundMethod)) throw new BusinessError("Forma de devolución no válida");
+  const year = new Date().getFullYear();
+
+  return db.$transaction(async (tx) => {
+    const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
+    if (!rows.length) throw new NotFoundError("Factura");
+    const inv = await tx.invoice.findUniqueOrThrow({
+      where: { id: invoiceId },
+      include: { lines: { include: { creditNoteLines: { select: { quantity: true } } } }, payments: true, creditNotes: true },
+    });
+    if (inv.status !== "ISSUED" && inv.status !== "PAID") throw new BusinessError("Solo se abonan facturas emitidas o cobradas");
+    if (inv.billingType !== "PRIVATE") throw new BusinessError("Una factura TARDOC se corrige con la caja de enfermedad, no con un abono");
+
+    // Lo que queda por abonar de cada línea, en centésimas.
+    const left = new Map(inv.lines.map((l) => [l.id, toHundredths(l.quantity) - l.creditNoteLines.reduce((q, c) => q + toHundredths(c.quantity), 0)]));
+    let wanted: { line: (typeof inv.lines)[number]; q: number }[];
+    if (input.lines === "ALL") {
+      wanted = inv.lines.filter((l) => left.get(l.id)! > 0).map((line) => ({ line, q: left.get(line.id)! }));
+    } else {
+      const seen = new Set<string>();
+      wanted = [];
+      for (const w of input.lines) {
+        if (w.quantity === 0) continue;
+        const line = inv.lines.find((l) => l.id === w.invoiceLineId);
+        if (!line || seen.has(line.id)) throw new BusinessError("Línea no válida");
+        seen.add(line.id);
+        if (!Number.isFinite(w.quantity) || !(w.quantity > 0)) throw new BusinessError("La cantidad a abonar debe ser mayor que cero");
+        if (Math.abs(w.quantity * 100 - Math.round(w.quantity * 100)) > 1e-9) throw new BusinessError("La cantidad admite como mucho 2 decimales");
+        const q = Math.round(w.quantity * 100);
+        if (q > left.get(line.id)!) throw new BusinessError(`No se puede abonar más de lo facturado en «${line.description}»`);
+        wanted.push({ line, q });
+      }
+    }
+    if (!wanted.length) throw new BusinessError(input.lines === "ALL" ? "Esta factura ya está abonada entera" : "Indica qué cantidad abonas de cada línea");
+
+    const creditLines = wanted.map(({ line, q }) => {
+      const quantity = hundredths(q);
+      return { invoiceLineId: line.id, description: line.description, quantity, unitPriceRappen: line.unitPriceRappen, vatRateBp: line.vatRateBp, lineTotalRappen: lineNet({ quantity, unitPriceRappen: line.unitPriceRappen, vatRateBp: line.vatRateBp }) };
+    });
+    const prev = inv.creditNotes.reduce((a, c) => ({ sub: a.sub + c.subtotalRappen, vat: a.vat + c.vatRappen, total: a.total + c.totalRappen }), { sub: 0, vat: 0, total: 0 });
+    const all = inv.lines.every((l) => left.get(l.id)! === (wanted.find((w) => w.line.id === l.id)?.q ?? 0));
+    const subtotal = creditLines.reduce((s, l) => s + l.lineTotalRappen, 0);
+    let vat: number, total: number;
+    if (all) {
+      // Lo último que queda: exactamente lo que falta para cuadrar con la factura (sin restos de redondeo).
+      vat = inv.vatRappen - prev.vat;
+      total = inv.totalRappen - prev.total;
+    } else {
+      const t = invoiceTotals(creditLines.map((l) => ({ ...l })));
+      vat = t.vat;
+      total = t.total;
+      if (prev.total + total >= inv.totalRappen) throw new BusinessError("Con este abono se abonaría todo el total: abona la factura entera");
+    }
+    if (subtotal <= 0 || total <= 0 || vat < 0) throw new BusinessError("El abono tiene que ser de un importe mayor que cero");
+
+    // Dinero: si tras el abono lo cobrado supera lo que se debe, se devuelve la diferencia.
+    const { paid, refunded } = invoiceBalance(inv);
+    const dueAfter = inv.totalRappen - prev.total - total;
+    const refund = Math.max(0, paid - refunded - dueAfter);
+    if (refund > 0 && !refundMethod) throw new BusinessError(`Ya se había cobrado: hay que devolver ${chf(refund)} a la paciente. Indica cómo se devuelve`);
+
+    const counter = await tx.creditNoteCounter.upsert({
+      where: { clinicId_year: { clinicId: ctx.clinicId, year } },
+      create: { clinicId: ctx.clinicId, year, last: 1 },
+      update: { last: { increment: 1 } },
+    });
+    const number = `C-${year}-${String(counter.last).padStart(5, "0")}`;
+    const note = await tx.creditNote.create({
+      data: {
+        clinicId: ctx.clinicId, invoiceId, number, reason: encrypt(reason), subtotalRappen: subtotal, vatRappen: vat, totalRappen: total,
+        refundRappen: refund, refundMethod: refund > 0 ? refundMethod : null, userId: ctx.userId,
+        lines: { create: creditLines },
+      },
+    });
+    if (dueAfter === 0) await tx.invoice.update({ where: { id: invoiceId }, data: { status: "CREDITED" } });
+    else if (inv.status === "ISSUED" && paid - refunded - refund === dueAfter) await tx.invoice.update({ where: { id: invoiceId }, data: { status: "PAID" } });
+    // El motivo no va al registro (puede contener datos de salud): está cifrado en el abono.
+    await audit(ctx, "invoice.credit", "Invoice", invoiceId, { creditNoteId: note.id, number, totalRappen: total, refundRappen: refund, full: dueAfter === 0 }, tx);
+    return note;
+  });
+}
+
+/** Un abono con su factura (para verlo e imprimirlo), con el IVA por tipo tal como lo comprueba la base. */
+export async function getCreditNote(ctx: Ctx, invoiceId: string, creditNoteId: string) {
+  assertCan(ctx, "billing.view");
+  const note = await db.creditNote.findFirst({
+    where: { id: creditNoteId, invoiceId, clinicId: ctx.clinicId },
+    include: {
+      lines: true,
+      invoice: {
+        select: {
+          id: true, number: true, issuedAt: true, serviceDate: true, patientId: true, creditorSnapshot: true, debtorSnapshot: true, totalRappen: true,
+          lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true } },
+          creditNotes: { select: { id: true, number: true, totalRappen: true, lines: { select: { quantity: true, unitPriceRappen: true, vatRateBp: true } } } },
+        },
+      },
+    },
+  });
+  if (!note) throw new NotFoundError("Abono");
+  await audit(ctx, "invoice.credit.view", "Invoice", invoiceId, { creditNoteId, patientId: note.invoice.patientId });
+  const own = invoiceTotals(note.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
+  // El último abono (el que deja la factura a cero) lleva, por tipo, el IVA facturado menos el ya abonado (M1, R2).
+  const others = note.invoice.creditNotes.filter((c) => c.id !== note.id);
+  const isFinal = others.every((c) => c.number < note.number) && others.reduce((s, c) => s + c.totalRappen, 0) + note.totalRappen === note.invoice.totalRappen;
+  let vatBreakdown = own.vatBreakdown;
+  if (isFinal) {
+    const billed = invoiceTotals(note.invoice.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))).vatBreakdown;
+    const before = others.flatMap((c) => invoiceTotals(c.lines.map((l) => ({ ...l, quantity: Number(l.quantity) }))).vatBreakdown);
+    vatBreakdown = own.vatBreakdown.map((b) => ({
+      ...b,
+      vatRappen: (billed.find((x) => x.rateBp === b.rateBp)?.vatRappen ?? 0) - before.filter((x) => x.rateBp === b.rateBp).reduce((s, x) => s + x.vatRappen, 0),
+    }));
+  }
+  const { invoice, ...rest } = note;
+  return { ...rest, invoice: { id: invoice.id, number: invoice.number, issuedAt: invoice.issuedAt, serviceDate: invoice.serviceDate, creditorSnapshot: invoice.creditorSnapshot, debtorSnapshot: invoice.debtorSnapshot }, reason: decrypt(note.reason), vatBreakdown };
+}
+
+/** Cierre de caja del día: cobros por método, menos lo devuelto con abonos ese día. */
 export async function dailyCash(ctx: Ctx, day: Date) {
   assertCan(ctx, "billing.view");
   const from = new Date(day); from.setHours(0, 0, 0, 0);
   const to = new Date(from); to.setDate(to.getDate() + 1);
-  const payments = await db.payment.findMany({
-    where: { receivedAt: { gte: from, lt: to }, invoice: { clinicId: ctx.clinicId } },
-  });
+  const [payments, refunds] = await Promise.all([
+    db.payment.findMany({ where: { receivedAt: { gte: from, lt: to }, invoice: { clinicId: ctx.clinicId } } }),
+    db.creditNote.findMany({ where: { clinicId: ctx.clinicId, issuedAt: { gte: from, lt: to }, refundRappen: { gt: 0 } }, select: { refundRappen: true, refundMethod: true } }),
+  ]);
   const byMethod: Record<string, number> = {};
   for (const p of payments) byMethod[p.method] = (byMethod[p.method] ?? 0) + p.amountRappen;
-  return { byMethod, total: payments.reduce((s, p) => s + p.amountRappen, 0), count: payments.length };
+  for (const r of refunds) if (r.refundMethod) byMethod[r.refundMethod] = (byMethod[r.refundMethod] ?? 0) - r.refundRappen;
+  const refundedRappen = refunds.reduce((s, r) => s + r.refundRappen, 0);
+  return { byMethod, total: payments.reduce((s, p) => s + p.amountRappen, 0) - refundedRappen, count: payments.length, refundedRappen };
 }
 
 /** Para el fin de conservación: pacientes con una factura creada o emitida, o un pago recibido, desde `since`. */
 export async function patientsWithActivitySince(clinicId: string, since: Date): Promise<string[]> {
   const rows = await db.invoice.findMany({
-    where: { clinicId, OR: [{ createdAt: { gte: since } }, { issuedAt: { gte: since } }, { payments: { some: { receivedAt: { gte: since } } } }] },
+    where: { clinicId, OR: [{ createdAt: { gte: since } }, { issuedAt: { gte: since } }, { payments: { some: { receivedAt: { gte: since } } } }, { creditNotes: { some: { issuedAt: { gte: since } } } }] },
     select: { patientId: true },
     distinct: ["patientId"],
   });

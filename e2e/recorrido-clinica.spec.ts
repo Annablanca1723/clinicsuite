@@ -219,12 +219,25 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();
 
+  // F14: la zona se anotó mal. Se corrige: el registro queda tachado, con motivo, y se anota el bueno.
+  const fix = page.getByTestId("fix-injection").first();
+  await fix.locator("summary").click();
+  await fix.locator("input[value=ZONA_ERRONEA]").check();
+  await fix.locator("input[name=zone]").fill("entrecejo");
+  await fix.locator("textarea[name=detail]").fill("Se escribió la zona de la sesión anterior");
+  await submit(page, "Guardar corrección");
+  await expect(page.getByTestId("injection-voided")).toContainText("zona equivocada");
+  await expect(page.locator("td", { hasText: "entrecejo" })).toBeVisible();
+
   // Retirada de lote (alerta de Swissmedic): la paciente aparece con la zona descifrada,
   // y los movimientos del lote (con sus motivos cifrados) se leen sin error.
   await page.goto("/stock");
   await page.click("a:has-text('C4610B')");
   await expect(page.locator("h2", { hasText: "Pacientes tratados con este lote" })).toBeVisible();
   await expect(page.locator("tr", { hasText: apellido }).locator("td", { hasText: "glabela" })).toBeVisible();
+  // La anulada sigue en la lista, marcada; la buena, válida.
+  await expect(page.locator("tr", { hasText: "glabela" }).getByTestId("recall-status")).toContainText("Anulada: corregida (zona equivocada)");
+  await expect(page.locator("tr", { hasText: "entrecejo" }).getByTestId("recall-status")).toHaveText("Válida");
   await expect(page.locator("td", { hasText: "Distribuidor X" }).first()).toBeVisible();
   // Un lote de la demo con inyección sembrada (C4521A) también se abre.
   await page.goto("/stock");
@@ -509,4 +522,59 @@ test("agenda: ir a una fecha, mover una cita sin anularla y ver la semana (ronda
   await page.getByTestId("toggle-week").click();
   await expect(page.getByTestId("week-view")).toContainText("Sofia Keller");
   await expect(page.getByTestId("week-view")).toContainText("15:00");
+});
+
+test("idioma de la factura: se elige en el borrador y la factura y la QR salen en ese idioma (ronda de 117 pruebas, 72)", async ({ page }) => {
+  await loginDemo(page, "recepcion@lumen.demo");
+  await page.goto("/caja");
+  await pickPatient(page, "andrea baumann", "Baumann, Andrea");
+  await Promise.all([page.waitForURL(/\/caja\/c/), page.click("button:has-text('Crear borrador')")]);
+  await page.fill("input[name=description]", "Sérum");
+  await page.fill("input[name=price]", "40");
+  await page.selectOption("select[name=kind]", "PRODUCT");
+  await page.selectOption("select[name=vat]", "810");
+  await submit(page, "Añadir");
+  await expect(page.getByTestId("language-form").locator("select")).toContainText("Alemán (el del cantón)");
+  await page.getByTestId("language-form").locator("select").selectOption("fr");
+  await submit(page, "Guardar idioma");
+  await submit(page, "Emitir factura");
+  await expect(page.locator(".print-only")).toContainText(/Facture \d{4}-\d{5}/);
+  await expect(page.getByTestId("qr-receipt")).toContainText("Récépissé");
+});
+
+test("abono de una factura cobrada: número propio, devolución y factura sin cambiar (ronda de 117 pruebas, 75)", async ({ page }) => {
+  await loginDemo(page, "direccion@lumen.demo");
+  await page.goto("/caja");
+  await pickPatient(page, "mia schmid", "Schmid, Mia");
+  await Promise.all([page.waitForURL(/\/caja\/c/), page.click("button:has-text('Crear borrador')")]);
+  await page.fill("input[name=description]", "Crema hidratante");
+  await page.fill("input[name=quantity]", "2");
+  await page.fill("input[name=price]", "50");
+  await page.selectOption("select[name=kind]", "PRODUCT");
+  await page.selectOption("select[name=vat]", "810");
+  await submit(page, "Añadir");
+  await submit(page, "Emitir factura");
+  await expect(page.locator("text=/Factura \\d{4}-\\d{5}/")).toBeVisible();
+  await page.fill("input[name=amount]", "108.10");
+  await submit(page, "Cobrado");
+  await expect(page.locator("text=Pagada").first()).toBeVisible();
+  // Devuelve una crema: abono de 1 unidad; sin decir cómo se devuelve, no se hace.
+  const form = page.getByTestId("credit-form");
+  await form.locator("input[name^=q_]").fill("1");
+  await form.locator("input[name=reason]").fill("Devuelve una crema sin abrir");
+  await form.locator("button:has-text('Emitir abono')").click();
+  expect(await submitResult(page, "Sí, emitir abono")).toMatch(/hay que devolver/);
+  await form.locator("input[name^=q_]").fill("1");
+  await form.locator("input[name=reason]").fill("Devuelve una crema sin abrir");
+  await form.locator("select[name=refundMethod]").selectOption("CASH");
+  await form.locator("button:has-text('Emitir abono')").click();
+  await submit(page, "Sí, emitir abono");
+  const notes = page.getByTestId("credit-notes");
+  await expect(notes).toContainText(/C-\d{4}-\d{5}/);
+  await expect(notes).toContainText("devuelto CHF 54.05");
+  // El documento del abono: referencia a la factura, en el idioma del cantón, sin el motivo en el papel.
+  await notes.locator("a").first().click();
+  await expect(page.getByTestId("credit-ref")).toContainText(/Rechnung \d{4}-\d{5}/);
+  await expect(page.getByTestId("credit-note")).toContainText("Gutschrift");
+  await expect(page.getByTestId("credit-note")).not.toContainText("sin abrir");
 });

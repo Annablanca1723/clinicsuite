@@ -110,9 +110,18 @@ async function main() {
       signatureData: encrypt("firma de demostración"), witnessUserId: nurse.id, informedById: doctor.id, signedAt: new Date(Date.now() - 30 * day - 3600_000),
     },
   });
-  const past = await db.injectionRecord.create({
-    data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: encrypt("glabela"), quantity: 20, consentId: pastConsent.id, createdAt: new Date(Date.now() - 30 * day) },
-  });
+  // Inyección de hace un mes: dato histórico de demostración (como una importación). La base solo admite
+  // fechas de administración pasadas en una corrección, así que se escribe con los triggers parados un momento.
+  const pastAt = new Date(Date.now() - 30 * day);
+  await db.$executeRawUnsafe(`ALTER TABLE "InjectionRecord" DISABLE TRIGGER USER`);
+  let past;
+  try {
+    past = await db.injectionRecord.create({
+      data: { patientId: patients[1].id, practitionerId: doctor.id, lotId: lotA.id, zone: encrypt("glabela"), quantity: 20, consentId: pastConsent.id, administeredAt: pastAt, createdAt: pastAt },
+    });
+  } finally {
+    await db.$executeRawUnsafe(`ALTER TABLE "InjectionRecord" ENABLE TRIGGER USER`);
+  }
   await db.lot.update({ where: { id: lotA.id }, data: { quantity: { decrement: 20 } } });
   await db.stockMovement.create({ data: { lotId: lotA.id, type: "INJECTION", quantity: -20, userId: doctor.id, injectionId: past.id } });
 
