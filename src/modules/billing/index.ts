@@ -12,6 +12,7 @@ export {
   listInvoices,
   openInvoiceCount,
   INVOICE_PAGE_SIZE,
+  isOverdue,
   type InvoiceFilter,
   listPatientInvoices,
   invoiceForAppointment,
