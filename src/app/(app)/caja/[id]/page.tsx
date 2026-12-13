@@ -22,6 +22,7 @@ async function add(form: FormData) {
     addLine(ctx, id, {
       description: str(form, "description"), quantity: Number(str(form, "quantity").replace(",", ".") || 1),
       unitPriceRappen: parseChf(str(form, "price")), vatRateBp: Number(str(form, "vat")), tardocCode: optStr(form, "tardocCode"),
+      kind: form.get("kind") === "PRODUCT" ? "PRODUCT" : "SERVICE", curative: form.get("curative") === "on",
     }),
   );
 }
@@ -110,7 +111,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <tbody>
             {inv.lines.map((l) => (
               <tr key={l.id}>
-                <td>{l.description}{l.tardocCode && <div className="text-xs text-stone-500">TARDOC {l.tardocCode}</div>}</td>
+                <td>{l.description}{l.tardocCode && <div className="text-xs text-stone-500">TARDOC {l.tardocCode}</div>}
+                  {(l.kind === "PRODUCT" || l.curative) && <div className="no-print text-xs text-stone-500">{l.kind === "PRODUCT" ? "Producto" : "Asistencia sanitaria curativa"}</div>}</td>
                 <td>{l.quantity.toString()}</td>
                 <td>{chf(l.unitPriceRappen)}</td>
                 <td>{vatLabel(l.vatRateBp)}</td>
@@ -173,6 +175,10 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <input name="description" placeholder={`Concepto (${T.service.toLowerCase()}, producto…)`} className="input md:col-span-3" required />
             <input name="quantity" placeholder="Cant." defaultValue="1" className="input" />
             <input name="price" placeholder="Precio CHF" className="input" required />
+            <select name="kind" className="input md:col-span-2" defaultValue="SERVICE" aria-label="Tipo de línea">
+              <option value="SERVICE">{T.service}</option>
+              <option value="PRODUCT">Venta de producto</option>
+            </select>
             {vatRegistered ? (
               <select name="vat" className="input" defaultValue={inv.billingType === "TARDOC" ? "0" : "810"}>
                 <option value="810">IVA 8,1 %</option><option value="260">IVA 2,6 %</option>
@@ -180,6 +186,12 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
               </select>
             ) : (
               <><input type="hidden" name="vat" value="0" /><span className="self-center text-xs text-stone-500" data-testid="no-vat">Sin IVA (no sujeto)</span></>
+            )}
+            {medical && vatRegistered && inv.billingType === "PRIVATE" && (
+              <label className="flex items-start gap-2 text-sm md:col-span-6">
+                <input type="checkbox" name="curative" className="mt-1" />
+                <span>Asistencia sanitaria curativa (no estética). <span className="text-xs text-stone-500">Solo para una línea sin IVA hecha por enfermería: lo estético de enfermería y los productos llevan IVA.</span></span>
+              </label>
             )}
             {inv.billingType === "TARDOC" && <input name="tardocCode" placeholder="Código TARDOC" className="input md:col-span-2" />}
             <button className="btn md:col-span-6">Añadir</button>

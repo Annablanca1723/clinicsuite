@@ -519,6 +519,15 @@ model InvoiceLine {
   vatRateBp       Int
   tardocCode      String?
   lineTotalRappen Int // sin IVA
+  /// Tratamiento o venta de producto. Un producto nunca va sin IVA en un centro inscrito (8,1 % o 2,6 %).
+  kind            InvoiceLineKind @default(SERVICE)
+  /// Marcado a mano: asistencia sanitaria curativa (no estética). Obligatorio para el 0 % si trata enfermería.
+  curative        Boolean         @default(false)
+}
+
+enum InvoiceLineKind {
+  SERVICE
+  PRODUCT
 }
 
 model Payment {
