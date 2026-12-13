@@ -8,7 +8,7 @@ import { PatientPicker } from "@/components/patient-picker";
 import { can } from "@/lib/rbac";
 import { runOnce, str } from "@/lib/actions";
 import { chf } from "@/lib/money";
-import { fDate, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
+import { fDate, METHOD_LABEL, parseIsoDay, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
 async function create(form: FormData) {
@@ -17,13 +17,29 @@ async function create(form: FormData) {
   await runOnce(form, ctx, "/caja", () => createInvoice(ctx, str(form, "patientId"), str(form, "billingType") as BillingType), (inv) => `/caja/${inv.id}`);
 }
 
-const FILTERS = [["", "Todas"], ["DRAFT", "Borradores"], ["ISSUED", "Pendientes de cobro"], ["PAID", "Pagadas"], ["CANCELLED", "Anuladas"]];
+const FILTERS = [["", "Todas"], ["DRAFT", "Borradores"], ["ISSUED", "Pendientes de cobro"], ["VENCIDAS", "Vencidas"], ["PAID", "Pagadas"], ["CANCELLED", "Anuladas"]];
 
 export default async function Caja({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("billing.view");
   await pageFault("caja");
   const sp = await searchParams;
-  const [invoices, cash] = await Promise.all([listInvoices(ctx, sp.estado || undefined), dailyCash(ctx, new Date()), ]);
+  const estado = sp.estado ?? "";
+  const desde = parseIsoDay(sp.desde) ?? undefined;
+  const hasta = parseIsoDay(sp.hasta) ?? undefined;
+  const [list, cash] = await Promise.all([
+    listInvoices(ctx, { status: estado, overdue: estado === "VENCIDAS", from: desde, to: hasta, page: Number(sp.pagina) || 1 }),
+    dailyCash(ctx, new Date()),
+  ]);
+  const { rows: invoices, total, page, pageSize } = list;
+  const pages = Math.max(1, Math.ceil(total / pageSize));
+  const href = (over: Record<string, string | undefined>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries({ estado: estado || undefined, desde, hasta, ...over })) if (v) q.set(k, v);
+    const s = q.toString();
+    return s ? `/caja?${s}` : "/caja";
+  };
+  const first = total === 0 ? 0 : (page - 1) * pageSize + 1;
+  const now = new Date();
   return (
     <div className="space-y-6">
       <Flash sp={sp} />
@@ -32,8 +48,20 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
         <section className="card lg:col-span-2">
           <div className="mb-3 flex flex-wrap gap-2 text-sm">
             {FILTERS.map(([v, l]) => (
-              <Link key={v} href={v ? `/caja?estado=${v}` : "/caja"} className={`rounded-full px-3 py-1 ${(sp.estado ?? "") === v ? "bg-brand-600 text-white" : "bg-stone-100"}`}>{l}</Link>
+              <Link key={v} href={href({ estado: v || undefined, pagina: undefined })} className={`rounded-full px-3 py-1 ${estado === v ? "bg-brand-600 text-white" : "bg-stone-100"}`}>{l}</Link>
             ))}
+          </div>
+          <form className="mb-3 flex flex-wrap items-end gap-2 text-sm">
+            {estado && <input type="hidden" name="estado" value={estado} />}
+            <div><label className="label">Desde</label><input type="date" name="desde" defaultValue={desde} className="input" /></div>
+            <div><label className="label">Hasta</label><input type="date" name="hasta" defaultValue={hasta} className="input" /></div>
+            <button className="btn-secondary">Filtrar</button>
+            {(desde || hasta) && <Link className="text-brand-700 underline" href={href({ desde: undefined, hasta: undefined, pagina: undefined })}>Quitar fechas</Link>}
+          </form>
+          {/* Totales de TODAS las facturas del filtro, no solo de esta página (ronda de pruebas 110). */}
+          <div className="mb-3 flex flex-wrap gap-4 text-sm" data-testid="invoice-totals">
+            <span><strong>{total}</strong> facturas · {chf(list.sumRappen)}</span>
+            {list.openRappen > 0 && <span className="text-amber-800">Pendiente de cobro: <strong>{chf(list.openRappen)}</strong></span>}
           </div>
           <table className="table">
             <thead><tr><th>Nº</th><th>Fecha</th><th>{EDITION_INFO[ctx.edition].client}</th><th>Tipo</th><th>Total</th><th>Estado</th></tr></thead>
@@ -45,11 +73,23 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
                   <td>{i.patient.lastName}, {i.patient.firstName}</td>
                   <td>{i.billingType === "TARDOC" ? "TARDOC" : "Privada"}</td>
                   <td>{chf(i.totalRappen)}</td>
-                  <td>{STATUS_LABEL[i.status]}</td>
+                  <td>{i.status === "ISSUED" && i.dueAt && i.dueAt < now ? <span className="font-medium text-red-700">Vencida</span> : STATUS_LABEL[i.status]}</td>
                 </tr>
               ))}
             </tbody>
           </table>
+          {invoices.length === 0 && <p className="text-sm text-stone-500">No hay facturas con este filtro.</p>}
+          {total > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm text-stone-600" data-testid="invoices-paging">
+              <span>{first}–{first + invoices.length - 1} de {total}</span>
+              {pages > 1 && (
+                <span className="flex gap-2">
+                  {page > 1 && <Link className="btn-secondary" href={href({ pagina: String(page - 1) })}>← Anteriores</Link>}
+                  {page < pages && <Link className="btn-secondary" href={href({ pagina: String(page + 1) })}>Siguientes →</Link>}
+                </span>
+              )}
+            </div>
+          )}
         </section>
         <div className="space-y-6">
           <section className="card">

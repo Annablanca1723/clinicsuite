@@ -468,3 +468,20 @@ test("en bloques: si falla una parte, el resto funciona; sin avisos clínicos no
   await expect(page.locator("[data-testid=block-error]")).toHaveCount(0);
   await expect(page.locator("button:has-text('Registrar punto de inyección')")).toHaveCount(1);
 });
+
+test("caja: totales de todo el filtro, páginas y vencidas (ronda de 117 pruebas, 110)", async ({ page }) => {
+  await loginDemo(page, "recepcion@lumen.demo");
+  await page.goto("/caja?estado=ISSUED");
+  await expect(page.getByTestId("invoice-totals")).toContainText("facturas");
+  await page.click("a:has-text('Vencidas')");
+  await expect(page).toHaveURL(/estado=VENCIDAS/);
+  await expect(page.getByTestId("invoice-totals")).toBeVisible();
+  // Fechas: filtrar y quitar el filtro sin perder el estado elegido.
+  await page.fill("input[name=desde]", "2000-01-01");
+  await page.fill("input[name=hasta]", "2000-01-31");
+  await page.click("button:has-text('Filtrar')");
+  await expect(page).toHaveURL(/estado=VENCIDAS.*desde=2000-01-01/);
+  await expect(page.getByText("No hay facturas con este filtro.")).toBeVisible();
+  await page.click("a:has-text('Quitar fechas')");
+  await expect(page).toHaveURL(/estado=VENCIDAS$/);
+});

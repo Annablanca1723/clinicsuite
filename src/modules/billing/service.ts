@@ -11,20 +11,82 @@ import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice
 import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
 import { serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP } from "@/lib/vat";
+import { nextIsoDay, parseIsoDay, zurichDayStart } from "@/lib/format";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
 
-export async function listInvoices(ctx: Ctx, status?: string) {
+/** Facturas por página en Caja: con miles, se pagina y se dice cuántas hay (nunca se corta en silencio). */
+export const INVOICE_PAGE_SIZE = 50;
+const INVOICE_STATUSES = ["DRAFT", "ISSUED", "PAID", "CANCELLED"] as const;
+
+export interface InvoiceFilter {
+  /** DRAFT, ISSUED, PAID, CANCELLED; cualquier otro valor = todas. */
+  status?: string;
+  /** Solo emitidas sin cobrar cuyo vencimiento ya pasó. */
+  overdue?: boolean;
+  /** Días «AAAA-MM-DD» (hora suiza), ambos incluidos; fecha de emisión, o de creación si es un borrador. */
+  from?: string;
+  to?: string;
+  page?: number;
+  pageSize?: number;
+}
+
+function invoiceWhere(ctx: Ctx, f: InvoiceFilter): Prisma.InvoiceWhereInput {
+  const status = INVOICE_STATUSES.find((s) => s === f.status);
+  const and: Prisma.InvoiceWhereInput[] = [{ clinicId: ctx.clinicId }];
+  if (f.overdue) and.push({ status: "ISSUED", dueAt: { lt: new Date() } });
+  else if (status) and.push({ status });
+  const from = parseIsoDay(f.from), to = parseIsoDay(f.to);
+  if (from || to) {
+    const range: Prisma.DateTimeFilter = {};
+    if (from) range.gte = zurichDayStart(from);
+    if (to) range.lt = zurichDayStart(nextIsoDay(to));
+    and.push({ OR: [{ issuedAt: range }, { issuedAt: null, createdAt: range }] });
+  }
+  return { AND: and };
+}
+
+/**
+ * Facturas de Caja, paginadas, con el total y las sumas del filtro (todas las que cumplen, no solo la página):
+ * la ronda de 117 pruebas (110) encontró 386 pendientes de las que solo se veían 200, sin aviso.
+ */
+export async function listInvoices(ctx: Ctx, f: InvoiceFilter = {}) {
   assertCan(ctx, "billing.view");
-  const rows = await db.invoice.findMany({
-    where: { clinicId: ctx.clinicId, ...(status && { status: status as never }) },
-    include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
-    orderBy: { createdAt: "desc" },
-    take: 200,
-  });
-  await audit(ctx, "invoice.list", "Invoice", null, { status: status ?? null, count: rows.length });
-  return rows;
+  const pageSize = Math.min(Math.max(1, Math.floor(f.pageSize ?? INVOICE_PAGE_SIZE)), 200);
+  const page = Math.max(1, Math.floor(Number.isFinite(f.page) ? f.page! : 1));
+  const where = invoiceWhere(ctx, f);
+  const [rows, agg, issued, paidOfIssued] = await Promise.all([
+    db.invoice.findMany({
+      where,
+      include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+      take: pageSize,
+      skip: (page - 1) * pageSize,
+    }),
+    db.invoice.aggregate({ where, _count: { _all: true }, _sum: { totalRappen: true } }),
+    // Pendiente de cobro = emitidas del filtro menos lo ya cobrado de ellas (cobros parciales).
+    db.invoice.aggregate({ where: { AND: [where, { status: "ISSUED" }] }, _sum: { totalRappen: true } }),
+    db.payment.aggregate({ where: { invoice: { AND: [where, { status: "ISSUED" }] } }, _sum: { amountRappen: true } }),
+  ]);
+  const total = agg._count._all;
+  await audit(ctx, "invoice.list", "Invoice", null, { status: f.status ?? null, overdue: !!f.overdue, count: rows.length, total, page });
+  return {
+    rows,
+    total,
+    page,
+    pageSize,
+    /** Suma de los importes de todas las facturas del filtro. */
+    sumRappen: agg._sum.totalRappen ?? 0,
+    /** Pendiente de cobro: emitidas del filtro menos lo ya cobrado de ellas. */
+    openRappen: Math.max(0, (issued._sum.totalRappen ?? 0) - (paidOfIssued._sum.amountRappen ?? 0)),
+  };
+}
+
+/** Cuántas facturas quedan por cerrar (borradores y emitidas sin cobrar), sin límite. */
+export async function openInvoiceCount(ctx: Ctx) {
+  assertCan(ctx, "billing.view");
+  return db.invoice.count({ where: { clinicId: ctx.clinicId, status: { in: ["DRAFT", "ISSUED"] } } });
 }
 
 export async function getInvoice(ctx: Ctx, id: string) {

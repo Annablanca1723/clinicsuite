@@ -10,6 +10,9 @@ export function registerBillingSubscriptions() {
 
 export {
   listInvoices,
+  openInvoiceCount,
+  INVOICE_PAGE_SIZE,
+  type InvoiceFilter,
   listPatientInvoices,
   invoiceForAppointment,
   getInvoice,
