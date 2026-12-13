@@ -8,6 +8,7 @@ export {
   listResources,
   assertAppointment,
   createAppointment,
+  moveAppointment,
   checkAppointmentTime,
   AGENDA_OPENS_MIN,
   AGENDA_CLOSES_MIN,
