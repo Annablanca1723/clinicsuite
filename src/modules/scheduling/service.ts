@@ -57,6 +57,8 @@ const OVERLAP_MESSAGES: Record<string, string> = {
   Appointment_no_overlap_practitioner: "El profesional ya tiene una cita a esa hora",
   Appointment_no_overlap_room: "La sala está ocupada a esa hora",
   Appointment_no_overlap_patient: "Esta persona ya tiene otra cita a esa hora",
+  Appointment_day_locked_by_records:
+    "Esta cita ya tiene registros clínicos o factura: no se puede pasar a otro día. Ciérrala y reserva una cita nueva",
 };
 
 export async function listAppointments(ctx: Ctx, from: Date, to: Date) {
@@ -222,11 +224,14 @@ export async function moveAppointment(
       // Solo si sigue como se leyó (estado y versión): si alguien la anuló o movió a la vez, no se pisa.
       const { count } = await tx.appointment.updateMany({
         where: { id, clinicId: ctx.clinicId, version: a.version, status: { in: ["BOOKED", "CONFIRMED"] } },
-        data: { startsAt, endsAt, practitionerId, roomId },
+        // Una cita confirmada que cambia de hora vuelve a «reservada»: la paciente confirmó otra hora
+        // (los recordatorios tendrán que pedir confirmación de nuevo).
+        data: { startsAt, endsAt, practitionerId, roomId, ...(startsAt.getTime() !== a.startsAt.getTime() && { status: "BOOKED" }) },
       });
       if (count === 0) throw new BusinessError("Otra persona ha cambiado esta cita a la vez: revisa la agenda");
       await audit(ctx, "appointment.move", "Appointment", id, {
         from: a.startsAt.toISOString(), to: startsAt.toISOString(),
+        ...(a.status === "CONFIRMED" && startsAt.getTime() !== a.startsAt.getTime() && { unconfirmed: true }),
         ...(practitionerId !== a.practitionerId && { fromPractitionerId: a.practitionerId, toPractitionerId: practitionerId }),
         ...(roomId !== a.roomId && { fromRoomId: a.roomId, toRoomId: roomId }),
       }, tx);

@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { zurichDateTime } from "@/lib/format";
 import { createAppointment, moveAppointment, setAppointmentStatus } from "@/modules/scheduling";
+import { createNote } from "@/modules/clinical";
 import { makeClinic } from "./helpers";
 
 const at = (day: string, time: string) => zurichDateTime(day, time)!;
@@ -83,5 +84,39 @@ describe("mover una cita", () => {
     await Promise.allSettled(Array.from({ length: 20 }, (_, i) => moveAppointment(c.ctx.RECEPTION, i % 2 ? a.id : b.id, { startsAt: target })));
     const there = await db.appointment.count({ where: { clinicId: c.clinic.id, startsAt: target } });
     expect(there).toBe(1);
+  });
+
+  it("revisión B1: con registros clínicos no cambia de día (ni por la base); de hora el mismo día, sí", async () => {
+    const { c, book } = await setup();
+    const a = await book(c.patient.id, at(dayPlus(1), "10:00"));
+    await createNote(c.ctx.DOCTOR, c.patient.id, "Valoración previa", a.id);
+    // Llega tarde: misma prestación, mismo día → vale.
+    await moveAppointment(c.ctx.RECEPTION, a.id, { startsAt: at(dayPlus(1), "11:00") });
+    // A otro día → no, con el aviso.
+    await expect(moveAppointment(c.ctx.RECEPTION, a.id, { startsAt: at(dayPlus(8), "11:00") }))
+      .rejects.toThrow(/registros clínicos o factura: no se puede pasar a otro día/);
+    // Tampoco escribiendo directamente en la base.
+    await expect(db.$executeRaw`UPDATE "Appointment" SET "startsAt" = "startsAt" + interval '7 days', "endsAt" = "endsAt" + interval '7 days' WHERE id = ${a.id}`)
+      .rejects.toThrow(/Appointment_day_locked_by_records/);
+    // Ni a las 00:30 del día siguiente (cuenta el día en hora de Zúrich, no en UTC).
+    await expect(db.$executeRaw`UPDATE "Appointment" SET "startsAt" = ${at(dayPlus(2), "00:30")}, "endsAt" = ${at(dayPlus(2), "01:00")} WHERE id = ${a.id}`)
+      .rejects.toThrow(/Appointment_day_locked_by_records/);
+    const still = await db.appointment.findUniqueOrThrow({ where: { id: a.id } });
+    expect(still.startsAt).toEqual(at(dayPlus(1), "11:00"));
+    // Sin registros, a otro día sí.
+    const b = await book(c.patient.id, at(dayPlus(3), "10:00"));
+    await moveAppointment(c.ctx.RECEPTION, b.id, { startsAt: at(dayPlus(9), "10:00") });
+  });
+
+  it("una cita confirmada que cambia de hora vuelve a «reservada»; si solo cambia la sala, sigue confirmada", async () => {
+    const { c, book } = await setup();
+    const a = await book(c.patient.id, at(dayPlus(2), "09:00"));
+    await setAppointmentStatus(c.ctx.RECEPTION, a.id, "CONFIRMED");
+    const sameTime = await moveAppointment(c.ctx.RECEPTION, a.id, { startsAt: a.startsAt, roomId: c.room.id });
+    expect(sameTime.status).toBe("CONFIRMED");
+    const moved = await moveAppointment(c.ctx.RECEPTION, a.id, { startsAt: at(dayPlus(2), "10:00") });
+    expect(moved.status).toBe("BOOKED");
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "appointment.move", entityId: a.id }, orderBy: { createdAt: "desc" } });
+    expect(log.detail).toMatchObject({ unconfirmed: true });
   });
 });
