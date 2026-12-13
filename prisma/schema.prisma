@@ -96,6 +96,7 @@ model User {
   supervisedInjections InjectionRecord[] @relation("InjectionSupervisor")
   injectionVoids       InjectionVoid[]   @relation("InjectionVoidedBy")
   providedInvoices     Invoice[]         @relation("InvoiceProvider")
+  creditNotes          CreditNote[]      @relation("CreditNoteUser")
   informedConsents     Consent[]         @relation("ConsentInformedBy")
 }
 
@@ -503,6 +504,8 @@ enum InvoiceStatus {
   ISSUED
   PAID
   CANCELLED
+  /// Abonada entera: el abono (nota de crédito) cubre todo el total. Cerrada, sin nada pendiente.
+  CREDITED
 }
 
 enum PaymentMethod {
@@ -543,12 +546,15 @@ model Invoice {
   /// Fecha de la prestación (art. 26 al. 2 d LIVA): la de la cita o la que se indica en el borrador. Inmutable al emitir.
   serviceDate           DateTime?     @db.Date
   /// Profesional que hizo el tratamiento (no quien emite). Decide el IVA de los tratamientos estéticos.
+  /// Idioma elegido para la factura impresa (de, fr, it, en). Vacío = el del cantón de la clínica. Se copia al emitir.
+  language              String?
   providerId            String?
   provider              User?         @relation("InvoiceProvider", fields: [providerId], references: [id], onDelete: Restrict)
   createdAt             DateTime      @default(now())
 
-  lines    InvoiceLine[]
-  payments Payment[]
+  lines       InvoiceLine[]
+  payments    Payment[]
+  creditNotes CreditNote[]
 
   @@unique([clinicId, number])
 }
@@ -567,6 +573,8 @@ model InvoiceLine {
   kind            InvoiceLineKind @default(SERVICE)
   /// Marcado a mano: asistencia sanitaria curativa (no estética). Obligatorio para el 0 % si trata enfermería.
   curative        Boolean         @default(false)
+
+  creditNoteLines CreditNoteLine[]
 }
 
 enum InvoiceLineKind {
@@ -585,6 +593,56 @@ model Payment {
 }
 
 model InvoiceCounter {
+  clinicId String
+  year     Int
+  last     Int    @default(0)
+
+  @@id([clinicId, year])
+}
+
+/// Abono (nota de crédito, art. 41 LIVA): corrige una factura emitida sin tocarla. Documento propio con su
+/// número, la referencia a la factura y lo que se abona por tipo de IVA. Inmutable (triggers en la base).
+model CreditNote {
+  id             String         @id @default(cuid())
+  clinicId       String
+  invoiceId      String
+  invoice        Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  /// Serie propia por año: C-AAAA-00001.
+  number         String
+  issuedAt       DateTime       @default(now())
+  reason         String // enc; motivo (puede contener datos de salud: no se imprime ni va al registro)
+  subtotalRappen Int
+  vatRappen      Int
+  totalRappen    Int
+  /// Dinero devuelto a la paciente con este abono (lo cobrado de más tras abonar). 0 si no se devuelve nada.
+  refundRappen   Int            @default(0)
+  refundMethod   PaymentMethod?
+  userId         String
+  user           User           @relation("CreditNoteUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  lines CreditNoteLine[]
+
+  @@unique([clinicId, number])
+  @@index([invoiceId])
+}
+
+model CreditNoteLine {
+  id              String      @id @default(cuid())
+  creditNoteId    String
+  creditNote      CreditNote  @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  invoiceLineId   String
+  invoiceLine     InvoiceLine @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict)
+  description     String
+  quantity        Decimal     @db.Decimal(10, 2)
+  unitPriceRappen Int
+  vatRateBp       Int
+  lineTotalRappen Int // sin IVA
+
+  @@index([creditNoteId])
+  @@index([invoiceLineId])
+}
+
+model CreditNoteCounter {
   clinicId String
   year     Int
   last     Int    @default(0)

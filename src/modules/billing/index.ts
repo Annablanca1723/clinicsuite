@@ -1,5 +1,5 @@
 // Módulo CAJA Y FACTURAS — punto de entrada público.
-// Tablas propias: Invoice, InvoiceLine, Payment, InvoiceCounter.
+// Tablas propias: Invoice, InvoiceLine, Payment, InvoiceCounter, CreditNote, CreditNoteLine, CreditNoteCounter.
 // Escucha: appointment.completed (crea la factura en borrador).
 import { subscribe } from "@/lib/events";
 import { onAppointmentCompleted } from "./service";
@@ -22,9 +22,14 @@ export {
   removeLine,
   listProviders,
   setInvoiceService,
+  setInvoiceLanguage,
   issueInvoice,
   registerPayment,
   cancelInvoice,
+  creditInvoice,
+  getCreditNote,
+  invoiceBalance,
+  type CreditSelection,
   dailyCash,
   exportBilling,
   patientsWithActivitySince,
