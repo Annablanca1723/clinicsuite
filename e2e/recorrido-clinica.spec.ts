@@ -485,3 +485,28 @@ test("caja: totales de todo el filtro, páginas y vencidas (ronda de 117 pruebas
   await page.click("a:has-text('Quitar fechas')");
   await expect(page).toHaveURL(/estado=VENCIDAS$/);
 });
+
+test("agenda: ir a una fecha, mover una cita sin anularla y ver la semana (ronda de 117 pruebas, 62-64)", async ({ page }) => {
+  await loginDemo(page, "recepcion@lumen.demo");
+  const day = new Date(Date.now() + 9 * 86400_000).toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+  // 62: ir a una fecha concreta con el calendario.
+  await page.goto("/agenda");
+  await page.getByTestId("go-to-date").locator("input[name=dia]").fill(day);
+  await Promise.all([page.waitForURL(new RegExp(`dia=${day}`)), page.getByTestId("go-to-date").locator("button").click()]);
+  await pickPatient(page, "sofia keller", "Keller, Sofia");
+  await page.selectOption("select[name=serviceId]", { label: "HydraFacial (60 min)" });
+  await page.selectOption("select[name=practitionerId]", { label: "Nina Rossi" });
+  await page.fill("input[name=time]", "10:00");
+  await submit(page, "Reservar");
+  // 64: mover la cita a las 15:00 sin anularla.
+  const card = page.locator("div.rounded-lg", { hasText: "Sofia Keller" });
+  await card.getByTestId("move-appointment").locator("summary").click();
+  await card.locator("input[name=toTime]").fill("15:00");
+  await submit(page, "Mover cita");
+  await expect(page.locator("div.rounded-lg", { hasText: "Sofia Keller" })).toContainText("15:00–16:00");
+  await expect(page.locator("div.rounded-lg", { hasText: "Sofia Keller" })).not.toContainText("10:00–");
+  // 63: vista de semana con la cita.
+  await page.getByTestId("toggle-week").click();
+  await expect(page.getByTestId("week-view")).toContainText("Sofia Keller");
+  await expect(page.getByTestId("week-view")).toContainText("15:00");
+});

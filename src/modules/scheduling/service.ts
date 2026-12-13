@@ -169,6 +169,74 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
   return a;
 }
 
+/**
+ * Mover una cita (ronda de 117 pruebas, 64): otra hora, otro día, otro profesional u otra sala, sin anularla y
+ * crear otra. Solo citas reservadas o confirmadas y nunca a un día pasado. Las mismas reglas que al reservar:
+ * horario, médico si el servicio lo pide, sin solapes (cerrojo por clínica + EXCLUDE en la base). Si otra
+ * persona cambió la cita mientras tanto (versión distinta), no se pisa.
+ */
+export async function moveAppointment(
+  ctx: Ctx,
+  id: string,
+  input: { startsAt: Date; practitionerId?: string | null; roomId?: string | null; expectedVersion?: number | null },
+) {
+  assertCan(ctx, "agenda.edit");
+  const a = await db.appointment.findFirst({ where: { id, clinicId: ctx.clinicId }, include: { service: true } });
+  if (!a) throw new NotFoundError("Cita");
+  if (a.status !== "BOOKED" && a.status !== "CONFIRMED") throw new BusinessError("Solo se mueven citas reservadas o confirmadas");
+  if (input.expectedVersion != null && input.expectedVersion !== a.version) throw new BusinessError("Otra persona ha cambiado esta cita a la vez: revisa la agenda");
+  const practitionerId = input.practitionerId || a.practitionerId;
+  const roomId = input.roomId === undefined ? a.roomId : input.roomId || null;
+  const [practitioner, room] = await Promise.all([
+    db.user.findFirst({ where: { id: practitionerId, clinicId: ctx.clinicId, active: true } }),
+    roomId ? db.room.findFirst({ where: { id: roomId, clinicId: ctx.clinicId } }) : null,
+  ]);
+  if (!practitioner) throw new NotFoundError("Profesional");
+  if (roomId && !room) throw new NotFoundError("Sala");
+  const isPhysician = (practitioner.role === "DOCTOR" || practitioner.role === "OWNER") && physicianFlag(practitioner);
+  if (a.service.requiresDoctor && !isPhysician) throw new BusinessError(`«${a.service.name}» requiere un médico`);
+  const startsAt = input.startsAt;
+  // La duración es la de la cita (no la actual del servicio, que puede haber cambiado).
+  const endsAt = new Date(startsAt.getTime() + (a.endsAt.getTime() - a.startsAt.getTime()));
+  // Mover a un día pasado no tiene sentido: una cita ya hecha se registra como tal, no se mueve.
+  checkAppointmentTime(startsAt, endsAt);
+  if (startsAt.getTime() === a.startsAt.getTime() && practitionerId === a.practitionerId && roomId === a.roomId) {
+    throw new BusinessError("La cita ya está a esa hora, con ese profesional y en esa sala");
+  }
+  try {
+    await db.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${"agenda:" + ctx.clinicId}, 0))`;
+      const clash = await tx.appointment.findFirst({
+        where: {
+          clinicId: ctx.clinicId, id: { not: id }, status: { in: ACTIVE }, startsAt: { lt: endsAt }, endsAt: { gt: startsAt },
+          OR: [{ practitionerId }, { patientId: a.patientId }, ...(roomId ? [{ roomId }] : [])],
+        },
+      });
+      if (clash) {
+        throw new BusinessError(
+          clash.practitionerId === practitionerId ? OVERLAP_MESSAGES.Appointment_no_overlap_practitioner
+            : clash.patientId === a.patientId ? OVERLAP_MESSAGES.Appointment_no_overlap_patient
+            : OVERLAP_MESSAGES.Appointment_no_overlap_room,
+        );
+      }
+      // Solo si sigue como se leyó (estado y versión): si alguien la anuló o movió a la vez, no se pisa.
+      const { count } = await tx.appointment.updateMany({
+        where: { id, clinicId: ctx.clinicId, version: a.version, status: { in: ["BOOKED", "CONFIRMED"] } },
+        data: { startsAt, endsAt, practitionerId, roomId },
+      });
+      if (count === 0) throw new BusinessError("Otra persona ha cambiado esta cita a la vez: revisa la agenda");
+      await audit(ctx, "appointment.move", "Appointment", id, {
+        from: a.startsAt.toISOString(), to: startsAt.toISOString(),
+        ...(practitionerId !== a.practitionerId && { fromPractitionerId: a.practitionerId, toPractitionerId: practitionerId }),
+        ...(roomId !== a.roomId && { fromRoomId: a.roomId, toRoomId: roomId }),
+      }, tx);
+    });
+  } catch (e) {
+    throw overlapError(e);
+  }
+  return db.appointment.findUniqueOrThrow({ where: { id } });
+}
+
 /** Traduce una regla de la agenda incumplida (EXCLUDE) a su aviso; cualquier otro error sigue igual. */
 function overlapError(e: unknown): unknown {
   const msg = OVERLAP_MESSAGES[violatedConstraint(e) ?? ""];
