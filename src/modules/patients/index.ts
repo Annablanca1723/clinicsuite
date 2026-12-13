@@ -8,6 +8,8 @@ export {
   type PatientSearchResult,
   getPatient,
   createPatient,
+  findDuplicatePatient,
+  DuplicatePatientError,
   updatePatient,
   STALE_PATIENT,
   addAnamnesis,

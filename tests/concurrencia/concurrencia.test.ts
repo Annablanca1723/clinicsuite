@@ -13,7 +13,9 @@ import { makeClinic } from "../helpers";
 
 /** Auditoría de estabilidad P0-1/P0-2: lo que pasa cuando 20 personas (o 20 pestañas) hacen lo mismo a la vez. */
 const N = 20;
-const at = (h: number, m = 0) => new Date(Date.UTC(2030, 0, 15, h, m));
+// Mañana, a las h:m UTC (en Zúrich, una o dos horas más: siempre dentro del horario de la agenda).
+const tomorrow = new Date(Date.now() + 86400_000);
+const at = (h: number, m = 0) => new Date(Date.UTC(tomorrow.getUTCFullYear(), tomorrow.getUTCMonth(), tomorrow.getUTCDate(), h, m));
 
 /** Lanza todo a la vez y separa lo que entró de los avisos. Cualquier otro error (un 500) hace fallar la prueba. */
 async function race<T>(fns: (() => Promise<T>)[]) {

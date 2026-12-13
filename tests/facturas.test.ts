@@ -260,7 +260,7 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
   it("con cita: fecha y profesional de la cita, y no se cambian a mano", async () => {
     const c = await makeClinic();
     const startsAt = new Date(); startsAt.setDate(startsAt.getDate() - 2); startsAt.setHours(10, 0, 0, 0);
-    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: c.services.facial.id, startsAt });
+    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: c.services.facial.id, startsAt, backdated: true });
     await completeAppointment(c.ctx.RECEPTION, appt.id);
     const draft = await db.invoice.findUniqueOrThrow({ where: { appointmentId: appt.id } });
     expect(draft.providerId).toBe(c.users.DOCTOR.id);
@@ -284,11 +284,11 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
     const c = await makeClinic();
     const laser = await db.service.create({ data: { clinicId: c.clinic.id, name: "Láser estético", durationMin: 30, priceRappen: 20000, vatRateBp: 810, vatRule: "AESTHETIC" } });
     const startsAt = new Date(); startsAt.setDate(startsAt.getDate() - 1); startsAt.setHours(9, 0, 0, 0);
-    const byNurse = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.NURSE.id, serviceId: laser.id, startsAt });
+    const byNurse = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.NURSE.id, serviceId: laser.id, startsAt, backdated: true });
     await completeAppointment(c.ctx.RECEPTION, byNurse.id);
     expect((await db.invoiceLine.findFirstOrThrow({ where: { invoice: { appointmentId: byNurse.id } } })).vatRateBp).toBe(810);
     startsAt.setHours(11);
-    const byDoctor = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: laser.id, startsAt });
+    const byDoctor = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.DOCTOR.id, serviceId: laser.id, startsAt, backdated: true });
     await completeAppointment(c.ctx.RECEPTION, byDoctor.id);
     expect((await db.invoiceLine.findFirstOrThrow({ where: { invoice: { appointmentId: byDoctor.id } } })).vatRateBp).toBe(0);
   });
@@ -342,7 +342,7 @@ describe("2ª ronda de pruebas N1: centros no sujetos a IVA", () => {
     expect(issued.creditorSnapshot).toMatchObject({ vatNumber: null });
 
     const startsAt = new Date(); startsAt.setDate(startsAt.getDate() - 1); startsAt.setHours(10, 0, 0, 0);
-    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, startsAt });
+    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: c.services.facial.id, startsAt, backdated: true });
     await completeAppointment(c.ctx.RECEPTION, appt.id);
     const draft = await db.invoice.findUniqueOrThrow({ where: { appointmentId: appt.id }, include: { lines: true } });
     expect(draft.lines[0].vatRateBp).toBe(0);

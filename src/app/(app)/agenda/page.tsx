@@ -9,8 +9,12 @@ import { invoiceForAppointment } from "@/modules/billing";
 import { PatientPicker } from "@/components/patient-picker";
 import { can } from "@/lib/rbac";
 import { runOnce, str, optStr } from "@/lib/actions";
-import { fDate, fTime, isoDay, STATUS_LABEL } from "@/lib/format";
+import { fDate, fTime, isoDay, STATUS_LABEL, zurichDateTime } from "@/lib/format";
+import { ConfirmSubmit } from "@/components/confirm-submit";
 import { Flash } from "@/components/flash";
+import { BusinessError } from "@/lib/errors";
+
+const invalidTime = (): never => { throw new BusinessError("Fecha u hora de la cita no válida"); };
 
 async function create(form: FormData) {
   "use server";
@@ -22,7 +26,9 @@ async function create(form: FormData) {
       practitionerId: str(form, "practitionerId"),
       serviceId: str(form, "serviceId"),
       roomId: optStr(form, "roomId"),
-      startsAt: new Date(`${day}T${str(form, "time")}`),
+      // Hora suiza siempre, aunque el servidor esté en otra zona horaria.
+      startsAt: zurichDateTime(day, str(form, "time")) ?? invalidTime(),
+      backdated: form.get("backdated") === "on",
       notes: optStr(form, "notes"),
     }),
   );
@@ -102,8 +108,8 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
                         <input type="hidden" name="day" value={day} />
                         <button className="rounded bg-brand-600 px-2 py-0.5 text-xs text-white">Cerrar y facturar</button>
                       </form>
-                      <StatusBtn id={a.id} day={day} s="NO_SHOW" label="No vino" />
-                      <StatusBtn id={a.id} day={day} s="CANCELLED" label="Anular" />
+                      <StatusBtn id={a.id} day={day} s="NO_SHOW" label="No vino" confirm="¿Seguro que no vino?" />
+                      <StatusBtn id={a.id} day={day} s="CANCELLED" label="Anular" confirm="¿Seguro que anulas la cita?" />
                     </div>
                   )}
                   {a.invoice && billing && (
@@ -146,8 +152,13 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
           </div>
           <div>
             <label className="label">Hora</label>
-            <input type="time" name="time" step={900} defaultValue="09:00" className="input" required />
+            <input type="time" name="time" step={300} min="06:00" max="21:55" defaultValue="09:00" className="input" required />
           </div>
+          {day < isoDay(new Date()) && (
+            <label className="flex items-center gap-2 text-sm md:col-span-6">
+              <input type="checkbox" name="backdated" /> Es una cita ya hecha (este día ya pasó): la registro para facturarla
+            </label>
+          )}
           <div className="md:col-span-4">
             <label className="label">Nota interna</label>
             <input name="notes" className="input" />
@@ -160,13 +171,15 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
   );
 }
 
-function StatusBtn({ id, day, s, label }: { id: string; day: string; s: AppointmentStatus; label: string }) {
+function StatusBtn({ id, day, s, label, confirm }: { id: string; day: string; s: AppointmentStatus; label: string; confirm?: string }) {
+  const cls = "rounded border border-stone-300 bg-white px-2 py-0.5 text-xs";
   return (
     <form action={status}>
       <input type="hidden" name="id" value={id} />
       <input type="hidden" name="day" value={day} />
       <input type="hidden" name="status" value={s} />
-      <button className="rounded border border-stone-300 bg-white px-2 py-0.5 text-xs">{label}</button>
+      {/* «No vino» y «Anular» no se deshacen: piden confirmar (ronda de 117 pruebas, 59 y 60). */}
+      {confirm ? <ConfirmSubmit label={label} question={confirm} className={cls} /> : <button className={cls}>{label}</button>}
     </form>
   );
 }

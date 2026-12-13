@@ -34,3 +34,29 @@ export function nextIsoDay(day: string): string {
   const [y, m, d] = day.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10);
 }
+
+/** Instante de «AAAA-MM-DD» a las «HH:MM» hora suiza (con o sin horario de verano), sin depender del TZ del servidor. */
+export function zurichDateTime(day: string, time: string): Date | null {
+  const d = parseIsoDay(day);
+  const m = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(time);
+  if (!d || !m) return null;
+  const [y, mo, da] = d.split("-").map(Number);
+  const wall = Date.UTC(y, mo - 1, da, Number(m[1]), Number(m[2]));
+  // Desfase de Zúrich en ese momento (se calcula dos veces por si el primer intento cae al otro lado del cambio de hora).
+  let t = wall;
+  for (let i = 0; i < 2; i++) t = wall - zurichOffsetMs(new Date(t));
+  return new Date(t);
+}
+
+/** Minutos desde las 00:00 en Zúrich (para comprobar horarios). */
+export function zurichMinutes(d: Date): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", hour: "2-digit", minute: "2-digit" }).formatToParts(d);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)!.value);
+  return get("hour") * 60 + get("minute");
+}
+
+function zurichOffsetMs(at: Date): number {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(at);
+  const get = (t: string) => Number(parts.find((p) => p.type === t)!.value);
+  return Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute")) - Math.floor(at.getTime() / 60_000) * 60_000;
+}

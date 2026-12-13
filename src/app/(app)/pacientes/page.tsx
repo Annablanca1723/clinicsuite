@@ -19,7 +19,7 @@ async function create(form: FormData) {
       phone: optStr(form, "phone"),
       email: optStr(form, "email"),
       marketingConsent: form.get("marketingConsent") === "on",
-    }),
+    }, { allowDuplicate: form.get("allowDuplicate") === "on" }),
     (p) => `/pacientes/${p.id}`,
   );
 }
@@ -79,10 +79,11 @@ export default async function Patients({ searchParams }: { searchParams: Promise
             <h2 className="h2">Nueva ficha</h2>
             <input name="firstName" placeholder="Nombre" className="input" required />
             <input name="lastName" placeholder="Apellidos" className="input" required />
-            <div><label className="label">Fecha de nacimiento</label><input type="date" name="birthDate" className="input" /></div>
+            <div><label className="label">Fecha de nacimiento</label><input type="date" name="birthDate" min="1900-01-01" max={new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" })} className="input" /></div>
             <input name="phone" placeholder="Móvil (+41…)" className="input" />
             <input name="email" type="email" placeholder="Email" className="input" />
             <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="marketingConsent" /> Acepta comunicaciones comerciales</label>
+            <label className="flex items-center gap-2 text-xs text-stone-600"><input type="checkbox" name="allowDuplicate" /> Es otra persona (aunque ya haya una ficha con el mismo nombre)</label>
             <button className="btn w-full">Crear ficha</button>
           </form>
         )}
