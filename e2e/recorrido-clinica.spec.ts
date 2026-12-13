@@ -591,17 +591,21 @@ test("abono de una factura cobrada: número propio, devolución y factura sin ca
 test("registro de accesos legible, con filtro por fecha y persona (ronda de 117 pruebas, 107 y 115)", async ({ page }) => {
   await loginDemo(page, "direccion@lumen.demo");
   await page.goto("/pacientes");
-  await page.click("a:has-text('Meier')");
+  // Abre la ficha (y espera a que se abra: es lo que queda en el registro).
+  await Promise.all([page.waitForURL(/\/pacientes\/c/), page.click("a:has-text('Meier')")]);
+  await expect(page.locator("h1")).toContainText("Meier");
   await page.goto("/auditoria");
   await expect(page.locator("input[type=date][name=desde]")).toBeVisible();
-  // Otras pruebas abren otras fichas a la vez: se busca la fila de Laura Meier, legible y con su nombre.
-  await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).filter({ hasText: "Meier, Laura" }).first()).toBeVisible();
   await expect(page.locator("main")).not.toContainText("patient.view");
+  // Otras pruebas usan la app a la vez: se filtra por hoy, por la persona y por fichas.
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
   await page.fill("input[name=desde]", today);
   await page.fill("input[name=hasta]", today);
+  await page.selectOption("select[name=usuario]", { label: "Dra. Elena Brunner" });
+  await page.selectOption("select[name=accion]", { label: "Fichas de pacientes" });
   await page.click("button:has-text('Filtrar')");
   await expect(page).toHaveURL(/desde=\d{4}-\d{2}-\d{2}/);
+  await expect(page.getByTestId("audit-row").first()).toContainText("Dra. Elena Brunner");
   await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).filter({ hasText: "Meier, Laura" }).first()).toBeVisible();
 });
 
