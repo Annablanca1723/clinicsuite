@@ -16,11 +16,16 @@ jobs:
           POSTGRES_DB: clinicsuite_test
         ports: ["5432:5432"]
         options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+      # Servidor S3 de pruebas para el almacén de ficheros (tests/almacen.test.ts).
+      s3:
+        image: motoserver/moto:5.2.7
+        ports: ["5055:5000"]
     env:
       DATABASE_URL: postgresql://clinicsuite:clinicsuite@localhost:5432/clinicsuite_test
       TEST_DATABASE_URL: postgresql://clinicsuite:clinicsuite@localhost:5432/clinicsuite_test
       CLINICAL_DATA_KEY: ${{ secrets.CI_CLINICAL_DATA_KEY || 'BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=' }}
       NEXT_TELEMETRY_DISABLED: 1
+      S3_TEST_ENDPOINT: http://127.0.0.1:5055
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -31,6 +36,8 @@ jobs:
       - run: npx prisma generate
       - run: npm run typecheck
       - run: npm run lint
+      - name: Esperar al servidor S3 de pruebas
+        run: for i in $(seq 1 30); do curl -fsS -o /dev/null "$S3_TEST_ENDPOINT/moto-api/" && exit 0; sleep 1; done; exit 1
       - run: npm test
       - run: npm run build
       # Recorrido completo en un navegador real sobre una base con la demo.
@@ -38,9 +45,20 @@ jobs:
       - run: npm run db:seed
         env:
           DATABASE_URL: postgresql://clinicsuite:clinicsuite@localhost:5432/clinicsuite_test
+      # Igual que en producción: las fotos del recorrido van al almacén S3 (servidor de pruebas).
+      - run: curl -fsS -X PUT "$S3_TEST_ENDPOINT/e2e-ficheros"
       - run: npm run test:e2e
         env:
           TZ: Europe/Zurich
+          STORAGE_BACKEND: s3
+          S3_ENDPOINT: http://127.0.0.1:5055
+          S3_BUCKET: e2e-ficheros
+          S3_ACCESS_KEY_ID: prueba
+          S3_SECRET_ACCESS_KEY: prueba
+      - name: La foto del recorrido está en el almacén S3, no en disco
+        run: |
+          curl -fsS "$S3_TEST_ENDPOINT/e2e-ficheros?list-type=2" | grep -q "<KeyCount>[1-9]"
+          test ! -d storage || [ -z "$(find storage -type f)" ]
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

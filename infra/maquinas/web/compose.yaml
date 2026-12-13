@@ -1,26 +1,24 @@
 # Servidor web de ClinicSuite. Lo arranca infra/scripts/desplegar.sh con:
 #   docker compose --env-file /etc/clinicsuite/entorno.env --env-file /etc/clinicsuite/version.env up -d
-# Secretos (conexión a la base, clave de acciones de Next.js…): /etc/clinicsuite/secrets.env (0600), puesto por el
-# despliegue. Todos los ficheros de esta carpeta los copia desplegar.sh en cada despliegue (siempre al día).
+# Secretos (conexión a la base, clave de acciones de Next.js…): /etc/clinicsuite/secrets.env (0600), y el acceso al
+# bucket de ficheros: /etc/clinicsuite/almacen.env (0600, lo genera desplegar.sh con la salida de Terraform). Todos los ficheros de esta carpeta los copia desplegar.sh en cada despliegue (siempre al día).
 name: clinicsuite
 
 services:
   web:
     image: ${IMAGEN}:${VERSION}
-    env_file: [/etc/clinicsuite/secrets.env]
+    env_file: [/etc/clinicsuite/secrets.env, /etc/clinicsuite/almacen.env]
     environment:
       NODE_ENV: production
       TZ: Europe/Zurich
       # Caddy añade la IP real del cliente (el NLB la conserva): un salto de proxy de confianza.
       TRUSTED_PROXY_HOPS: "1"
       DRAIN_FILE: /tmp/clinicsuite-drain
-      STORAGE_DIR: /data/ficheros
+      # Fotos y documentos en el bucket S3 (Exoscale SOS), cifrados antes de salir: los dos servidores web
+      # ven los mismos ficheros. Si el bucket cae, solo fallan las fotos (cortacircuitos en storage.ts).
+      STORAGE_BACKEND: s3
     read_only: true
     tmpfs: [/tmp]
-    volumes:
-      # Provisional: el almacén en disco solo vale con UN servidor web. Con dos, la aplicación tiene que
-      # usar el bucket S3 (PR pendiente, ver docs/DESPLIEGUE.md «Antes de abrir al piloto»).
-      - /var/lib/clinicsuite/ficheros:/data/ficheros
     restart: unless-stopped
     mem_limit: 3g
     stop_grace_period: 30s

@@ -133,6 +133,13 @@ infra/scripts/configurar-monitor.sh produccion  # solo producción tiene máquin
 
 # 4.5 Comprobar que los contenedores no leen los metadatos de la máquina (tiene que FALLAR):
 ssh ubuntu@<ip web> "sudo docker exec clinicsuite-web-1 node -e \"fetch('http://169.254.169.254/1.0/user-data').then(()=>console.log('MAL: accesible'),()=>console.log('bien: bloqueado'))\""
+
+# 4.6 Ficheros en el bucket (una vez por entorno, en staging antes que en producción):
+#  a) Sube una foto de prueba (demo) y ábrela varias veces: tiene que verse siempre, la sirva un servidor web u otro.
+#  b) La regla de versiones antiguas está puesta (tiene que salir «versiones-antiguas» y «marcas-de-borrado»):
+exo storage bucket lifecycle show sos://$(terraform -chdir=infra/terraform/staging output -raw bucket_ficheros)
+#  c) Pasados 31 días de borrar una foto de prueba, no queda ninguna versión suya:
+#     exo storage list --versions sos://<bucket>/<clave de la foto>   → vacío
 ```
 
 **Staging solo con datos sintéticos:** se carga con `npm run db:seed` (demo) y con el generador de volumen, que todavía hay que guardar en el repositorio. Nunca se copian datos reales a staging.
@@ -238,9 +245,7 @@ Faltan las alertas de 5xx, latencia, cola y outbox: necesitan que la aplicación
 
 Lo bloquean estos puntos del código, que van en sus propias PR con revisión:
 
-1. **Ficheros en el bucket.** Hoy la aplicación guarda fotos y documentos en el disco de la máquina (`LocalDiskStore`). Con **dos** servidores web, una foto subida a uno no se vería desde el otro.
-   - Hace falta la implementación S3 de `BlobStore`, que use `bucket_ficheros` y las claves `ficheros_clave`/`ficheros_secreto`.
-   - Hasta entonces, staging funciona con un solo servidor y producción no se abre a datos reales.
+1. ~~**Ficheros en el bucket.**~~ Hecho: la aplicación guarda fotos y documentos en el bucket S3 (`STORAGE_BACKEND=s3`, `src/lib/storage-s3.ts`), cifrados antes de salir, con tiempos máximos y cortacircuitos (si el bucket cae, solo fallan las fotos). `desplegar.sh` pone el acceso en `/etc/clinicsuite/almacen.env` desde `terraform output`. Falta la comprobación 4.6 en staging y decidir la **copia externa de los ficheros** (hoy solo están en SOS, con versiones 30 días; la copia horaria/diaria en cloudscale es de la base de datos).
 2. **Worker con cola** (P0-6): exportaciones, fotos y conservación fuera del proceso web.
 3. **Métricas y logs estructurados** de la aplicación (P0-13 y O4) y sus alertas.
 4. **Clave de datos clínicos en un KMS de otro proveedor suizo** (§3), con rotación y *crypto-shredding* (`CUMPLIMIENTO.md`), más el contrato de auxiliar y la confirmación del abogado (§1). **Bloquea los datos reales**, y `desplegar.sh` no despliega producción sin ella.
