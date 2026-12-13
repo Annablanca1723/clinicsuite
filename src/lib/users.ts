@@ -1,10 +1,10 @@
 // Gestión de usuarios de la clínica (solo dirección) y de la propia cuenta.
 import bcrypt from "bcryptjs";
-import { DOCTOR_NEEDS_GLN, GLN_INVALID, isValidGln } from "./gs1";
+import { DOCTOR_NEEDS_GLN, GLN_INVALID, GLN_ONLY_DOCTOR, isValidGln } from "./gs1";
 import { z } from "zod";
 import { db } from "./db";
 import { audit } from "./audit";
-import { assertCan, EDITION_ROLES } from "./rbac";
+import { assertCan, EDITION_ROLES, isPhysician, physicianFlag } from "./rbac";
 import { BusinessError, NotFoundError } from "./errors";
 import { hashPassword, newActivation } from "./auth";
 import { clearAttempts, reserveAttempt, throttleKey } from "./throttle";
@@ -16,7 +16,7 @@ export async function listUsers(ctx: Ctx) {
   assertCan(ctx, "settings.edit");
   return db.user.findMany({
     where: { clinicId: ctx.clinicId },
-    select: { id: true, name: true, email: true, role: true, gln: true, active: true, totpSecret: true, activationExpiresAt: true, createdAt: true },
+    select: { id: true, name: true, email: true, role: true, gln: true, glnVerifiedAt: true, active: true, totpSecret: true, activationExpiresAt: true, createdAt: true },
     orderBy: [{ active: "desc" }, { name: "asc" }],
   }).then((rows) => rows.map(({ totpSecret, ...u }) => ({ ...u, mfaConfigured: !!totpSecret })));
 }
@@ -40,6 +40,9 @@ export async function createUser(ctx: Ctx, input: z.input<typeof newUserInput>) 
   if (!EDITION_ROLES[ctx.edition].includes(d.role)) throw new BusinessError("Ese rol no existe en esta edición");
   // Ronda de 117 pruebas, 12: un «médico» sin GLN no es identificable como profesional sanitario.
   if (d.role === "DOCTOR" && !d.gln) throw new BusinessError(DOCTOR_NEEDS_GLN);
+  // Revisión PR 28, G1: desde la aplicación nadie se da a sí mismo ni a otra cuenta de dirección un GLN (sería
+  // la llave de las historias). Un médico nuevo queda «pendiente de comprobar en MedReg» y no ve datos de salud.
+  if (d.gln && d.role !== "DOCTOR") throw new BusinessError(GLN_ONLY_DOCTOR);
   // El email es el identificador de acceso en toda la plataforma: mensaje neutro, sin decir de qué clínica es.
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email no se puede usar. Usa otro.");
   const passwordHash = await hashPassword(d.initialPassword, [d.email, d.name]);
@@ -51,7 +54,7 @@ export async function createUser(ctx: Ctx, input: z.input<typeof newUserInput>) 
       activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
     },
   });
-  await audit(ctx, "user.create", "User", u.id, { role: d.role });
+  await audit(ctx, "user.create", "User", u.id, { role: d.role, ...(d.gln && { glnPendingVerification: true }) });
   return { user: u, activationCode: act.code };
 }
 
@@ -84,6 +87,10 @@ export async function setUserRole(ctx: Ctx, userId: string, role: string) {
   if (userId === ctx.userId) throw new BusinessError("No puedes cambiar tu propio rol");
   const u = await clinicUser(ctx, userId);
   if (parsed.data === "DOCTOR" && !u.gln) throw new BusinessError(DOCTOR_NEEDS_GLN);
+  // Revisión PR 28, G3: el GLN que ya tenía (datos antiguos) también tiene que ser válido.
+  if (parsed.data === "DOCTOR" && !isValidGln(u.gln!)) throw new BusinessError(GLN_INVALID);
+  const wasPhysician = isPhysician({ role: u.role, physician: physicianFlag(u) });
+  const willBePhysician = isPhysician({ role: parsed.data, physician: physicianFlag(u) });
   if (u.role === "OWNER" && parsed.data !== "OWNER") {
     const owners = await db.user.count({ where: { clinicId: ctx.clinicId, role: "OWNER", active: true } });
     if (owners <= 1) throw new BusinessError("Tiene que quedar al menos una persona de dirección activa");
@@ -93,6 +100,23 @@ export async function setUserRole(ctx: Ctx, userId: string, role: string) {
     db.session.deleteMany({ where: { userId } }), // los permisos nuevos se aplican al volver a entrar
   ]);
   await audit(ctx, "user.role", "User", userId, { from: u.role, to: parsed.data });
+  // Acceso de médico nuevo (p. ej. un médico ya comprobado que vuelve a su rol): queda registrado y avisado.
+  if (!wasPhysician && willBePhysician) await audit(ctx, "user.physician_granted", "User", userId, { via: "role" });
+}
+
+/**
+ * Accesos de médico concedidos en los últimos 30 días (revisión PR 28, G1c). Se avisa en la página de inicio a
+ * dirección y a los médicos: si alguien recibe acceso a las historias sin que nadie lo sepa, se ve.
+ */
+export async function recentPhysicianGrants(ctx: Ctx) {
+  if (ctx.role !== "OWNER" && !isPhysician(ctx)) return [];
+  const rows = await db.auditLog.findMany({
+    where: { clinicId: ctx.clinicId, action: "user.physician_granted", createdAt: { gte: new Date(Date.now() - 30 * 86400_000) } },
+    orderBy: { createdAt: "desc" }, take: 10, select: { entityId: true, createdAt: true },
+  });
+  const users = await db.user.findMany({ where: { id: { in: rows.map((r) => r.entityId!).filter(Boolean) }, clinicId: ctx.clinicId }, select: { id: true, name: true } });
+  const name = new Map(users.map((u) => [u.id, u.name]));
+  return rows.map((r) => ({ name: name.get(r.entityId ?? "") ?? "—", at: r.createdAt }));
 }
 
 /**
@@ -149,8 +173,8 @@ export async function changeOwnPassword(ctx: Ctx, current: string, next: string,
   await audit(ctx, "user.password_change", "User", u.id);
 }
 
-/** Médico: rol médico, o dirección con GLN (médico-director). La misma regla está en la base (is_physician). */
-const PHYSICIAN = { OR: [{ role: "DOCTOR" as const }, { role: "OWNER" as const, gln: { not: null } }] };
+/** Médico: rol médico o dirección, con el GLN comprobado. La misma regla está en la base (is_physician). */
+const PHYSICIAN = { role: { in: ["DOCTOR" as const, "OWNER" as const] }, gln: { not: null }, glnVerifiedAt: { not: null } };
 
 /** Médicos activos de la clínica (para elegir quién informó a la paciente o quién supervisa una inyección). */
 export async function listActiveDoctors(ctx: Ctx) {
@@ -171,5 +195,5 @@ export async function assertActiveDoctor(ctx: Ctx, userId: string | null | undef
 export async function ctxForBackgroundUser(userId: string, clinicId: string): Promise<Ctx | null> {
   const u = await db.user.findFirst({ where: { id: userId, clinicId, active: true }, include: { clinic: { select: { edition: true } } } });
   if (!u) return null;
-  return { userId: u.id, clinicId: u.clinicId, role: u.role, edition: u.clinic.edition, physician: !!u.gln, ip: null };
+  return { userId: u.id, clinicId: u.clinicId, role: u.role, edition: u.clinic.edition, physician: physicianFlag(u), ip: null };
 }

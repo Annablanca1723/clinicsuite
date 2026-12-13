@@ -4,6 +4,8 @@
 // Hasta tener contrato y acceso a su API, el conector "manual" deja la factura lista para
 // exportar (XML/JSON) y subirla a mano en el portal del servicio.
 import type { Invoice, InvoiceLine, Patient, User } from "@prisma/client";
+import { decryptOpt } from "@/lib/crypto";
+import { isValidGln, normalizeAhv } from "@/lib/gs1";
 
 /**
  * Lo que recibe el conector. OJO: en `patient`, insuranceNumber y ahvNumber llegan CIFRADOS (copia de la
@@ -29,8 +31,12 @@ export function validateTardoc(s: TardocSubmission): string[] {
   }
   if (!s.patient.basicInsurance) errors.push("La ficha no está marcada como «factura al seguro básico»");
   if (!s.patient.insurer) errors.push("El paciente no tiene caja de seguro");
-  if (!s.patient.ahvNumber) errors.push("El paciente no tiene nº AVS");
+  // Datos anteriores a la PR 28 pueden no cumplir: no salen hacia la caja (revisión PR 28, G4).
+  const ahv = decryptOpt(s.patient.ahvNumber);
+  if (!ahv) errors.push("El paciente no tiene nº AVS");
+  else if (!normalizeAhv(ahv)) errors.push("El nº AVS de la ficha no es válido: corrígelo en la ficha");
   if (!s.provider.gln) errors.push("El profesional no tiene GLN");
+  else if (!isValidGln(s.provider.gln)) errors.push("El GLN del profesional no es válido");
   return errors;
 }
 

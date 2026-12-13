@@ -18,7 +18,7 @@ const INITIAL = "inicial-larga-7391";
 async function userWithMfa(clinicId: string, secret: string | null, extra: object = {}) {
   return db.user.create({
     data: {
-      clinicId, role: "DOCTOR", name: "Dra. Test", email: `mfa-${Date.now()}-${Math.random()}@test.ch`,
+      clinicId, role: "DOCTOR", gln: "7601000000002", name: "Dra. Test", email: `mfa-${Date.now()}-${Math.random()}@test.ch`,
       passwordHash: await bcrypt.hash(PW, 4), totpSecret: secret ? encrypt(secret) : null, ...extra,
     },
   });

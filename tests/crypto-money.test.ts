@@ -44,6 +44,9 @@ describe("permisos", () => {
     expect(can({ role: "RECEPTION", edition: "MEDICAL" }, "billing.edit")).toBe(true);
     expect(can({ role: "THERAPIST", edition: "MEDICAL" }, "billing.view")).toBe(false);
     expect(can({ role: "NURSE", edition: "MEDICAL" }, "clinical.sign")).toBe(false);
-    expect(can({ role: "DOCTOR", edition: "MEDICAL" }, "clinical.sign")).toBe(true);
+    expect(can({ role: "DOCTOR", edition: "MEDICAL", physician: true }, "clinical.sign")).toBe(true);
+    // Médico con el GLN aún sin comprobar en MedReg: sin datos de salud (revisión PR 28, G1).
+    expect(can({ role: "DOCTOR", edition: "MEDICAL" }, "clinical.view")).toBe(false);
+    expect(can({ role: "DOCTOR", edition: "MEDICAL" }, "agenda.view")).toBe(true);
   });
 });

@@ -276,3 +276,18 @@ Es la opción 🟢 de `revisiones/opciones-alojamiento.md`: tarifas públicas de
 | **Total** | | **≈ 670-690 CHF** |
 
 El staging de este código lleva su propio worker y balanceador, para ser la misma arquitectura en pequeño. Por eso puede costar unos 20 CHF más que en el documento de opciones. Para ahorrar, el worker de staging se puede apagar fuera de las pruebas.
+
+## GLN: acceso de médico (secreto médico)
+
+Un GLN de 13 cifras con el dígito de control bien calculado se puede inventar, y el GLN es lo que da acceso a
+las historias clínicas. Por eso **solo cuenta un GLN comprobado en MedReg** (https://www.healthreg-public.admin.ch/medreg):
+
+1. Dirección da de alta al médico en Ajustes › Usuarios con su GLN. La cuenta queda «pendiente de comprobar en MedReg» y no ve datos de salud.
+2. Soporte busca el GLN en MedReg y comprueba que existe, que la profesión es «Médico/a» y que el nombre coincide.
+3. Soporte concede el acceso:
+   `npm run verificar:gln -- --email medico@clinica.ch --operador "Nombre" --medreg "MedReg 13/12/2026: Dr. X, Médico, GLN coincide"`
+   Para un médico-director (dirección con GLN), se añade `--gln 760…`. Al darlo de alta con `alta:direccion`, se pasan `--gln` y `--medreg`.
+4. Queda `user.physician_granted` en el registro de accesos. Dirección y los médicos lo ven durante 30 días en la página de inicio.
+
+Antes de cargar datos reales, `npm run verificar:gln -- --revisar` lista los GLN pendientes y las fichas con un AVS que no cumple (solo los ids).
+La migración `20261213001200_gln_verificado` se para si hay usuarios con un GLN no válido o médicos sin GLN, y dice cuáles son. Hay que corregirlos a mano y volver a migrar.

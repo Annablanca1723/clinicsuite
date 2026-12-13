@@ -6,17 +6,17 @@
 // - Producto vendido aparte: FIXED 810 (cosmética) o 260 (medicamento).
 // Ojo: si una factura muestra IVA sobre algo excluido, ese IVA se debe igual (art. 27 al. 2 LIVA).
 import type { Role, ServiceVatRule } from "@prisma/client";
-import { isPhysician } from "./rbac";
+import { isPhysician, physicianFlag } from "./rbac";
 
 export const STANDARD_VAT_BP = 810;
 export const SWISS_VAT_RATES_BP = [0, 260, 380, 810] as const;
 
 export function serviceVatRateBp(
   service: { vatRule: ServiceVatRule; vatRateBp: number },
-  performer: { role: Role; gln: string | null } | null,
+  performer: { role: Role; gln: string | null; glnVerifiedAt?: Date | null } | null,
 ): number {
   if (service.vatRule === "FIXED") return service.vatRateBp;
-  return performer && isPhysician({ role: performer.role, physician: !!performer.gln }) ? 0 : STANDARD_VAT_BP;
+  return performer && isPhysician({ role: performer.role, physician: physicianFlag(performer) }) ? 0 : STANDARD_VAT_BP;
 }
 
 /** Día (en Zúrich) de un instante, como fecha sin hora para columnas DATE. */
@@ -31,16 +31,16 @@ export function swissDay(d: Date): Date {
  * llevan IVA (ronda de 117 pruebas, 77). Misma regla que is_health_professional_of_clinic() en la base.
  */
 export function isHealthProfessional(
-  performer: { role: Role; gln: string | null; clinicId: string } | null | undefined,
+  performer: { role: Role; gln: string | null; glnVerifiedAt?: Date | null; clinicId: string } | null | undefined,
   clinicId: string,
 ): boolean {
   if (!performer || performer.clinicId !== clinicId) return false;
-  return performer.role === "NURSE" || isPhysician({ role: performer.role, physician: !!performer.gln });
+  return performer.role === "NURSE" || isPhysician({ role: performer.role, physician: physicianFlag(performer) });
 }
 
 /** Médico (o dirección con GLN) de la misma clínica: puede poner el 0 % sin marcar «curativa». */
-export function isPhysicianOf(performer: { role: Role; gln: string | null; clinicId: string } | null | undefined, clinicId: string): boolean {
-  return !!performer && performer.clinicId === clinicId && isPhysician({ role: performer.role, physician: !!performer.gln });
+export function isPhysicianOf(performer: { role: Role; gln: string | null; glnVerifiedAt?: Date | null; clinicId: string } | null | undefined, clinicId: string): boolean {
+  return !!performer && performer.clinicId === clinicId && isPhysician({ role: performer.role, physician: physicianFlag(performer) });
 }
 
 export const ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL =

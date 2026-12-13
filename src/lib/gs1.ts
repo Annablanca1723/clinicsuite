@@ -14,13 +14,14 @@ export function gs1CheckDigitOk(digits: string): boolean {
   return (10 - (sum % 10)) % 10 === Number(digits[digits.length - 1]);
 }
 
-export const GLN_INVALID = "El GLN no es válido: revisa las 13 cifras (la última es de control; lo tienes en MedReg)";
+export const GLN_INVALID = "El GLN no es válido: son 13 cifras que empiezan por 760; revisa la última, que es de control (lo tienes en MedReg)";
+export const GLN_ONLY_DOCTOR = "El GLN solo se pone a un médico. El de dirección (médico-director) lo pone operaciones después de comprobarlo en MedReg";
 export const DOCTOR_NEEDS_GLN = "Un médico necesita su GLN (13 cifras, lo tienes en MedReg): sin él no puede firmar ni facturar como médico";
 export const AHV_INVALID = "El nº AVS no es válido: son 13 cifras que empiezan por 756 (p. ej. 756.1234.5678.97); revisa la última, que es de control";
 
-/** GLN: 13 cifras con dígito de control correcto. */
+/** GLN suizo: 13 cifras que empiezan por 760, con dígito de control correcto (igual que User_gln_valid en la base). */
 export function isValidGln(gln: string): boolean {
-  return /^\d{13}$/.test(gln) && gs1CheckDigitOk(gln);
+  return /^760\d{10}$/.test(gln) && gs1CheckDigitOk(gln);
 }
 
 /** Nº AVS: admite puntos y espacios; devuelve «756.XXXX.XXXX.XX» o null si no es válido. */
