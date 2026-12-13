@@ -246,7 +246,7 @@ resource "exoscale_dbaas" "pg" {
   maintenance_time       = "03:00:00"
   termination_protection = var.proteger_borrado
 
-  pg {
+  pg = {
     version         = var.bd_version
     admin_username  = "clinicsuite_admin"
     admin_password  = random_password.bd_admin.result
