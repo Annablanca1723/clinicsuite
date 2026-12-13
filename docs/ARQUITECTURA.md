@@ -41,6 +41,9 @@ se encola y lo hace el **worker** (`src/worker/main.ts`), otro contenedor con su
 - Los manejadores tienen que poder **repetirse** sin efectos dobles (si el worker muere a mitad, otro lo retoma al vencer el plazo).
 - El worker vuelve a leer los permisos de quien pidió el trabajo **al ejecutarlo** (`ctxForBackgroundUser`).
 - Si el worker cae, la web sigue: los trabajos esperan. Si cae la web, el worker sigue.
+- **Compatibilidad entre versiones:** el worker se despliega antes que la web y puede volver a la versión anterior.
+  Un cambio en los datos de un trabajo tiene que poder leerlo también el worker anterior (añadir campos opcionales;
+  nunca renombrar ni quitar). Para un cambio incompatible: cola nueva con otro nombre.
 
 ## Red de seguridad en cada cambio (CI)
 
