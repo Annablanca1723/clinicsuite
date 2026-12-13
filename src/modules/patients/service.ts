@@ -126,9 +126,26 @@ export async function getPatient(ctx: Ctx, id: string) {
 /** Campos médicos o de seguro: la edición estética no los guarda (tampoco lo admite la base de datos). */
 const MEDICAL_FIELDS = ["insurer", "insuranceNumber", "ahvNumber", "alerts"] as const;
 
+/** Fecha de nacimiento y teléfono imposibles (ronda de 117 pruebas, 18 y 19). */
+function checkPlausible(d: { birthDate?: Date | null; phone?: string | null }) {
+  if (d.birthDate) {
+    if (Number.isNaN(d.birthDate.getTime())) throw new BusinessError("La fecha de nacimiento no es válida");
+    const todayZurich = new Date(`${new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" })}T00:00:00Z`);
+    if (d.birthDate > todayZurich) throw new BusinessError("La fecha de nacimiento no puede ser futura");
+    if (d.birthDate < new Date("1900-01-01T00:00:00Z")) throw new BusinessError("Revisa la fecha de nacimiento (anterior a 1900)");
+  }
+  if (d.phone) {
+    const digits = d.phone.replace(/\D/g, "");
+    if (!/^[+\d\s()./-]+$/.test(d.phone) || digits.length < 6 || digits.length > 15) {
+      throw new BusinessError("El teléfono solo puede llevar cifras, espacios y + ( ) - / . (entre 6 y 15 cifras)");
+    }
+  }
+}
+
 function toData(ctx: Ctx, input: PatientInput) {
   const d = patientInput.parse(input);
   checkAddress(d);
+  checkPlausible(d);
   if (ctx.edition === "BEAUTY") {
     if (d.basicInsurance || MEDICAL_FIELDS.some((f) => d[f]?.trim())) throw new BusinessError("Esta edición no guarda datos de salud ni de seguro");
     for (const f of MEDICAL_FIELDS) d[f] = null;
@@ -144,9 +161,37 @@ function toData(ctx: Ctx, input: PatientInput) {
   };
 }
 
-export async function createPatient(ctx: Ctx, input: PatientInput) {
+/**
+ * Ficha repetida (ronda de 117 pruebas, 17): mismo nombre y apellidos (sin mayúsculas ni acentos) y misma fecha
+ * de nacimiento, o sin fecha en una de las dos. Se avisa en vez de crear otra; si de verdad es otra persona con
+ * el mismo nombre, se crea marcando «Es otra persona».
+ */
+export async function findDuplicatePatient(ctx: Ctx, d: { firstName: string; lastName: string; birthDate?: Date | null }) {
+  const rows = await db.$queryRaw<{ id: string; birthDate: Date | null }[]>`
+    SELECT "id", "birthDate" FROM "Patient"
+    WHERE "clinicId" = ${ctx.clinicId}
+      AND lower(public.cs_unaccent(trim("firstName"))) = lower(public.cs_unaccent(trim(${d.firstName})))
+      AND lower(public.cs_unaccent(trim("lastName"))) = lower(public.cs_unaccent(trim(${d.lastName})))
+      AND (${d.birthDate ?? null}::date IS NULL OR "birthDate" IS NULL OR "birthDate"::date = ${d.birthDate ?? null}::date)
+    LIMIT 1`;
+  return rows[0] ?? null;
+}
+
+export class DuplicatePatientError extends BusinessError {
+  constructor(public readonly existingId: string, name: string, birth: Date | null) {
+    super(`Ya hay una ficha de «${name}»${birth ? ` nacida el ${birth.toLocaleDateString("de-CH", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}. Búscala en la lista. Si es otra persona con el mismo nombre, marca «Es otra persona» y vuelve a crearla`);
+    this.name = "DuplicatePatientError";
+  }
+}
+
+export async function createPatient(ctx: Ctx, input: PatientInput, opts: { allowDuplicate?: boolean } = {}) {
   assertCan(ctx, "patient.edit");
-  const p = await db.patient.create({ data: { ...toData(ctx, input), clinicId: ctx.clinicId } });
+  const data = toData(ctx, input);
+  if (!opts.allowDuplicate) {
+    const dup = await findDuplicatePatient(ctx, data);
+    if (dup) throw new DuplicatePatientError(dup.id, `${data.firstName} ${data.lastName}`, dup.birthDate);
+  }
+  const p = await db.patient.create({ data: { ...data, clinicId: ctx.clinicId } });
   await audit(ctx, "patient.create", "Patient", p.id);
   return p;
 }

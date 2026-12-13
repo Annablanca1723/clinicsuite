@@ -9,6 +9,7 @@ import { decryptOpt, encryptOpt } from "@/lib/crypto";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 import { violatedConstraint } from "@/lib/db-errors";
+import { zurichDayStart, zurichMinutes } from "@/lib/format";
 
 export const appointmentInput = z.object({
   patientId: z.string().min(1),
@@ -17,7 +18,37 @@ export const appointmentInput = z.object({
   roomId: z.string().optional().nullable(),
   startsAt: z.coerce.date(),
   notes: z.string().optional().nullable(),
+  /** Se registra a sabiendas una cita de un día pasado (p. ej. para facturar un tratamiento ya hecho). */
+  backdated: z.boolean().optional(),
 });
+
+/** Horario en el que se pueden dar citas (hora suiza), mientras no haya horarios por clínica en Ajustes. */
+export const AGENDA_OPENS_MIN = 6 * 60;
+export const AGENDA_CLOSES_MIN = 22 * 60;
+const MAX_AHEAD_MS = 2 * 366 * 86400_000;
+const MAX_BACKDATED_MS = 366 * 86400_000;
+
+/**
+ * Fechas imposibles o casi seguro equivocadas (ronda de 117 pruebas, 55 y 56): de madrugada, en un día pasado sin
+ * decirlo, o a años vista. El día y la hora son siempre los de Zúrich, no los del servidor.
+ */
+export function checkAppointmentTime(startsAt: Date, endsAt: Date, opts: { backdated?: boolean } = {}, now = new Date()) {
+  if (Number.isNaN(startsAt.getTime())) throw new BusinessError("Fecha u hora de la cita no válida");
+  const from = zurichMinutes(startsAt);
+  const minutes = (endsAt.getTime() - startsAt.getTime()) / 60_000;
+  if (from < AGENDA_OPENS_MIN || from + minutes > AGENDA_CLOSES_MIN) {
+    throw new BusinessError("La cita tiene que empezar a partir de las 06:00 y terminar como muy tarde a las 22:00 (hora suiza)");
+  }
+  const today = todayStart(now);
+  if (startsAt < today) {
+    if (!opts.backdated) throw new BusinessError("Esa cita es de un día pasado. Si es un tratamiento ya hecho que quieres registrar, marca «Es una cita ya hecha»");
+    if (now.getTime() - startsAt.getTime() > MAX_BACKDATED_MS) throw new BusinessError("No se registran citas de hace más de un año");
+  }
+  if (startsAt.getTime() - now.getTime() > MAX_AHEAD_MS) throw new BusinessError("La cita es a más de dos años vista: revisa la fecha");
+}
+
+/** 00:00 de hoy en Zúrich. */
+const todayStart = (now: Date) => zurichDayStart(now.toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" }));
 
 const ACTIVE: AppointmentStatus[] = ["BOOKED", "CONFIRMED", "ARRIVED", "DONE"];
 
@@ -99,8 +130,10 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
     throw new BusinessError(`«${service.name}» requiere un médico`);
   }
 
+  const { backdated, ...fields } = d;
   const startsAt = d.startsAt;
   const endsAt = new Date(startsAt.getTime() + service.durationMin * 60_000);
+  checkAppointmentTime(startsAt, endsAt, { backdated });
   // Las reservas de una misma clínica se hacen de una en una (cerrojo de transacción por clínica): así el
   // aviso sale con el motivo exacto y dos reservas a la vez no se bloquean entre sí (sin el cerrojo,
   // las reglas de profesional y de sala se comprueban en distinto orden y PostgreSQL aborta una por
@@ -126,13 +159,13 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
         );
       }
       return tx.appointment.create({
-        data: { ...d, notes: encryptOpt(d.notes?.trim() || null), roomId: d.roomId || null, clinicId: ctx.clinicId, startsAt, endsAt },
+        data: { ...fields, notes: encryptOpt(d.notes?.trim() || null), roomId: d.roomId || null, clinicId: ctx.clinicId, startsAt, endsAt },
       });
     });
   } catch (e) {
     throw overlapError(e);
   }
-  await audit(ctx, "appointment.create", "Appointment", a.id);
+  await audit(ctx, "appointment.create", "Appointment", a.id, backdated && startsAt < todayStart(new Date()) ? { backdated: true } : undefined);
   return a;
 }
 
