@@ -119,7 +119,7 @@ async function clinicWithPhotos(n: number) {
   return { c, photos };
 }
 
-const worker = () => new Worker({ log: () => {} }).register(exportQueue, (p, i) => runExport(p.requestId, i.signal), (p) => exportGaveUp(p.requestId));
+const worker = () => new Worker({ log: () => {} }).register(exportQueue, (p, i) => runExport(p.requestId, i.signal, `${i.jobId}-${i.attempt}`), (p) => exportGaveUp(p.requestId));
 async function runAll(w = worker()) {
   for (let i = 0; i < 30; i++) {
     await w.tick();
@@ -162,7 +162,9 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
     expect(r.photoCount).toBe(3);
 
     // En el almacén solo hay datos cifrados.
-    const raw = await readFile(path.join(dir, `${c.clinic.id}/exports/${req.id}`));
+    const stored = await db.exportRequest.findUniqueOrThrow({ where: { id: req.id } });
+    expect(stored.storageKey!.startsWith(`${c.clinic.id}/exports/`)).toBe(true);
+    const raw = await readFile(path.join(dir, stored.storageKey!));
     expect(raw.subarray(0, 4).toString()).toBe("CSF2");
     expect(raw.includes(Buffer.from(c.patient.lastName))).toBe(false);
 

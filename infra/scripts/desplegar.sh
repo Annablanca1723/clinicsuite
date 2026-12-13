@@ -44,6 +44,13 @@ printf '%s\n' "${WEBS[@]}" | remoto "$WORKER" "sudo sh -c 'cat > /etc/clinicsuit
 # --- Worker de la aplicación (cola), ANTES que la web: así, cuando la web nueva encole un trabajo nuevo,
 # ya hay quien lo entienda. Si no arranca sano, vuelve a la versión anterior y se para el despliegue
 # (la web sigue con la suya: los trabajos esperan en la cola).
+# Vigilante que reinicia solo los contenedores de la aplicación que están «unhealthy» (web y worker).
+vigilante() { # <ip>
+  copiar "$1" "$RAIZ/infra/maquinas/comun/reiniciar-colgados.service" /etc/systemd/system/reiniciar-colgados.service 0644
+  copiar "$1" "$RAIZ/infra/maquinas/comun/reiniciar-colgados.timer" /etc/systemd/system/reiniciar-colgados.timer 0644
+  remoto "$1" "sudo systemctl daemon-reload && sudo systemctl enable --now reiniciar-colgados.timer >/dev/null"
+}
+
 desplegar_worker() {
   paso "Worker $WORKER"
   local WM="$RAIZ/infra/maquinas/worker/app" previo
@@ -76,6 +83,7 @@ desplegar_worker() {
     exit 1
   fi
   echo "  ✓ worker sano"
+  vigilante "$WORKER" # después de arrancar: un arranque lento no debe provocar un reinicio
 }
 desplegar_worker
 
@@ -102,9 +110,7 @@ for ip in "${WEBS[@]}"; do
   copiar "$ip" "$M/compose.yaml" /opt/clinicsuite/compose.yaml 0644
   copiar "$ip" "$M/Caddyfile" /opt/clinicsuite/Caddyfile 0644
   copiar "$ip" "$M/recibir-certificado.sh" /opt/clinicsuite/recibir-certificado.sh 0755
-  copiar "$ip" "$M/reiniciar-colgados.service" /etc/systemd/system/reiniciar-colgados.service 0644
-  copiar "$ip" "$M/reiniciar-colgados.timer" /etc/systemd/system/reiniciar-colgados.timer 0644
-  remoto "$ip" "sudo systemctl daemon-reload && sudo systemctl enable --now reiniciar-colgados.timer >/dev/null"
+  vigilante "$ip"
   # El worker puede entregar el certificado, y solo eso.
   printf 'restrict,command="sudo /opt/clinicsuite/recibir-certificado.sh" %s\n' "$CLAVE_CERT" \
     | remoto "$ip" 'l=$(cat); grep -qxF "$l" ~/.ssh/authorized_keys || printf "%s\n" "$l" >> ~/.ssh/authorized_keys'

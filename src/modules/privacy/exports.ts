@@ -35,7 +35,9 @@ export const exportQueue = defineQueue({
   // Auditoría P0-6: como mucho 2 exportaciones a la vez en total y 1 por clínica.
   concurrency: 2,
   perClinic: 1,
-  parse: (p: unknown) => z.object({ requestId: z.string().min(1).max(64) }).strict().parse(p),
+  // Sin .strict(): un worker anterior tiene que aceptar campos nuevos (ARQUITECTURA.md, compatibilidad).
+  parse: (p: unknown) => z.object({ requestId: z.string().min(1).max(64) }).parse(p),
+  example: { requestId: "ejemplo" },
 });
 
 const deniedMessage = (ctx: Ctx) => ctx.edition === "MEDICAL"
@@ -96,10 +98,15 @@ export async function openExport(ctx: Ctx, requestId: string) {
   return { stream: plain, fileName: `exportacion-${r.createdAt.toISOString().slice(0, 10)}-${r.id.slice(-6)}.zip`, bytes: Number(r.bytes) };
 }
 
-const storageKeyFor = (r: { clinicId: string; id: string }) => `${r.clinicId}/exports/${r.id.toLowerCase().replace(/[^a-z0-9-]/g, "")}`;
+const safe = (x: string) => x.toLowerCase().replace(/[^a-z0-9-]/g, "");
+/**
+ * Un fichero por INTENTO (revisión PR 20, B1): un intento tardío nunca borra ni pisa el fichero de otro.
+ * Solo el intento que consigue marcar la petición como lista se queda; el resto borra lo suyo.
+ */
+const storageKeyFor = (r: { clinicId: string; id: string }, attemptTag: string) => `${r.clinicId}/exports/${safe(r.id)}/${safe(attemptTag)}`;
 
 /** Lo ejecuta el worker. Se puede repetir sin efectos dobles (misma clave de fichero; si ya está lista, no hace nada). */
-export async function runExport(requestId: string, signal: AbortSignal) {
+export async function runExport(requestId: string, signal: AbortSignal, attemptTag = "manual") {
   const r = await db.exportRequest.findUnique({ where: { id: requestId } });
   if (!r) throw new PermanentJobError("La petición de exportación no existe");
   if (r.status === "READY" || r.status === "EXPIRED" || r.status === "FAILED") return;
@@ -108,7 +115,7 @@ export async function runExport(requestId: string, signal: AbortSignal) {
     await markFailed(r.id, "Quien la pidió ya no tiene permiso para exportar.");
     throw new PermanentJobError("Quien pidió la exportación ya no tiene permiso");
   }
-  await db.exportRequest.update({ where: { id: r.id }, data: { status: "RUNNING" } });
+  await db.exportRequest.updateMany({ where: { id: r.id, status: { in: ["PENDING", "RUNNING"] } }, data: { status: "RUNNING" } });
 
   const dir = await mkdtemp(path.join(tmpdir(), "exportacion-"));
   const file = path.join(dir, "zip.csf2");
@@ -138,19 +145,25 @@ export async function runExport(requestId: string, signal: AbortSignal) {
     });
     await pipeline(zip.outputStream, tap, encryptStream(), createWriteStream(file, { mode: 0o600 }), { signal });
 
-    const key = storageKeyFor(r);
+    const key = storageKeyFor(r, attemptTag);
     const store = blobStore();
-    await store.remove(key); // un intento anterior pudo dejarlo subido
-    await store.putFile(key, file);
+    await store.putFile(key, file, signal);
+    signal.throwIfAborted();
     const sha256 = hash.digest("hex");
     const expiresAt = new Date(Date.now() + EXPORT_TTL_DAYS * 86_400_000);
-    await db.$transaction(async (tx) => {
-      await tx.exportRequest.update({
-        where: { id: r.id },
+    const encryptedBytes = (await stat(file)).size;
+    // Solo se marca lista si nadie lo ha hecho antes: la huella y el fichero son siempre del mismo intento.
+    const won = await db.$transaction(async (tx) => {
+      const n = await tx.exportRequest.updateMany({
+        where: { id: r.id, status: "RUNNING" },
         data: { status: "READY", storageKey: key, bytes: BigInt(plainBytes), sha256, photoCount: photos.length, finishedAt: new Date(), expiresAt, error: null },
       });
-      await auditSystem(r.clinicId, "patient.export_ready", "Patient", r.patientId, { requestId: r.id, bytes: plainBytes, photos: photos.length, encryptedBytes: (await stat(file)).size }, tx);
+      if (n.count === 1) await auditSystem(r.clinicId, "patient.export_ready", "Patient", r.patientId, { requestId: r.id, bytes: plainBytes, photos: photos.length, encryptedBytes }, tx);
+      return n.count === 1;
     });
+    if (!won) {
+      await store.remove(key).catch((e) => console.error(`[ALERTA] Exportación ${r.id}: no se pudo borrar el fichero de un intento sobrante`, e instanceof Error ? e.message : e));
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

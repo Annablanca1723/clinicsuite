@@ -206,7 +206,7 @@ La máquina `monitor` vigila con Prometheus:
 - **cada servidor web por separado** (con dos servidores, la entrada sigue en verde aunque uno esté caído);
 - la edad de la última copia y de la última restauración buenas.
 
-En cada servidor web, un vigilante (`reiniciar-colgados.timer`, cada minuto) reinicia el contenedor si su comprobación «vivo» falla tres veces: Docker por sí solo no reinicia un proceso colgado.
+En cada servidor web y en el worker, un vigilante (`reiniciar-colgados.timer`, cada minuto) reinicia el contenedor de la aplicación si su comprobación «vivo» falla tres veces: Docker por sí solo no reinicia un proceso colgado. En el worker, «vivo» quiere decir que el bucle de trabajos dio una vuelta hace menos de 60 s; un worker con el bucle bloqueado deja de escribir el latido y las métricas, y el vigilante lo reinicia. Solo toca los proyectos `clinicsuite` y `clinicsuite-app`, nunca la monitorización ni las copias.
 
 Alertmanager envía un correo. Las S1 se repiten cada 30 min. Grafana no está abierto a internet: se entra por túnel SSH (`ssh -L 3000:localhost:3000 ubuntu@<ip monitor>` y `http://localhost:3000`).
 
@@ -241,9 +241,9 @@ Faltan las alertas de 5xx, latencia, cola y outbox: necesitan que la aplicación
   3. Revisar el registro de accesos.
 - **Worker caído (alerta TrabajosSinWorker) o cola atascada (ColaAtascada).** La web sigue funcionando; las exportaciones esperan en la cola.
   1. `ssh ubuntu@<ip worker> "cd /opt/clinicsuite/app && sudo docker compose ps && sudo docker compose logs --tail 200 worker"`.
-  2. Si está parado o «unhealthy»: `sudo docker compose up -d --force-recreate` (con los dos `--env-file` de `desplegar.sh`). Lo que estaba a medias vuelve a la cola solo.
+  2. Si está «unhealthy», el vigilante lo reinicia solo en 1-3 min. Si está parado o sigue mal: `sudo docker compose up -d --force-recreate` (con los dos `--env-file` de `desplegar.sh`). Lo que estaba a medias vuelve a la cola solo.
   3. Trabajos dados por perdidos (TrabajosFallidos): `SELECT queue, "lastError", count(*) FROM "Job" WHERE status='DEAD' GROUP BY 1,2;`. Las exportaciones fallidas ya se ven en la pantalla como «No se pudo preparar»; la persona puede volver a pedirla.
-- **Despliegue malo.** Volver atrás (sección 5). Si la migración ya se aplicó, la versión anterior sigue funcionando, porque las migraciones son compatibles con ella.
+- **Despliegue malo.** Volver atrás (sección 5). **Orden: primero la web, después el worker.** Al revés, la web nueva podría encolar trabajos con campos que el worker antiguo no conoce; esos trabajos no se pierden (esperan en la cola, con aviso en el registro), pero no avanzan hasta que vuelva un worker que los entienda. Si la migración ya se aplicó, la versión anterior sigue funcionando, porque las migraciones son compatibles con ella.
 
 ## 10. Antes de abrir al piloto (lo que esta infraestructura todavía no cubre)
 

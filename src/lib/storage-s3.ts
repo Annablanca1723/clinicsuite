@@ -96,14 +96,14 @@ export class S3Store implements BlobStoreLike {
   }
 
   /** Fichero grande desde disco, en flujo. Tope total amplio (30 min); el tiempo sin actividad sigue en 15 s. */
-  async putFile(key: string, filePath: string) {
+  async putFile(key: string, filePath: string, signal?: AbortSignal) {
     assertStorageKey(key);
     const { size } = await stat(filePath);
     try {
       await this.client.send(new PutObjectCommand({
         Bucket: this.bucket, Key: key, Body: createReadStream(filePath),
         ContentType: "application/octet-stream", ContentLength: size,
-      }), { abortSignal: AbortSignal.timeout(30 * 60_000) });
+      }), { abortSignal: withDeadline(signal, 30 * 60_000) });
     } catch (e) {
       throw unavailable(e);
     }
@@ -127,16 +127,20 @@ export class S3Store implements BlobStoreLike {
    * Borra la versión actual. El bucket tiene versiones (para deshacer errores): las anteriores las
    * elimina la regla de ciclo de vida del bucket (ver infra/terraform, «versiones antiguas»).
    */
-  async remove(key: string) {
+  async remove(key: string, signal?: AbortSignal) {
     assertStorageKey(key);
     try {
-      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal: AbortSignal.timeout(this.deadlineMs) });
+      await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal: withDeadline(signal, this.deadlineMs) });
     } catch (e) {
       if (isNotFound(e)) return; // ya no estaba
       throw unavailable(e);
     }
   }
 }
+
+/** Tope propio y, si lo hay, la señal de quien llama (el trabajo del worker al que se le acabó el tiempo). */
+const withDeadline = (signal: AbortSignal | undefined, ms: number) =>
+  signal ? AbortSignal.any([signal, AbortSignal.timeout(ms)]) : AbortSignal.timeout(ms);
 
 function isNotFound(e: unknown) {
   if (e instanceof S3ServiceException) return e.name === "NoSuchKey" || e.name === "NotFound" || e.$metadata?.httpStatusCode === 404;

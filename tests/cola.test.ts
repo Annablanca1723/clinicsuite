@@ -6,7 +6,7 @@ import { db } from "@/lib/db";
 import { claim, complete, defineQueue, enqueue, PermanentJobError, Worker, type QueueSpec } from "@/lib/jobs";
 import { makeClinic } from "./helpers";
 
-const payload = z.object({ n: z.number() }).strict();
+const payload = z.object({ n: z.number() });
 function queue(over: Partial<QueueSpec<{ n: number }>> = {}) {
   return defineQueue({
     name: `prueba.${randomUUID().slice(0, 8)}`,
@@ -15,6 +15,7 @@ function queue(over: Partial<QueueSpec<{ n: number }>> = {}) {
     backoffMs: () => 0,
     concurrency: 5,
     parse: (p: unknown) => payload.parse(p),
+    example: { n: 0 },
     ...over,
   });
 }
@@ -52,7 +53,7 @@ describe("cola de trabajos", () => {
   it("datos con forma incorrecta no se pueden encolar", async () => {
     const q = queue();
     await expect(enqueue(q, { n: "uno" } as never)).rejects.toThrow();
-    await expect(enqueue(q, { n: 1, extra: true } as never)).rejects.toThrow();
+    await expect(enqueue(q, {} as never)).rejects.toThrow();
     expect(await jobsOf(q)).toHaveLength(0);
   });
 
@@ -137,11 +138,11 @@ describe("cola de trabajos", () => {
     expect(j.attempts).toBe(1);
   });
 
-  it("tiempo máximo: un trabajo colgado se corta, se avisa por la señal y cuenta como fallo", async () => {
+  it("tiempo máximo: el trabajo se aborta por la señal, se espera a que pare y cuenta como fallo", async () => {
     const q = queue({ timeoutMs: 300, maxAttempts: 1 });
     let aborted = false;
-    const w = new Worker({ log: quiet }).register(q, (_p, { signal }) => new Promise<void>(() => {
-      signal.addEventListener("abort", () => { aborted = true; });
+    const w = new Worker({ log: quiet }).register(q, (_p, { signal }) => new Promise<void>((_res, rej) => {
+      signal.addEventListener("abort", () => { aborted = true; rej(signal.reason); });
     }));
     await enqueue(q, { n: 1 });
     const t0 = Date.now();
@@ -151,6 +152,32 @@ describe("cola de trabajos", () => {
     const [j] = await jobsOf(q);
     expect(j.status).toBe("DEAD");
     expect(j.lastError).toMatch(/Tiempo máximo/);
+  });
+
+  it("zombi (revisión B1): un manejador que ignora la señal NUNCA corre dos veces a la vez ni se suelta antes de parar", async () => {
+    const clinic = await makeClinic();
+    const q = queue({ timeoutMs: 200, maxAttempts: 3, concurrency: 1, perClinic: 1 });
+    let active = 0, maxActive = 0, runs = 0;
+    const zombies: string[] = [];
+    const statusWhileZombie: string[] = [];
+    const w = new Worker({ log: quiet, stopGraceMs: 100, onZombie: (id) => { zombies.push(id); } }).register(q, async () => {
+      runs++; active++; maxActive = Math.max(maxActive, active);
+      await sleep(700); // ignora la señal (como un await sin signal)
+      if (zombies.length) statusWhileZombie.push((await db.job.findFirstOrThrow({ where: { queue: q.name } })).status);
+      active--;
+    });
+    // Un segundo worker intentando a la vez (otro proceso): tampoco puede tomarlo mientras el zombi vive.
+    const w2 = new Worker({ log: quiet, stopGraceMs: 100, onZombie: (id) => { zombies.push(id); } }).register(q, async () => {
+      runs++; active++; maxActive = Math.max(maxActive, active); await sleep(700); active--;
+    });
+    await enqueue(q, { n: 1 }, { clinicId: clinic.clinic.id });
+    for (let i = 0; i < 12; i++) { await Promise.all([w.tick(), w2.tick()]); await sleep(100); }
+    await w.drain(); await w2.drain();
+    expect(runs).toBeGreaterThanOrEqual(1);
+    expect(maxActive).toBe(1);
+    expect(zombies.length).toBeGreaterThanOrEqual(1);
+    // Mientras el zombi seguía vivo, el trabajo seguía a su nombre (RUNNING), no en la cola.
+    expect(statusWhileZombie[0]).toBe("RUNNING");
   });
 
   it("worker que muere a mitad: al vencer su plazo, otro lo retoma y lo termina", async () => {
@@ -222,6 +249,18 @@ describe("cola de trabajos", () => {
     expect(ok.sort()).toEqual([1, 2, 3, 4, 5]);
   });
 
+  it("parada ordenada (M1): lo que se detiene con la señal vuelve a la cola SIN gastar intento", async () => {
+    const q = queue({ timeoutMs: 20 * 60_000, maxAttempts: 3 });
+    const w = new Worker({ log: quiet }).register(q, (_p, { signal }) => new Promise<void>((_r, rej) => signal.addEventListener("abort", () => rej(signal.reason))));
+    await enqueue(q, { n: 1 });
+    await w.tick();
+    await w.stop(200);
+    const [j] = await jobsOf(q);
+    expect(j.status).toBe("QUEUED");
+    expect(j.attempts).toBe(0);
+    expect(j.lockedBy).toBeNull();
+  });
+
   it("parada ordenada: espera al trabajo en marcha y no toma más", async () => {
     const q = queue({ concurrency: 1 });
     const done: number[] = [];
@@ -235,6 +274,53 @@ describe("cola de trabajos", () => {
     expect(done).toEqual([1]);
     const rest = await db.job.findMany({ where: { queue: q.name, status: "QUEUED" } });
     expect(rest).toHaveLength(1);
+  });
+
+  it("compatibilidad (B2): cada cola declarada acepta campos nuevos (worker anterior tras una vuelta atrás)", async () => {
+    await import("@/modules/privacy"); // declara sus colas
+    const { declaredQueues } = await import("@/lib/jobs");
+    expect(declaredQueues.has("privacy.export")).toBe(true);
+    for (const q of declaredQueues.values()) {
+      expect(() => q.parse({ ...(q.example as object), campoFuturo: 1, v: 1 }), q.name).not.toThrow();
+    }
+  });
+
+  it("compatibilidad (B2): un trabajo con campo nuevo se ejecuta; uno de una versión más nueva espera sin gastar intento", async () => {
+    const nuevo = queue();
+    const viejo = { ...nuevo };
+    const seen: number[] = [];
+    const w = new Worker({ log: quiet }).register(viejo, async (p) => { seen.push(p.n); });
+    await enqueue(nuevo, { n: 1, lang: "de" } as never);
+    await enqueue({ ...nuevo, version: 2 }, { n: 2 }); // la versión nueva sella v: 2 al encolar
+    expect((await db.job.findFirstOrThrow({ where: { queue: nuevo.name, payload: { path: ["n"], equals: 2 } } })).payload).toMatchObject({ v: 2 });
+    await w.tick(); await w.drain();
+    expect(seen).toEqual([1]);
+    const pend = await db.job.findFirstOrThrow({ where: { queue: nuevo.name, status: "QUEUED" } });
+    expect(pend.attempts).toBe(0);
+    expect(pend.runAt.getTime()).toBeGreaterThan(Date.now() + 30_000);
+    expect(pend.lastError).toMatch(/versión 2/);
+  });
+
+  it("latido (B3): si el bucle se cuelga, deja de considerarse vivo", async () => {
+    process.env.WORKER_NO_MAIN = "1";
+    const { loopIsAlive, LOOP_STALE_MS } = await import("@/worker/main");
+    const q = queue();
+    let release!: () => void;
+    const w = new Worker({ log: quiet }).register(q, async () => {});
+    // Simulamos una toma que no vuelve nunca: el bucle queda parado dentro de tick().
+    const original = db.$transaction.bind(db);
+    (db as unknown as { $transaction: unknown }).$transaction = () => new Promise((r) => { release = () => r(null); });
+    const before = w.lastLoopAt;
+    const pending = w.tick();
+    try {
+      expect(loopIsAlive(w, before + LOOP_STALE_MS - 1)).toBe(true);
+      expect(loopIsAlive(w, before + LOOP_STALE_MS + 1)).toBe(false); // sin vueltas nuevas: sin latido
+    } finally {
+      (db as unknown as { $transaction: unknown }).$transaction = original;
+      release();
+      await pending;
+    }
+    expect(w.lastLoopAt).toBeGreaterThanOrEqual(before); // al volver, el bucle anota su vuelta
   });
 
   it("sin base de datos el bucle no se cae: lo intenta en la siguiente vuelta", async () => {

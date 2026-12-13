@@ -1,9 +1,0 @@
-[Unit]
-Description=Reiniciar contenedores de ClinicSuite que no responden (Docker solo no lo hace)
-After=docker.service
-
-[Service]
-Type=oneshot
-# Si la comprobación «vivo» del contenedor falla 3 veces seguidas (HEALTHCHECK del Dockerfile), se reinicia.
-# El aviso llega por la alerta ServidorWebFuera (sonda por servidor en la monitorización).
-ExecStart=/bin/sh -c 'for c in $(docker ps -q --filter label=com.docker.compose.project=clinicsuite --filter health=unhealthy); do echo "reiniciando $c (no responde)"; docker restart -t 20 "$c"; done'

@@ -41,6 +41,10 @@ export async function writeMetrics(dir: string, now = Date.now()) {
   await rename(`${f}.tmp`, f);
 }
 
+/** El bucle ha completado una vuelta en el último minuto. */
+export const LOOP_STALE_MS = 60_000;
+export const loopIsAlive = (w: { lastLoopAt: number }, now = Date.now()) => now - w.lastLoopAt < LOOP_STALE_MS;
+
 /** Restos de exportaciones de un worker que murió a mitad (cifrados, pero no deben quedarse). */
 export async function cleanLeftovers(dir = tmpdir(), olderThanMs = 3600_000) {
   let removed = 0;
@@ -58,7 +62,7 @@ export async function cleanLeftovers(dir = tmpdir(), olderThanMs = 3600_000) {
 
 export function buildWorker(log?: (m: string) => void) {
   return new Worker({ pollMs: Number(process.env.WORKER_POLL_MS ?? 1000), log })
-    .register(exportQueue, (p, info) => runExport(p.requestId, info.signal), (p) => exportGaveUp(p.requestId));
+    .register(exportQueue, (p, info) => runExport(p.requestId, info.signal, `${info.jobId}-${info.attempt}`), (p) => exportGaveUp(p.requestId));
 }
 
 /** Tareas periódicas. Cada una aislada: si una falla, las demás siguen. */
@@ -95,8 +99,14 @@ async function main() {
   process.on("SIGTERM", () => void stop("SIGTERM"));
   process.on("SIGINT", () => void stop("SIGINT"));
 
-  // Latido: el healthcheck del contenedor comprueba que el bucle sigue vivo y que llega a la base.
+  // Latido: el healthcheck del contenedor comprueba que el BUCLE de trabajos sigue dando vueltas (no solo que
+  // el proceso vive) y que llega a la base. Si el bucle se cuelga, el latido se para, el contenedor pasa a
+  // «unhealthy» y reiniciar-colgados lo reinicia (revisión PR 20, B3).
   const beat = async () => {
+    if (!loopIsAlive(worker)) {
+      console.error(`[ALERTA] el bucle de trabajos no da vueltas desde hace ${Math.round((Date.now() - worker.lastLoopAt) / 1000)} s: sin latido`);
+      return;
+    }
     try {
       await db.$queryRaw`SELECT 1`;
       await writeFile(HEARTBEAT_FILE, String(Date.now()));

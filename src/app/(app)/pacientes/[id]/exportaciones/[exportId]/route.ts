@@ -22,7 +22,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   } catch (e) {
     if (isStorageUnavailable(e)) return new NextResponse("El almacén no responde. Inténtalo en unos minutos.", { status: 503, headers: { "Retry-After": "30" } });
     if (e instanceof NotFoundError) return new NextResponse("No encontrado", { status: 404 });
-    if (e instanceof BusinessError) return NextResponse.redirect(new URL(`/pacientes/${id}/exportaciones?error=${encodeURIComponent(e.message)}`, _req.url), 303);
+    // Location relativa: detrás del balanceador, _req.url lleva el host interno (revisión PR 20, M5).
+    if (e instanceof BusinessError)
+      return new NextResponse(null, { status: 303, headers: { Location: `/pacientes/${encodeURIComponent(id)}/exportaciones?error=${encodeURIComponent(e.message)}` } });
     throw e;
   }
 }

@@ -29,15 +29,31 @@ export interface QueueSpec<P> {
   concurrency: number;
   /** Cuántos a la vez como mucho por clínica. */
   perClinic?: number;
-  /** Comprueba la forma de los datos antes de encolar y antes de ejecutar. */
+  /**
+   * Comprueba la forma de los datos antes de encolar y antes de ejecutar. SIN `.strict()`: un worker de la
+   * versión anterior tiene que aceptar campos nuevos opcionales (vuelta atrás; revisión PR 20, B2).
+   */
   parse: (payload: unknown) => P;
+  /** Datos de ejemplo válidos (la prueba de compatibilidad añade un campo futuro y comprueba que se acepta). */
+  example: P;
+  /**
+   * Versión de los datos que entiende este código (campo `v` del trabajo; 1 si no lo lleva). Si llega un trabajo
+   * con una `v` mayor (lo encoló una versión más nueva y el worker ha vuelto atrás), no se da por perdido:
+   * espera en la cola y se avisa.
+   */
+  version?: number;
 }
 
 export const exponential = (baseMs: number, maxMs: number) => (attempt: number) =>
   Math.min(maxMs, baseMs * 2 ** Math.max(0, attempt - 1));
 
+/** Todas las colas declaradas (para la prueba de compatibilidad). */
+export const declaredQueues = new Map<string, QueueSpec<unknown>>();
+
 export function defineQueue<P>(spec: QueueSpec<P>) {
   if (!/^[a-z][a-z0-9.-]{1,60}$/.test(spec.name)) throw new Error(`Nombre de cola no válido: ${spec.name}`);
+  spec.parse(spec.example);
+  declaredQueues.set(spec.name, spec as QueueSpec<unknown>);
   return spec;
 }
 
@@ -61,9 +77,11 @@ export interface EnqueueOptions {
  */
 export async function enqueue<P>(q: QueueSpec<P>, payload: P, opts: EnqueueOptions = {}, tx: Tx = db) {
   q.parse(payload);
+  // Con versión > 1 se sella `v`: un worker anterior (tras una vuelta atrás) lo deja esperando en vez de perderlo.
+  const stored = (q.version ?? 1) > 1 ? { ...(payload as object), v: q.version } : payload;
   const rows = await tx.$queryRaw<{ id: string }[]>`
     INSERT INTO "Job" ("id", "queue", "payload", "clinicId", "dedupeKey", "runAt", "maxAttempts")
-    VALUES (${randomUUID()}, ${q.name}, ${JSON.stringify(payload)}::jsonb, ${opts.clinicId ?? null},
+    VALUES (${randomUUID()}, ${q.name}, ${JSON.stringify(stored)}::jsonb, ${opts.clinicId ?? null},
             ${opts.dedupeKey ?? null}, ${opts.runAt ?? new Date()}, ${q.maxAttempts})
     ON CONFLICT ("queue", "dedupeKey") WHERE "dedupeKey" IS NOT NULL AND "status" IN ('QUEUED', 'RUNNING') DO NOTHING
     RETURNING "id"`;
@@ -139,6 +157,19 @@ export async function fail(q: QueueSpec<unknown>, job: ClaimedJob, workerId: str
   return { dead, applied: n === 1 };
 }
 
+/**
+ * Devuelve el trabajo a la cola SIN gastar intento (parada ordenada, o datos de una versión más nueva).
+ * Solo si sigue siendo nuestro.
+ */
+export async function release(jobId: string, workerId: string, waitMs: number, reason: string) {
+  const n = await db.$executeRaw`
+    UPDATE "Job" SET "status" = 'QUEUED', "attempts" = GREATEST("attempts" - 1, 0),
+           "runAt" = now() + make_interval(secs => ${waitMs / 1000}), "lockedBy" = NULL, "lockedUntil" = NULL,
+           "lastError" = ${reason.slice(0, 300)}
+     WHERE "id" = ${jobId} AND "status" = 'RUNNING' AND "lockedBy" = ${workerId}`;
+  return n === 1;
+}
+
 export type Handler<P> = (payload: P, info: { jobId: string; attempt: number; maxAttempts: number; signal: AbortSignal; lastAttempt: boolean }) => Promise<void>;
 /** Se llama cuando un trabajo se da por perdido (DEAD), para dejar el estado de negocio coherente. */
 export type OnDead<P> = (payload: P, info: { jobId: string; error: string }) => Promise<void>;
@@ -156,15 +187,37 @@ export function timeoutError(ms: number) {
   return e;
 }
 
+export interface WorkerOptions {
+  pollMs?: number;
+  log?: (msg: string) => void;
+  /**
+   * Cuánto se espera a que un manejador se detenga tras abortarlo (tiempo máximo o parada). Tiene que ser
+   * menor que el margen del plazo de propiedad (30 s): así nunca hay dos ejecuciones del mismo trabajo.
+   */
+  stopGraceMs?: number;
+  /**
+   * Qué hacer si un manejador NO se detiene tras abortarlo (zombi). Por defecto, terminar el proceso: Docker
+   * lo reinicia y el zombi muere con él; el trabajo, que sigue a nuestro nombre, vuelve a la cola al vencer
+   * su plazo. Las pruebas lo sustituyen.
+   */
+  onZombie?: (jobId: string) => void;
+}
+
+const ZOMBIE = Symbol("zombi");
+const sleepMs = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
 /** Bucle del worker: varias colas, cada una con su límite. */
 export class Worker {
   readonly id = `${os.hostname()}-${process.pid}-${randomUUID().slice(0, 8)}`;
   private queues: Registered[] = [];
   private stopping = false;
   private inFlight = new Set<Promise<void>>();
+  private controllers = new Map<string, AbortController>();
   private wake: (() => void) | null = null;
+  /** Última vuelta COMPLETA del bucle: el latido sale de aquí (revisión PR 20, B3). */
+  lastLoopAt = Date.now();
 
-  constructor(private opts: { pollMs?: number; log?: (msg: string) => void } = {}) {}
+  constructor(private opts: WorkerOptions = {}) {}
 
   register<P>(q: QueueSpec<P>, handler: Handler<P>, onDead?: OnDead<P>) {
     this.queues.push({ q: q as QueueSpec<unknown>, handler: handler as Handler<unknown>, onDead: onDead as OnDead<unknown> | undefined, running: 0 });
@@ -190,6 +243,7 @@ export class Worker {
         if (!job) break;
         started++;
         r.running++;
+        // El hueco se libera solo cuando el manejador ha terminado DE VERDAD (no al vencer el tiempo).
         const p = this.execute(r, job).finally(() => {
           r.running--;
           this.inFlight.delete(p);
@@ -198,43 +252,78 @@ export class Worker {
         this.inFlight.add(p);
       }
     }
+    this.lastLoopAt = Date.now();
     return started;
   }
 
   private async execute(r: Registered, job: ClaimedJob) {
-    const ac = new AbortController();
-    const timer = setTimeout(() => ac.abort(timeoutError(r.q.timeoutMs)), r.q.timeoutMs);
     const t0 = Date.now();
+    // Datos de una versión más nueva (vuelta atrás del worker): no se tocan, esperan a un worker que los entienda.
+    const v = (job.payload as { v?: unknown } | null)?.v;
+    if (typeof v === "number" && v > (r.q.version ?? 1)) {
+      await release(job.id, this.id, 60_000, `Datos de la versión ${v}; este worker entiende hasta la ${r.q.version ?? 1}`);
+      this.log(`[ALERTA] ${r.q.name} ${job.id}: datos de una versión más nueva (${v}); vuelve a la cola`);
+      return;
+    }
+    let payload: unknown;
     try {
-      let payload: unknown;
-      try {
-        payload = r.q.parse(job.payload);
-      } catch (e) {
-        throw new PermanentJobError(`Datos del trabajo no válidos: ${e instanceof Error ? e.name : "error"}`);
-      }
-      const lastAttempt = job.attempts >= job.maxAttempts;
-      await Promise.race([
-        r.handler(payload, { jobId: job.id, attempt: job.attempts, maxAttempts: job.maxAttempts, signal: ac.signal, lastAttempt }),
-        new Promise<never>((_, rej) => ac.signal.addEventListener("abort", () => rej(ac.signal.reason), { once: true })),
-      ]);
-      await complete(job.id, this.id);
-      this.log(`${r.q.name} ${job.id} hecho en ${Date.now() - t0} ms`);
+      payload = r.q.parse(job.payload);
     } catch (e) {
-      ac.abort(e);
-      const { dead } = await fail(r.q, job, this.id, e).catch((err) => {
-        this.log(`No se pudo anotar el fallo de ${job.id}: ${shortError(err)}`);
-        return { dead: false };
-      });
-      this.log(`${r.q.name} ${job.id} intento ${job.attempts}/${job.maxAttempts} falló${dead ? " (DEFINITIVO)" : ""}: ${shortError(e)}`);
-      if (dead && r.onDead) {
-        try {
-          await r.onDead(r.q.parse(job.payload), { jobId: job.id, error: shortError(e) }); // si los datos no son válidos, no hay nada que avisar
-        } catch (err) {
-          this.log(`onDead de ${job.id} falló: ${shortError(err)}`);
+      await this.failed(r, job, new PermanentJobError(`Datos del trabajo no válidos: ${e instanceof Error ? e.name : "error"}`));
+      return;
+    }
+
+    const ac = new AbortController();
+    this.controllers.set(job.id, ac);
+    const settled = Promise.resolve()
+      .then(() => r.handler(payload, { jobId: job.id, attempt: job.attempts, maxAttempts: job.maxAttempts, signal: ac.signal, lastAttempt: job.attempts >= job.maxAttempts }))
+      .then(() => ({ ok: true as const }), (e: unknown) => ({ ok: false as const, e }));
+    let timer: NodeJS.Timeout | undefined;
+    const timedOut = new Promise<"timeout">((res) => { timer = setTimeout(() => res("timeout"), r.q.timeoutMs); });
+    try {
+      let outcome = await Promise.race([settled, timedOut]);
+      if (outcome === "timeout") {
+        const reason = timeoutError(r.q.timeoutMs);
+        ac.abort(reason);
+        // Se espera a que el manejador se detenga de verdad antes de soltar el trabajo (revisión PR 20, B1).
+        const after = await Promise.race([settled, sleepMs(this.opts.stopGraceMs ?? 20_000).then(() => ZOMBIE)]);
+        if (after === ZOMBIE) {
+          this.log(`[ALERTA] ${r.q.name} ${job.id}: el manejador no se detiene tras abortarlo; el proceso se reinicia`);
+          (this.opts.onZombie ?? (() => process.exit(1)))(job.id);
+          await settled; // (solo en pruebas): el hueco sigue ocupado hasta que termine de verdad
         }
+        outcome = { ok: false, e: reason };
       }
+      if (outcome.ok) {
+        if (await complete(job.id, this.id)) this.log(`${r.q.name} ${job.id} hecho en ${Date.now() - t0} ms`);
+        else this.log(`[ALERTA] ${r.q.name} ${job.id}: terminó, pero el trabajo ya no era nuestro (¿plazo demasiado corto?)`);
+        return;
+      }
+      if (this.stopping && ac.signal.aborted && !(outcome.e instanceof Error && outcome.e.name === "TimeoutError")) {
+        // Parada ordenada: vuelve a la cola sin gastar intento (revisión PR 20, M1).
+        await release(job.id, this.id, 0, "Interrumpido por una parada ordenada del worker");
+        this.log(`${r.q.name} ${job.id} devuelto a la cola por la parada`);
+        return;
+      }
+      await this.failed(r, job, outcome.e);
     } finally {
       clearTimeout(timer);
+      this.controllers.delete(job.id);
+    }
+  }
+
+  private async failed(r: Registered, job: ClaimedJob, e: unknown) {
+    const { dead } = await fail(r.q, job, this.id, e).catch((err) => {
+      this.log(`No se pudo anotar el fallo de ${job.id}: ${shortError(err)}`);
+      return { dead: false };
+    });
+    this.log(`${r.q.name} ${job.id} intento ${job.attempts}/${job.maxAttempts} falló${dead ? " (DEFINITIVO)" : ""}: ${shortError(e)}`);
+    if (dead && r.onDead) {
+      try {
+        await r.onDead(r.q.parse(job.payload), { jobId: job.id, error: shortError(e) });
+      } catch (err) {
+        this.log(`onDead de ${job.id} falló: ${shortError(err)}`);
+      }
     }
   }
 
@@ -252,13 +341,18 @@ export class Worker {
     }
   }
 
-  /** Parada ordenada: no toma más trabajo y espera (hasta graceMs) a que acaben los que están en marcha. */
+  /**
+   * Parada ordenada: no toma más trabajo; avisa a los manejadores (señal) y espera hasta graceMs. Lo que se
+   * detiene vuelve a la cola sin gastar intento; lo que no, vuelve al vencer su plazo.
+   */
   async stop(graceMs = 25_000) {
     this.stopping = true;
     this.wake?.();
     const all = Promise.allSettled([...this.inFlight]);
-    await Promise.race([all, new Promise((r) => setTimeout(r, graceMs))]);
-    // Lo que no terminó vuelve a la cola al vencer su plazo (otro worker lo repetirá).
+    // Primero se deja terminar lo que acaba solo; después se aborta lo que quede.
+    await Promise.race([all, sleepMs(Math.max(0, graceMs - 5_000))]);
+    for (const ac of this.controllers.values()) ac.abort(new Error("Parada ordenada del worker"));
+    await Promise.race([all, sleepMs(Math.min(5_000, graceMs))]);
   }
 
   /** Para pruebas: espera a que terminen los trabajos en marcha. */
