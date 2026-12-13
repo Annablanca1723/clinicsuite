@@ -17,7 +17,7 @@ async function create(form: FormData) {
   await runOnce(form, ctx, "/caja", () => createInvoice(ctx, str(form, "patientId"), str(form, "billingType") as BillingType), (inv) => `/caja/${inv.id}`);
 }
 
-const FILTERS = [["", "Todas"], ["DRAFT", "Borradores"], ["ISSUED", "Pendientes de cobro"], ["VENCIDAS", "Vencidas"], ["PAID", "Pagadas"], ["CANCELLED", "Anuladas"]];
+const FILTERS = [["", "Todas"], ["DRAFT", "Borradores"], ["ISSUED", "Pendientes de cobro"], ["VENCIDAS", "Vencidas"], ["PAID", "Pagadas"], ["CREDITED", "Abonadas"], ["CANCELLED", "Anuladas"]];
 
 export default async function Caja({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx } = await requireCtx("billing.view");
@@ -94,6 +94,7 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
             <div className="text-2xl font-semibold">{chf(cash.total)}</div>
             <ul className="mt-2 text-sm text-stone-600">
               {Object.entries(cash.byMethod).map(([m, v]) => <li key={m}>{METHOD_LABEL[m]}: {chf(v)}</li>)}
+              {cash.refundedRappen > 0 && <li data-testid="cash-refunds">Devuelto con abonos: − {chf(cash.refundedRappen)}</li>}
             </ul>
             <p className="mt-2 text-xs text-stone-500">El programa no cobra: registra cómo se cobró (terminal, TWINT, efectivo).</p>
           </section>

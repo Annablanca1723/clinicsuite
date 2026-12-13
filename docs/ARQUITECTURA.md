@@ -12,7 +12,7 @@ microservicios, pero con la misma separación. Si un módulo necesita escalar o 
 | Pacientes | `src/modules/patients` | Patient, Anamnesis | — |
 | Stock | `src/modules/inventory` | Product, Lot, StockMovement | — |
 | Agenda | `src/modules/scheduling` | Appointment, Service, Room | Pacientes |
-| Caja | `src/modules/billing` | Invoice, InvoiceLine, Payment, InvoiceCounter | Pacientes |
+| Caja | `src/modules/billing` | Invoice, InvoiceLine, Payment, InvoiceCounter, CreditNote, CreditNoteLine, CreditNoteCounter | Pacientes |
 | Clínico | `src/modules/clinical` | ClinicalNote, Consent, ConsentTemplate, InjectionRecord | Pacientes, Agenda, Stock |
 | Protección de datos | `src/modules/privacy` | ExportRequest | todos (solo lectura, por sus entradas públicas) |
 | Plataforma | `src/lib` | Clinic, User, Session, AuditLog, Job (cola) | — (no depende de ningún módulo) |

@@ -26,7 +26,7 @@ const OWNED_MODELS: Record<string, string[]> = {
   scheduling: ["appointment", "service", "room"],
   clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord", "clinicalPhoto", "clinicalHold"],
   inventory: ["product", "lot", "stockMovement"],
-  billing: ["invoice", "invoiceLine", "payment", "invoiceCounter"],
+  billing: ["invoice", "invoiceLine", "payment", "invoiceCounter", "creditNote", "creditNoteLine", "creditNoteCounter"],
   privacy: ["exportRequest"],
 };
 /** Tablas de la plataforma que los módulos pueden LEER (nunca escribir). */

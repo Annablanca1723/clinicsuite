@@ -2,13 +2,14 @@ import Link from "next/link";
 import type { PaymentMethod } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
 import { orNotFound } from "@/lib/pages";
-import { addLine, cancelInvoice, getInvoice, issueInvoice, listProviders, registerPayment, removeLine, setInvoiceService } from "@/modules/billing";
+import { addLine, cancelInvoice, creditInvoice, getInvoice, issueInvoice, listProviders, registerPayment, removeLine, setInvoiceService } from "@/modules/billing";
 import { can } from "@/lib/rbac";
 import { runOnce, str, optStr } from "@/lib/actions";
 import { chf, parseChf, vatLabel } from "@/lib/money";
 import { fDate, isoDay, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { PrintButton } from "@/components/print-button";
+import { ConfirmSubmit } from "@/components/confirm-submit";
 import { EDITION_INFO } from "@/lib/edition";
 import { PrintedInvoice, type Creditor, type Debtor } from "./printed-invoice";
 
@@ -47,6 +48,19 @@ async function pay(form: FormData) {
   const { ctx } = await requireCtx("billing.edit");
   await runOnce(form, ctx, back(str(form, "id")), () => registerPayment(ctx, str(form, "id"), str(form, "method") as PaymentMethod, parseChf(str(form, "amount"))));
 }
+async function credit(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("billing.edit");
+  const id = str(form, "id");
+  const all = form.get("all") === "on";
+  const lines = all ? ("ALL" as const) : form.getAll("lineId").map((v) => {
+    const lineId = String(v);
+    const raw = String(form.get(`q_${lineId}`) ?? "").trim().replace(",", ".");
+    return { invoiceLineId: lineId, quantity: raw === "" ? 0 : Number(raw) };
+  });
+  const method = optStr(form, "refundMethod");
+  await runOnce(form, ctx, back(id), () => creditInvoice(ctx, id, { lines, reason: str(form, "reason"), refundMethod: (method as PaymentMethod | null) ?? null }));
+}
 async function cancel(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
@@ -63,8 +77,8 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const T = EDITION_INFO[ctx.edition];
   const vatRegistered = inv.clinic.vatRegistered;
   const providers = edit && inv.status === "DRAFT" && !inv.appointmentId ? await listProviders(ctx) : [];
-  const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
-  const due = inv.totalRappen - paid;
+  const { paid, credited, refunded, due } = inv.balance;
+  const creditable = edit && (inv.status === "ISSUED" || inv.status === "PAID") && inv.billingType === "PRIVATE";
   // Emitida: se muestra lo copiado al emitir (inmutable). Borrador: lo que hay ahora en la ficha.
   const creditor = inv.creditorSnapshot as unknown as Creditor | null;
   const debtor = inv.debtorSnapshot as unknown as Debtor | null;
@@ -128,9 +142,24 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <Row k="Subtotal" v={chf(inv.subtotalRappen)} />
           {inv.totals.vatBreakdown.filter((b) => b.rateBp > 0).map((b) => <Row key={b.rateBp} k={`IVA ${vatLabel(b.rateBp)} s/ ${chf(b.netRappen)}`} v={chf(b.vatRappen)} />)}
           <Row k="Total (redondeado a 5 cts.)" v={chf(inv.totalRappen)} bold />
+          {credited > 0 && <Row k="Abonado" v={`− ${chf(credited)}`} />}
           {paid > 0 && <Row k="Cobrado" v={chf(paid)} />}
+          {refunded > 0 && <Row k="Devuelto" v={`− ${chf(refunded)}`} />}
           {inv.status === "ISSUED" && <Row k="Pendiente" v={chf(due)} bold />}
         </div>
+        {inv.creditNotes.length > 0 && (
+          <div className="text-sm" data-testid="credit-notes">
+            <div className="font-medium">Abonos</div>
+            <ul className="list-disc pl-5">
+              {inv.creditNotes.map((c) => (
+                <li key={c.id}>
+                  <Link className="text-brand-700 underline" href={`/caja/${id}/abono/${c.id}`}>{c.number}</Link> del {fDate(c.issuedAt)}: {chf(c.totalRappen)}
+                  {c.refundRappen > 0 && c.refundMethod && <> · devuelto {chf(c.refundRappen)} ({METHOD_LABEL[c.refundMethod]})</>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
         {inv.payments.length > 0 && (
           <div className="text-xs text-stone-500">Cobros: {inv.payments.map((p) => `${METHOD_LABEL[p.method]} ${chf(p.amountRappen)} (${fDate(p.receivedAt)})`).join(" · ")}</div>
         )}
@@ -211,16 +240,47 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
             <input name="amount" defaultValue={(due / 100).toFixed(2)} className="input" required />
             <button className="btn w-full">Cobrado</button>
           </form>
-          {inv.payments.length === 0 && (
+          {inv.payments.length === 0 && inv.creditNotes.length === 0 && (
             <form action={cancel} className="card space-y-2">
               <h2 className="h2">Anular factura</h2>
               <input type="hidden" name="id" value={id} />
               <input name="reason" placeholder="Motivo" className="input" required />
               <button className="btn-danger w-full">Anular</button>
-              <p className="text-xs text-stone-500">La factura no se borra: queda anulada con su número.</p>
+              <p className="text-xs text-stone-500">La factura no se borra: queda anulada con su número. Si ya se ha cobrado algo, se corrige con un abono.</p>
             </form>
           )}
         </div>
+      )}
+
+      {creditable && (
+        <form action={credit} className="no-print card space-y-3" data-testid="credit-form">
+          <h2 className="h2">Hacer un abono</h2>
+          <p className="text-xs text-stone-500">Una factura emitida no se cambia: lo que haya que corregir (un tratamiento que no se hizo, un precio equivocado, una devolución) se abona con un documento propio que hace referencia a esta factura.</p>
+          <input type="hidden" name="id" value={id} />
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="all" /> Abonar toda la factura (lo que quede sin abonar)</label>
+          <table className="table">
+            <thead><tr><th>Concepto</th><th>Facturado</th><th>Ya abonado</th><th>Abonar ahora</th></tr></thead>
+            <tbody>
+              {inv.lines.map((l) => {
+                const left = Math.round(Number(l.quantity) * 100 - l.creditedQuantity * 100) / 100;
+                return (
+                  <tr key={l.id}>
+                    <td>{l.description}</td><td>{l.quantity.toString()}</td><td>{l.creditedQuantity || "—"}</td>
+                    <td>{left > 0 ? (<><input type="hidden" name="lineId" value={l.id} /><input name={`q_${l.id}`} className="input w-24" inputMode="decimal" placeholder="0" aria-label={`Cantidad a abonar de ${l.description}`} /> <span className="text-xs text-stone-500">máx. {left}</span></>) : <span className="text-xs text-stone-500">abonada</span>}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          <input name="reason" placeholder="Motivo del abono (no se imprime)" className="input" maxLength={500} required />
+          <label className="block text-sm">Si ya se había cobrado y hay que devolver dinero, ¿cómo se devuelve?
+            <select name="refundMethod" className="input" defaultValue="">
+              <option value="">(no hay que devolver nada)</option>
+              {Object.entries(METHOD_LABEL).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+            </select>
+          </label>
+          <ConfirmSubmit className="btn-danger w-full" label="Emitir abono" question="¿Seguro? El abono no se puede deshacer." />
+        </form>
       )}
     </div>
   );
