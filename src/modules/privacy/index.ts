@@ -12,11 +12,23 @@ import * as billing from "@/modules/billing";
 
 const { getPatient, listAnamneses } = patients;
 const { listPatientAppointments } = scheduling;
-const { exportClinical, exportPhotoFiles } = clinical;
+const { exportClinical, exportPhotoFiles, exportPhotoList } = clinical;
 const { exportBilling } = billing;
 
-/** Derecho de acceso (nLPD art. 25): exporta todos los datos de un paciente. */
+/** Derecho de acceso (nLPD art. 25): exporta todos los datos de un paciente (imágenes dentro, en base64). */
 export async function exportPatientData(ctx: Ctx, patientId: string) {
+  const { photoFiles, ...rest } = await collectPatientData(ctx, patientId, false);
+  return { ...rest, ...(photoFiles && { photoFiles }) };
+}
+
+/**
+ * Lo mismo para el ZIP del worker: las fotos van como lista con `load()` (se leen de una en una al escribirlas).
+ */
+export async function exportPatientDataLazy(ctx: Ctx, patientId: string) {
+  return collectPatientData(ctx, patientId, true);
+}
+
+async function collectPatientData<L extends boolean>(ctx: Ctx, patientId: string, lazy: L) {
   if (!can(ctx, "privacy.export")) {
     await audit(ctx, "patient.export_denied", "Patient", patientId);
     throw new BusinessError(ctx.edition === "MEDICAL"
@@ -24,23 +36,23 @@ export async function exportPatientData(ctx: Ctx, patientId: string) {
       : "Solo dirección puede exportar los datos de una clienta");
   }
   const medical = ctx.edition === "MEDICAL";
-  const [patient, anamneses, clinical, appointments, invoices, photoFiles] = await Promise.all([
+  const [patient, anamneses, clinicalData, appointments, invoices, files] = await Promise.all([
     getPatient(ctx, patientId),
     medical ? listAnamneses(ctx, patientId) : [],
     medical ? exportClinical(ctx, patientId) : null,
     listPatientAppointments(ctx, patientId),
     can(ctx, "billing.view") ? exportBilling(ctx, patientId) : [],
-    medical ? exportPhotoFiles(ctx, patientId) : [],
+    medical ? (lazy ? exportPhotoList(ctx, patientId) : exportPhotoFiles(ctx, patientId)) : null,
   ]);
   await audit(ctx, "patient.export", "Patient", patientId);
   return {
     exportedAt: new Date().toISOString(),
     patient,
-    ...(medical && { anamneses, ...clinical }),
+    ...(medical && { anamneses, ...clinicalData }),
     appointments: appointments.map((a) => ({ startsAt: a.startsAt, service: a.service.name, status: a.status, notes: a.notes })),
     invoices,
-    // Imágenes (JPEG en base64), incluidas las retiradas, salvo las que eran de OTRA paciente.
-    ...(medical && { photoFiles }),
+    // Imágenes, incluidas las retiradas, salvo las que eran de OTRA paciente.
+    photoFiles: files as (L extends true ? Awaited<ReturnType<typeof exportPhotoList>> : Awaited<ReturnType<typeof exportPhotoFiles>>) | null,
   };
 }
 
@@ -89,3 +101,5 @@ export async function executePhotoDestruction(clinicId: string, retentionYears: 
   const blobs = await clinical.destroyPhotos(clinicId, plan.photoIds, { operator: operator.trim(), retentionYears });
   return { destroyed: plan.photoIds.length, ...blobs };
 }
+
+export { EXPORT_TTL_DAYS, exportGaveUp, exportMaintenance, exportQueue, listExports, openExport, requestExport, runExport } from "./exports";

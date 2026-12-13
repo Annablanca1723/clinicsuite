@@ -19,6 +19,7 @@ export {
   RETRACT_REASONS,
   RETRACTED_ACCESS_REASONS,
   exportPhotoFiles,
+  exportPhotoList,
   hasPhotoConsent,
   listRetractedPhotos,
   assertRetractedViewer,

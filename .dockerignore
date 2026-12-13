@@ -13,3 +13,4 @@ e2e
 tests
 *.tsbuildinfo
 .env*
+dist

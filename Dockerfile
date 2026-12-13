@@ -1,7 +1,8 @@
 # syntax=docker/dockerfile:1
 # Imagen de ClinicSuite: se construye UNA vez en el CI, se etiqueta con el commit y la misma imagen
 # pasa por staging y después por producción (docs/DESPLIEGUE.md).
-#   docker build --target web -t clinicsuite:<commit> .         → servidor web (y, más adelante, worker)
+#   docker build --target web -t clinicsuite:<commit> .         → servidor web
+#   docker build --target worker -t clinicsuite-worker:<commit> . → worker (cola de trabajos, src/worker)
 #   docker build --target migraciones -t clinicsuite-mig:<commit> . → solo aplica migraciones
 ARG NODE_IMAGE=node:22-bookworm-slim
 
@@ -19,7 +20,13 @@ ENV NEXT_TELEMETRY_DISABLED=1
 # (misma clave); si el CI la da como secreto, además se mantiene entre versiones (revisión PR 18, B6).
 RUN --mount=type=secret,id=next_actions_key \
     if [ -s /run/secrets/next_actions_key ]; then export NEXT_SERVER_ACTIONS_ENCRYPTION_KEY="$(cat /run/secrets/next_actions_key)"; fi; \
-    npm run build
+    npm run build && npm run build:worker
+
+# Dependencias de producción para el worker (sin herramientas de desarrollo).
+FROM ${NODE_IMAGE} AS prod-deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
 # Migraciones: paso propio, ANTES de desplegar, con el rol dueño de las tablas (nunca el de la aplicación).
 FROM deps AS migraciones
@@ -45,3 +52,22 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
   CMD node -e "fetch('http://127.0.0.1:3000/api/health?check=live').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["node", "server.js"]
+
+# Worker: otro contenedor, otro límite de memoria. Si se cae, la web sigue (los trabajos esperan en la cola).
+FROM ${NODE_IMAGE} AS worker
+WORKDIR /app
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates tini && rm -rf /var/lib/apt/lists/*
+ENV NODE_ENV=production \
+    TZ=Europe/Zurich \
+    WORKER_HEARTBEAT_FILE=/tmp/clinicsuite-worker-latido
+COPY --from=prod-deps --chown=node:node /app/node_modules ./node_modules
+# Cliente de Prisma ya generado (con el motor para esta plataforma).
+COPY --from=build --chown=node:node /app/node_modules/.prisma ./node_modules/.prisma
+COPY --from=build --chown=node:node /app/dist/worker.mjs ./worker.mjs
+COPY --chown=node:node package.json ./
+USER node
+# Sano = el bucle ha escrito su latido (y ha llegado a la base) en los últimos 60 s.
+HEALTHCHECK --interval=20s --timeout=3s --start-period=30s --retries=3 \
+  CMD node -e "const f=require('fs');try{process.exit(Date.now()-Number(f.readFileSync(process.env.WORKER_HEARTBEAT_FILE,'utf8'))<60000?0:1)}catch{process.exit(1)}"
+ENTRYPOINT ["/usr/bin/tini", "--"]
+CMD ["node", "worker.mjs"]

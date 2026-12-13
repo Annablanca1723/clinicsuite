@@ -4,7 +4,9 @@
 // En local: carpeta en disco. En producción: almacenamiento de objetos en Suiza (S3 compatible,
 // ver storage-s3.ts), con la misma interfaz. Si el almacén cae, solo fallan las fotos.
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, open, readFile, rm, writeFile } from "node:fs/promises";
+import { constants as fsConst } from "node:fs";
+import type { Readable } from "node:stream";
 import path from "node:path";
 import { CircuitBreaker, CircuitOpenError, type CircuitOptions } from "./circuit";
 import { assertStorageKey, BlobNotFoundError, StorageUnavailableError, type BlobStoreLike } from "./storage-errors";
@@ -61,11 +63,32 @@ export class LocalDiskStore implements BlobStore {
       throw new StorageUnavailableError(errMsg(e));
     }
   }
-  async remove(k: string) {
+  async remove(k: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
     const f = this.file(k);
     try {
       await rm(f, { force: true });
     } catch (e) {
+      throw new StorageUnavailableError(errMsg(e));
+    }
+  }
+  async putFile(k: string, src: string, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const f = this.file(k);
+    try {
+      await mkdir(path.dirname(f), { recursive: true });
+      await copyFile(src, f, fsConst.COPYFILE_EXCL);
+    } catch (e) {
+      throw new StorageUnavailableError(errMsg(e));
+    }
+  }
+  async getStream(k: string): Promise<Readable> {
+    const f = this.file(k);
+    try {
+      const h = await open(f, "r");
+      return h.createReadStream();
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code === "ENOENT") throw new BlobNotFoundError(k);
       throw new StorageUnavailableError(errMsg(e));
     }
   }
@@ -91,7 +114,9 @@ export class GuardedStore implements BlobStore {
   // async: una clave mala se devuelve como promesa rechazada, nunca como excepción síncrona.
   async put(k: string, data: Buffer) { assertStorageKey(k); return this.run(() => this.inner.put(k, data)); }
   async get(k: string) { assertStorageKey(k); return this.run(() => this.inner.get(k)); }
-  async remove(k: string) { assertStorageKey(k); return this.run(() => this.inner.remove(k)); }
+  async remove(k: string, signal?: AbortSignal) { assertStorageKey(k); return this.run(() => this.inner.remove(k, signal)); }
+  async putFile(k: string, f: string, signal?: AbortSignal) { assertStorageKey(k); return this.run(() => this.inner.putFile(k, f, signal)); }
+  async getStream(k: string) { assertStorageKey(k); return this.run(() => this.inner.getStream(k)); }
 }
 
 /**

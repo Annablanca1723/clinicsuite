@@ -13,7 +13,9 @@
     "db:seed": "tsx prisma/seed.ts",
     "test:e2e": "playwright test",
     "alta:direccion": "tsx scripts/alta-direccion.ts",
-    "conservacion": "tsx scripts/conservacion.ts"
+    "conservacion": "tsx scripts/conservacion.ts",
+    "worker": "tsx src/worker/main.ts",
+    "build:worker": "esbuild src/worker/main.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/worker.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "3.1189.0",
@@ -26,6 +28,7 @@
     "react-dom": "19.1.0",
     "server-only": "^0.0.1",
     "sharp": "^0.35.6",
+    "yazl": "3.3.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -37,13 +40,17 @@
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/yauzl": "^3.4.0",
+    "@types/yazl": "^3.3.1",
+    "esbuild": "0.28.2",
     "eslint": "^9",
     "eslint-config-next": "15.5.29",
     "prisma": "^6.19.3",
     "tailwindcss": "^4",
     "tsx": "^4.23.15",
     "typescript": "^5",
-    "vitest": "^3.2.7"
+    "vitest": "^3.2.7",
+    "yauzl": "^3.4.0"
   },
   "engines": {
     "node": ">=22"

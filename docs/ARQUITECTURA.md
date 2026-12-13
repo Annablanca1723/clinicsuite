@@ -14,8 +14,8 @@ microservicios, pero con la misma separación. Si un módulo necesita escalar o 
 | Agenda | `src/modules/scheduling` | Appointment, Service, Room | Pacientes |
 | Caja | `src/modules/billing` | Invoice, InvoiceLine, Payment, InvoiceCounter | Pacientes |
 | Clínico | `src/modules/clinical` | ClinicalNote, Consent, ConsentTemplate, InjectionRecord | Pacientes, Agenda, Stock |
-| Protección de datos | `src/modules/privacy` | — | todos (solo lectura, por sus entradas públicas) |
-| Plataforma | `src/lib` | Clinic, User, Session, AuditLog | — (no depende de ningún módulo) |
+| Protección de datos | `src/modules/privacy` | ExportRequest | todos (solo lectura, por sus entradas públicas) |
+| Plataforma | `src/lib` | Clinic, User, Session, AuditLog, Job (cola) | — (no depende de ningún módulo) |
 
 ## Reglas (vigiladas por `tests/architecture.test.ts`)
 
@@ -28,6 +28,22 @@ microservicios, pero con la misma separación. Si un módulo necesita escalar o 
    publica `appointment.completed` y la caja crea la factura; nóminas podrá escuchar el mismo evento para
    las comisiones sin tocar la agenda. Los suscriptores corren en la misma transacción: si uno falla,
    no se guarda nada. Las conexiones se montan en `src/modules/wiring.ts`.
+
+## Dos procesos: web y worker («en bloques»)
+
+Lo que puede tardar más de unos segundos, gastar mucha memoria o hablar con un servicio de fuera **no se hace en la petición**:
+se encola y lo hace el **worker** (`src/worker/main.ts`), otro contenedor con su propio límite de memoria.
+
+- **Cola** (`src/lib/jobs.ts`, tabla `Job`): se encola con `enqueue(cola, datos, opciones, tx)` **dentro de la misma transacción**
+  que el cambio que lo origina (si el cambio no se guarda, el trabajo no existe; si se guarda, no se pierde).
+- Cada cola se declara con `defineQueue`: tiempo máximo por intento, intentos, espera creciente, cuántos a la vez en total y por clínica,
+  y la forma de sus datos (zod). Agotados los intentos queda `DEAD`, visible y con alerta; nunca se pierde en silencio.
+- Los manejadores tienen que poder **repetirse** sin efectos dobles (si el worker muere a mitad, otro lo retoma al vencer el plazo).
+- El worker vuelve a leer los permisos de quien pidió el trabajo **al ejecutarlo** (`ctxForBackgroundUser`).
+- Si el worker cae, la web sigue: los trabajos esperan. Si cae la web, el worker sigue.
+- **Compatibilidad entre versiones:** el worker se despliega antes que la web y puede volver a la versión anterior.
+  Un cambio en los datos de un trabajo tiene que poder leerlo también el worker anterior (añadir campos opcionales;
+  nunca renombrar ni quitar). Para un cambio incompatible: cola nueva con otro nombre.
 
 ## Red de seguridad en cada cambio (CI)
 

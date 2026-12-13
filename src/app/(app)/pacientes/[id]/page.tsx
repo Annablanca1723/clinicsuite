@@ -171,7 +171,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {p.birthDate ? `Nacimiento ${fDate(p.birthDate)} · ` : ""}{p.phone ?? "sin teléfono"} · {p.email ?? "sin email"}
           </p>
         </div>
-        {can(ctx, "privacy.export") && <a className="btn-secondary" href={`/pacientes/${id}/export`}>Exportar datos (nLPD)</a>}
+        {can(ctx, "privacy.export") && <a className="btn-secondary" href={`/pacientes/${id}/exportaciones`}>Exportar datos (nLPD)</a>}
       </div>
 
       {p.alerts && <div className="rounded-lg border border-red-300 bg-red-50 px-4 py-3 text-sm text-red-900"><b>Alertas médicas:</b> {p.alerts}</div>}

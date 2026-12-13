@@ -584,3 +584,64 @@ model FormSubmission {
 
   @@index([createdAt])
 }
+
+// ---------- Cola de trabajos (plataforma) ----------
+// Lo pesado o lo que habla con fuera no se hace en la petición: se encola aquí y lo ejecuta el proceso
+// «worker», separado del servidor web. Se encola en la MISMA transacción que el cambio que lo origina
+// (si el cambio no se guarda, el trabajo tampoco existe). Ver src/lib/jobs.ts.
+enum JobStatus {
+  QUEUED // esperando (o esperando para reintentar, según runAt)
+  RUNNING // un worker lo tiene, hasta lockedUntil
+  DONE
+  DEAD // agotó los intentos: visible para soporte y con alerta
+  CANCELLED
+}
+
+model Job {
+  id          String    @id @default(cuid())
+  queue       String
+  payload     Json
+  status      JobStatus @default(QUEUED)
+  clinicId    String? // para limitar cuántos a la vez por clínica
+  dedupeKey   String? // un mismo trabajo no se encola dos veces mientras no ha terminado
+  runAt       DateTime  @default(now())
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  lockedBy    String?
+  lockedUntil DateTime?
+  lastError   String? // mensaje corto, sin datos personales
+  createdAt   DateTime  @default(now())
+  startedAt   DateTime?
+  finishedAt  DateTime?
+
+  @@index([queue, status, runAt])
+  @@index([status, lockedUntil])
+}
+
+// ---------- Exportación de datos de una paciente (derecho de acceso, nLPD art. 25) ----------
+enum ExportStatus {
+  PENDING
+  RUNNING
+  READY
+  FAILED
+  EXPIRED
+}
+
+model ExportRequest {
+  id            String       @id @default(cuid())
+  clinicId      String
+  patientId     String
+  requestedById String
+  status        ExportStatus @default(PENDING)
+  storageKey    String?      @unique
+  bytes         BigInt?
+  sha256        String? // huella del ZIP en claro: se comprueba al descargar
+  photoCount    Int?
+  error         String? // motivo para la pantalla, sin datos personales
+  createdAt     DateTime     @default(now())
+  finishedAt    DateTime?
+  expiresAt     DateTime? // el fichero se borra a los 7 días
+
+  @@index([clinicId, status])
+  @@index([patientId, createdAt])
+}

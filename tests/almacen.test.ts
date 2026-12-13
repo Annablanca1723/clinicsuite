@@ -271,6 +271,8 @@ class FaultyStore implements BlobStore {
   async put(k: string, d: Buffer) { if (this.down || this.failPut) throw new StorageUnavailableError("prueba"); return this.inner.put(k, d); }
   async get(k: string) { if (this.down) throw new StorageUnavailableError("prueba"); return this.inner.get(k); }
   async remove(k: string) { if (this.down) throw new StorageUnavailableError("prueba"); this.removed.push(k); return this.inner.remove(k); }
+  async putFile(k: string, f: string) { if (this.down || this.failPut) throw new StorageUnavailableError("prueba"); return this.inner.putFile(k, f); }
+  async getStream(k: string) { if (this.down) throw new StorageUnavailableError("prueba"); return this.inner.getStream(k); }
 }
 
 describe("fotos clínicas cuando el almacén falla (en bloques)", () => {

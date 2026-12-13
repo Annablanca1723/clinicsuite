@@ -206,7 +206,7 @@ La máquina `monitor` vigila con Prometheus:
 - **cada servidor web por separado** (con dos servidores, la entrada sigue en verde aunque uno esté caído);
 - la edad de la última copia y de la última restauración buenas.
 
-En cada servidor web, un vigilante (`reiniciar-colgados.timer`, cada minuto) reinicia el contenedor si su comprobación «vivo» falla tres veces: Docker por sí solo no reinicia un proceso colgado.
+En cada servidor web y en el worker, un vigilante (`reiniciar-colgados.timer`, cada minuto) reinicia el contenedor de la aplicación si su comprobación «vivo» falla tres veces: Docker por sí solo no reinicia un proceso colgado. En el worker, «vivo» quiere decir que el bucle de trabajos dio una vuelta hace menos de 60 s; un worker con el bucle bloqueado deja de escribir el latido y las métricas, y el vigilante lo reinicia. Solo toca los proyectos `clinicsuite` y `clinicsuite-app`, nunca la monitorización ni las copias.
 
 Alertmanager envía un correo. Las S1 se repiten cada 30 min. Grafana no está abierto a internet: se entra por túnel SSH (`ssh -L 3000:localhost:3000 ubuntu@<ip monitor>` y `http://localhost:3000`).
 
@@ -239,14 +239,18 @@ Faltan las alertas de 5xx, latencia, cola y outbox: necesitan que la aplicación
   1. Seguir `docs/CUMPLIMIENTO.md`: aviso al EDÖB «lo antes posible», art. 24 nLPD.
   2. Rotar todas las claves de la sección 3 y las de Terraform.
   3. Revisar el registro de accesos.
-- **Despliegue malo.** Volver atrás (sección 5). Si la migración ya se aplicó, la versión anterior sigue funcionando, porque las migraciones son compatibles con ella.
+- **Worker caído (alerta TrabajosSinWorker) o cola atascada (ColaAtascada).** La web sigue funcionando; las exportaciones esperan en la cola.
+  1. `ssh ubuntu@<ip worker> "cd /opt/clinicsuite/app && sudo docker compose ps && sudo docker compose logs --tail 200 worker"`.
+  2. Si está «unhealthy», el vigilante lo reinicia solo en 1-3 min. Si está parado o sigue mal: `sudo docker compose up -d --force-recreate` (con los dos `--env-file` de `desplegar.sh`). Lo que estaba a medias vuelve a la cola solo.
+  3. Trabajos dados por perdidos (TrabajosFallidos): `SELECT queue, "lastError", count(*) FROM "Job" WHERE status='DEAD' GROUP BY 1,2;`. Las exportaciones fallidas ya se ven en la pantalla como «No se pudo preparar»; la persona puede volver a pedirla.
+- **Despliegue malo.** Volver atrás (sección 5). **Orden: primero la web, después el worker.** Al revés, la web nueva podría encolar trabajos con campos que el worker antiguo no conoce; esos trabajos no se pierden (esperan en la cola, con aviso en el registro), pero no avanzan hasta que vuelva un worker que los entienda. Si la migración ya se aplicó, la versión anterior sigue funcionando, porque las migraciones son compatibles con ella.
 
 ## 10. Antes de abrir al piloto (lo que esta infraestructura todavía no cubre)
 
 Lo bloquean estos puntos del código, que van en sus propias PR con revisión:
 
 1. ~~**Ficheros en el bucket.**~~ Hecho: la aplicación guarda fotos y documentos en el bucket S3 (`STORAGE_BACKEND=s3`, `src/lib/storage-s3.ts`), cifrados antes de salir, con tiempos máximos y cortacircuitos (si el bucket cae, solo fallan las fotos). `desplegar.sh` pone el acceso en `/etc/clinicsuite/almacen.env` desde `terraform output`. Falta la comprobación 4.6 en staging y decidir la **copia externa de los ficheros** (hoy solo están en SOS, con versiones 30 días; la copia horaria/diaria en cloudscale es de la base de datos).
-2. **Worker con cola** (P0-6): exportaciones, fotos y conservación fuera del proceso web.
+2. ~~**Worker con cola** (P0-6)~~ Hecho para las **exportaciones** (cola en PostgreSQL `Job`, contenedor `worker` en la máquina worker, desplegado antes que la web y con vuelta atrás; alertas TrabajosSinWorker, ColaAtascada y TrabajosFallidos). Faltan, en sus PR: procesado de fotos en el worker, conservación programada, salida transaccional (outbox) para TARDOC y mensajes, y rol de base de datos propio del worker (`statement_timeout` 5 min).
 3. **Métricas y logs estructurados** de la aplicación (P0-13 y O4) y sus alertas.
 4. **Clave de datos clínicos en un KMS de otro proveedor suizo** (§3), con rotación y *crypto-shredding* (`CUMPLIMIENTO.md`), más el contrato de auxiliar y la confirmación del abogado (§1). **Bloquea los datos reales**, y `desplegar.sh` no despliega producción sin ella.
 5. **E2E automático contra staging** tras cada despliegue, pruebas de carga y los dos simulacros (base caída y brecha).

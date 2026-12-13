@@ -48,3 +48,18 @@ groups:
         for: 1h
         labels: { gravedad: S2 }
         annotations: { resumen: "La restauración de prueba semanal no ha salido bien en 8 días: la copia podría no servir." }
+      # Worker de la aplicación (cola de trabajos). Si cae, la web sigue, pero las exportaciones no se preparan.
+      - alert: TrabajosSinWorker
+        expr: time() - max(clinicsuite_worker_latido_timestamp) > 180 or absent(clinicsuite_worker_latido_timestamp)
+        for: 5m
+        labels: { gravedad: S2 }
+        annotations: { resumen: "El worker no da señales desde hace más de 3 min: los trabajos se acumulan (DESPLIEGUE.md §9)." }
+      - alert: ColaAtascada
+        expr: max by (cola) (clinicsuite_cola_espera_max_segundos) > 900
+        for: 10m
+        labels: { gravedad: S2 }
+        annotations: { resumen: "Hay trabajos esperando más de 15 min en la cola {{ $labels.cola }}." }
+      - alert: TrabajosFallidos
+        expr: max by (cola) (delta(clinicsuite_cola_muertos[1h])) > 0
+        labels: { gravedad: S3 }
+        annotations: { resumen: "Algún trabajo de {{ $labels.cola }} se ha dado por perdido en la última hora: revisar «lastError» en la tabla Job." }
