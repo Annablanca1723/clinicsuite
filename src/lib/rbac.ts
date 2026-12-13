@@ -10,6 +10,8 @@ export type Permission =
   | "consent.collect"
   | "stock.view" | "stock.edit"
   | "billing.view" | "billing.edit"
+  /** Abonos (notas de crédito): reducen el IVA y sacan dinero de caja. Solo dirección (revisión fiscal PR 31, M3). */
+  | "billing.credit"
   | "audit.view"
   | "privacy.export"
   | "settings.edit";
@@ -18,7 +20,7 @@ const MATRIX: Record<Role, Permission[]> = {
   OWNER: [
     "agenda.view", "agenda.edit", "patient.view", "patient.edit",
     "clinical.view", "clinical.edit", "clinical.sign", "injection.create", "consent.collect",
-    "stock.view", "stock.edit", "billing.view", "billing.edit", "audit.view", "settings.edit", "privacy.export",
+    "stock.view", "stock.edit", "billing.view", "billing.edit", "billing.credit", "audit.view", "settings.edit", "privacy.export",
   ],
   DOCTOR: [
     "agenda.view", "agenda.edit", "patient.view", "patient.edit",
