@@ -1,0 +1,15 @@
+# Nada de datos, secretos ni restos locales dentro de la imagen.
+node_modules
+.next
+.git
+.github
+storage
+storage-test
+test-results
+playwright-report
+infra
+docs
+e2e
+tests
+*.tsbuildinfo
+.env*

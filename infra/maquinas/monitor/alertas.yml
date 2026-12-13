@@ -1,0 +1,40 @@
+# Alertas mínimas del piloto (auditoría O4). Cada una hay que dispararla a propósito una vez en staging.
+# Pendientes cuando la aplicación exponga métricas (P0-13): 5xx > 1 %, p95 > 1 s, cola atascada, outbox.
+groups:
+  - name: clinicsuite
+    rules:
+      - alert: EntradaCaida
+        expr: probe_success{job="entrada"} == 0
+        for: 2m
+        labels: { gravedad: S1 }
+        annotations: { resumen: "Las clínicas no pueden entrar ({{ $labels.instance }}). Manual: docs/DESPLIEGUE.md «Base caída o servicio caído»." }
+      - alert: CertificadoCaducaPronto
+        expr: (probe_ssl_earliest_cert_expiry{job="entrada"} - time()) / 86400 < 14
+        for: 1h
+        labels: { gravedad: S2 }
+        annotations: { resumen: "El certificado TLS caduca en menos de 14 días: revisar renovar-certificado.timer en los servidores web." }
+      - alert: MaquinaNoResponde
+        expr: up{job="maquinas"} == 0
+        for: 3m
+        labels: { gravedad: S2 }
+        annotations: { resumen: "{{ $labels.instance }} no responde." }
+      - alert: DiscoCasiLleno
+        expr: (1 - node_filesystem_avail_bytes{fstype!~"tmpfs|overlay"} / node_filesystem_size_bytes{fstype!~"tmpfs|overlay"}) > 0.80
+        for: 10m
+        labels: { gravedad: S2 }
+        annotations: { resumen: "Disco al {{ $value | humanizePercentage }} en {{ $labels.instance }}." }
+      - alert: MemoriaAgotandose
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.10
+        for: 10m
+        labels: { gravedad: S2 }
+        annotations: { resumen: "Menos del 10 % de memoria libre en {{ $labels.instance }}." }
+      - alert: CopiaAntigua
+        expr: time() - max(clinicsuite_copia_ultima_ok_timestamp) > 26 * 3600 or absent(clinicsuite_copia_ultima_ok_timestamp)
+        for: 15m
+        labels: { gravedad: S1 }
+        annotations: { resumen: "La última copia buena en el otro proveedor tiene más de 26 h." }
+      - alert: RestauracionDePruebaAntigua
+        expr: time() - max(clinicsuite_restauracion_ultima_ok_timestamp) > 8 * 86400 or absent(clinicsuite_restauracion_ultima_ok_timestamp)
+        for: 1h
+        labels: { gravedad: S2 }
+        annotations: { resumen: "La restauración de prueba semanal no ha salido bien en 8 días: la copia podría no servir." }

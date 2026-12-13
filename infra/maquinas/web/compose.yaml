@@ -1,0 +1,46 @@
+# Servidor web de ClinicSuite. Lo arranca infra/scripts/desplegar.sh con:
+#   docker compose --env-file /etc/clinicsuite/entorno.env --env-file /etc/clinicsuite/version.env up -d
+# Secretos (clave de datos clínicos, conexión a la base): /etc/clinicsuite/secrets.env (0600), puesto por el despliegue.
+name: clinicsuite
+
+services:
+  web:
+    image: ${IMAGEN}:${VERSION}
+    env_file: [/etc/clinicsuite/secrets.env]
+    environment:
+      NODE_ENV: production
+      TZ: Europe/Zurich
+      # Caddy añade la IP real del cliente (el NLB la conserva): un salto de proxy de confianza.
+      TRUSTED_PROXY_HOPS: "1"
+      DRAIN_FILE: /tmp/clinicsuite-drain
+      STORAGE_DIR: /data/ficheros
+    read_only: true
+    tmpfs: [/tmp]
+    volumes:
+      # Provisional: el almacén en disco solo vale con UN servidor web. Con dos, la aplicación tiene que
+      # usar el bucket S3 (PR pendiente, ver docs/DESPLIEGUE.md «Antes de abrir al piloto»).
+      - /var/lib/clinicsuite/ficheros:/data/ficheros
+    restart: unless-stopped
+    mem_limit: 3g
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+  caddy:
+    image: caddy:2
+    depends_on: [web]
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMINIO: ${DOMINIO}
+    volumes:
+      - /opt/clinicsuite/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /etc/clinicsuite/certs:/certs:ro
+      - caddy_data:/data
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }
+
+volumes:
+  caddy_data:

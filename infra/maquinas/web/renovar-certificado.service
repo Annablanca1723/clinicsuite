@@ -1,0 +1,8 @@
+[Unit]
+Description=Renovar el certificado TLS de ClinicSuite
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/clinicsuite/renovar-certificado.sh

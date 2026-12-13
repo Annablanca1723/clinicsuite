@@ -1,0 +1,10 @@
+[Unit]
+Description=Copia diaria de ClinicSuite a otro proveedor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/clinicsuite/copia-diaria.sh
+Nice=10
+IOSchedulingClass=idle
