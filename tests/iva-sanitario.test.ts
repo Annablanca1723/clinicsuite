@@ -71,7 +71,7 @@ describe("IVA 0 % solo si trata un profesional sanitario", () => {
     const c = await makeClinic();
     const service = await db.service.create({ data: { clinicId: c.clinic.id, name: "Depilación láser", durationMin: 30, priceRappen: 29000, vatRateBp: 810, vatRule: "AESTHETIC" } });
     const startsAt = new Date(); startsAt.setDate(startsAt.getDate() - 1); startsAt.setHours(10, 0, 0, 0);
-    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: service.id, startsAt });
+    const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.THERAPIST.id, serviceId: service.id, startsAt, backdated: true });
     await completeAppointment(c.ctx.RECEPTION, appt.id);
     const d = await db.invoice.findFirstOrThrow({ where: { appointmentId: appt.id }, include: { lines: true } });
     expect(d.lines[0].vatRateBp).toBe(810);

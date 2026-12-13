@@ -35,8 +35,8 @@ describe("2ª ronda N2: un envío repetido no crea dos veces", () => {
     const [a, b] = await Promise.all([target(action()), target(action())]);
     expect(a).toBe(b);
     expect((await listPatients(c.ctx.RECEPTION, "Rüegg")).length).toBe(1);
-    // Un envío nuevo (otra clave) sí crea otra.
-    await target(runOnce(formWith(randomUUID()), c.ctx.RECEPTION, "/pacientes", () => createPatient(c.ctx.RECEPTION, { firstName: "Carla", lastName: "Rüegg" })));
+    // Un envío nuevo (otra clave) sí crea otra, si se confirma que es otra persona con el mismo nombre.
+    await target(runOnce(formWith(randomUUID()), c.ctx.RECEPTION, "/pacientes", () => createPatient(c.ctx.RECEPTION, { firstName: "Carla", lastName: "Rüegg" }, { allowDuplicate: true })));
     expect((await listPatients(c.ctx.RECEPTION, "Rüegg")).length).toBe(2);
   });
 

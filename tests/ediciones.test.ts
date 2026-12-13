@@ -80,7 +80,7 @@ describe("ediciones: la estética (BEAUTY) no tiene nada médico", () => {
     const b = await makeBeautyClinic();
     const a = await createAppointment(b.ctx.RECEPTION, {
       patientId: b.patient.id, practitionerId: b.ctx.THERAPIST.userId, serviceId: b.services.facial.id, roomId: b.room.id,
-      startsAt: new Date(Date.now() + 86400_000), notes: "prefiere té",
+      startsAt: new Date(new Date(Date.now() + 86400_000).setUTCHours(9, 0, 0, 0)), notes: "prefiere té",
     });
     await completeAppointment(b.ctx.THERAPIST, a.id);
     const inv = await createInvoice(b.ctx.RECEPTION, b.patient.id);
