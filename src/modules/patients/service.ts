@@ -49,8 +49,12 @@ function phoneDigits(q: string): string | null {
   if (!/^[\d\s+()./-]+$/.test(q)) return null;
   const d = q.replace(/\D/g, "");
   if (d.length < 3) return null;
-  // «079 123…» (nacional) y «+41 79 123…» (internacional) son el mismo número: se busca sin el prefijo.
-  return d.replace(/^(?:0041|41|0)(?=\d{6,})/, "");
+  // «079 123…» (nacional) y «+41 79 123…» (internacional) son el mismo número: se busca sin el prefijo
+  // (también con pocas cifras: «079 001» encuentra «+41 79 001 01 01»; revisión PR 22, B1).
+  const t = q.trim();
+  if (/^(?:\+|00)41/.test(t)) return d.replace(/^(?:0041|41)/, "") || null;
+  if (t.startsWith("0") && d.length >= 3) return d.slice(1);
+  return d;
 }
 
 export interface PatientSearchResult {
