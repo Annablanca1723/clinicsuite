@@ -161,16 +161,16 @@ describe("cola de trabajos", () => {
     let active = 0, maxActive = 0, runs = 0;
     const zombies: string[] = [];
     const statusWhileZombie: string[] = [];
-    const w = new Worker({ log: quiet, stopGraceMs: 100, onZombie: (id) => { zombies.push(id); } }).register(q, async () => {
+    // El mismo manejador en los dos workers: cualquiera de los dos puede tomar el trabajo primero.
+    const handler = async () => {
       runs++; active++; maxActive = Math.max(maxActive, active);
       await sleep(700); // ignora la señal (como un await sin signal)
       if (zombies.length) statusWhileZombie.push((await db.job.findFirstOrThrow({ where: { queue: q.name } })).status);
       active--;
-    });
+    };
+    const w = new Worker({ log: quiet, stopGraceMs: 100, onZombie: (id) => { zombies.push(id); } }).register(q, handler);
     // Un segundo worker intentando a la vez (otro proceso): tampoco puede tomarlo mientras el zombi vive.
-    const w2 = new Worker({ log: quiet, stopGraceMs: 100, onZombie: (id) => { zombies.push(id); } }).register(q, async () => {
-      runs++; active++; maxActive = Math.max(maxActive, active); await sleep(700); active--;
-    });
+    const w2 = new Worker({ log: quiet, stopGraceMs: 100, onZombie: (id) => { zombies.push(id); } }).register(q, handler);
     await enqueue(q, { n: 1 }, { clinicId: clinic.clinic.id });
     for (let i = 0; i < 12; i++) { await Promise.all([w.tick(), w2.tick()]); await sleep(100); }
     await w.drain(); await w2.drain();
