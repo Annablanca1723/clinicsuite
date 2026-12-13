@@ -339,3 +339,29 @@ test("doble clic no duplica, y lo que no existe dice «No encontrado» en españ
   expect(r?.status()).toBe(404);
   await expect(page.getByTestId("not-found")).toContainText("Página no encontrada");
 });
+
+test("móvil y tablet: menú plegable y nada se sale de la pantalla (2ª ronda S1)", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginDemo(page, "estetica@lumen.demo");
+  const menu = page.getByTestId("app-menu");
+  await expect(menu).toBeHidden();
+  await page.getByTestId("menu-button").click();
+  await expect(menu).toBeVisible();
+  await menu.locator("a:has-text('Pacientes')").click();
+  await expect(page).toHaveURL(/\/pacientes$/);
+  await expect(menu).toBeHidden();
+  for (const [w, h] of [[390, 844], [820, 1180]] as const) {
+    await page.setViewportSize({ width: w, height: h });
+    const ficha = await page.goto("/pacientes").then(() => page.locator("table a").first().getAttribute("href"));
+    for (const url of ["/", "/agenda", "/pacientes", ficha!, "/cuenta"]) {
+      await page.goto(url);
+      if (process.env.MOBILE_SHOTS) await page.screenshot({ path: `${process.env.MOBILE_SHOTS}/${w}${url.replace(/\//g, "_")}.png`, fullPage: false });
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow, `${w}px ${url}`).toBeLessThanOrEqual(0);
+    }
+  }
+  // En escritorio el menú está siempre a la vista.
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(menu).toBeVisible();
+  await expect(page.getByTestId("menu-button")).toBeHidden();
+});

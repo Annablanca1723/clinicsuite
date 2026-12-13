@@ -12,7 +12,7 @@ async function doLogin(form: FormData) {
     await setSessionCookie(r.token);
     next = r.needsEnrollment ? "/login/configurar" : "/login/codigo";
   } catch (e) {
-    redirect(`/login?error=${encodeURIComponent(e instanceof LoginError ? e.message : "Error al iniciar sesión")}`);
+    redirect(`/login?error=${encodeURIComponent(e instanceof LoginError ? e.message : "Error al iniciar sesión")}&t=${Date.now()}`);
   }
   redirect(next);
 }

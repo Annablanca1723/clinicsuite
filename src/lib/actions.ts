@@ -35,6 +35,9 @@ const ONCE_TTL_MS = 24 * 3600_000;
  * El navegador manda una clave «_once» (components/form-guard.tsx); si la misma clave llega otra vez,
  * no se vuelve a ejecutar nada y se lleva a la misma página de resultado. Sin clave (sin JavaScript),
  * se comporta como run().
+ *
+ * OJO: la acción (fn) no debe llamar a redirect() por dentro: la clave se quedaría sin resultado y un
+ * envío repetido no sabría adónde ir durante 24 h. Las redirecciones van en `done` o después.
  */
 export async function runOnce<T>(form: FormData, ctx: { userId: string }, back: string, fn: () => Promise<T>, done?: Done<T>) {
   const token = str(form, "_once");
@@ -44,14 +47,15 @@ export async function runOnce<T>(form: FormData, ctx: { userId: string }, back: 
     await db.formSubmission.create({ data: { key, userId: ctx.userId } });
   } catch (e) {
     if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
-    // Repetido: se espera (poco) al resultado del primero y se va allí.
-    for (let i = 0; i < 20; i++) {
+    // Repetido: se espera al resultado del primero (hasta 30 s: fotos con mala red) y se va allí.
+    for (let i = 0; i < 60; i++) {
       const prev = await db.formSubmission.findUnique({ where: { key } });
       if (prev?.resultUrl) redirect(prev.resultUrl);
       if (!prev) break;
-      await new Promise((r) => setTimeout(r, 250));
+      await new Promise((r) => setTimeout(r, 500));
     }
-    redirect(withParam(back, "t", String(Date.now())));
+    // El primero sigue en marcha (o se cortó): se avisa en vez de dar a entender que no se guardó.
+    redirect(withParam(withParam(back, "error", "Se está guardando el envío anterior: revisa en un momento si ya aparece antes de repetirlo"), "t", String(Date.now())));
   }
   const res = await outcome(back, fn, done);
   if (res.ok) {
