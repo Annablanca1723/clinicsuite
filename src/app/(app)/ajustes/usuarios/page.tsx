@@ -4,7 +4,7 @@ import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
 import { createUser, listUsers, resetUserMfa, resetUserPassword, setUserActive, setUserRole } from "@/lib/users";
 import { runOnce, str, optStr } from "@/lib/actions";
-import { EDITION_ROLES, ROLE_LABEL } from "@/lib/rbac";
+import { EDITION_ROLES, ROLE_LABEL, physicianFlag } from "@/lib/rbac";
 import { fDate } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
@@ -76,7 +76,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
           <tbody>
             {users.map((u) => (
               <tr key={u.id} className={u.active ? "" : "opacity-50"}>
-                <td>{u.name}<div className="text-xs text-stone-500">{u.email}{u.gln ? ` · GLN ${u.gln}` : ""} · desde {fDate(u.createdAt)}</div></td>
+                <td>{u.name}<div className="text-xs text-stone-500">{u.email}{u.gln ? ` · GLN ${u.gln}` : ""}{u.gln && (u.role === "DOCTOR" || u.role === "OWNER") && !physicianFlag(u) ? (u.glnVerifiedAt ? " · comprobación en MedReg caducada: soporte tiene que repetirla (no ve historias)" : " · pendiente de comprobar en MedReg (no ve historias)") : ""} · desde {fDate(u.createdAt)}</div></td>
                 <td>
                   {u.id === ctx.userId ? ROLE_LABEL[u.role] : (
                     <form action={role} className="flex gap-1">
@@ -109,7 +109,7 @@ export default async function Users({ searchParams }: { searchParams: Promise<Re
         <input name="name" placeholder="Nombre y apellidos" className="input" required />
         <input name="email" type="email" placeholder="Email" className="input" required />
         <select name="role" className="input" defaultValue="RECEPTION">{EDITION_ROLES[ctx.edition].map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}</select>
-        {ctx.edition === "MEDICAL" && <input name="gln" placeholder="GLN (médicos y dirección médica, 13 dígitos)" title="Sin GLN, dirección no ve historias clínicas ni inyecta (secreto médico)" className="input" />}
+        {ctx.edition === "MEDICAL" && <input name="gln" placeholder="GLN (solo médicos, 13 dígitos)" title="El médico verá historias cuando soporte compruebe su GLN en MedReg. El GLN de dirección (médico-director) lo pone soporte." className="input" />}
         <input name="initialPassword" type="text" minLength={12} placeholder="Contraseña inicial (mín. 12)" className="input" required />
         <button className="btn">Crear usuario</button>
         <p className="text-xs text-stone-500 md:col-span-3">Se genera un código de activación. Entrega en persona la contraseña inicial y el código: caducan en 72 h. Al entrar tendrá que activar el doble factor y cambiar la contraseña.</p>

@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { AHV_INVALID, normalizeAhv } from "@/lib/gs1";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -153,6 +154,12 @@ function toData(ctx: Ctx, input: PatientInput) {
   // AVS, nº de asegurado y caja solo si se factura al seguro básico (art. 153c LAVS). Sin esa marca no se
   // guardan, y quitarla los borra.
   if (!d.basicInsurance) d.insurer = d.insuranceNumber = d.ahvNumber = null;
+  // Ronda de 117 pruebas, 27: con una cifra cambiada, la caja rechazaría la factura.
+  if (d.ahvNumber?.trim()) {
+    const ahv = normalizeAhv(d.ahvNumber);
+    if (!ahv) throw new BusinessError(AHV_INVALID);
+    d.ahvNumber = ahv;
+  } else d.ahvNumber = null;
   return {
     ...d,
     insuranceNumber: encryptOpt(d.insuranceNumber),

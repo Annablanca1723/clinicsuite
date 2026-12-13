@@ -267,13 +267,13 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
     expect(draft.serviceDate?.toISOString().slice(0, 10)).toBe(swissDay(startsAt).toISOString().slice(0, 10));
     await expect(setInvoiceService(c.ctx.RECEPTION, draft.id, { serviceDate: "2026-12-01", providerId: null })).rejects.toThrow(/vienen de la cita/);
     const inv = await issueInvoice(c.ctx.RECEPTION, draft.id);
-    expect(inv.creditorSnapshot).toMatchObject({ provider: { name: "DOCTOR", gln: "7601000000000" } });
+    expect(inv.creditorSnapshot).toMatchObject({ provider: { name: "DOCTOR", gln: "7601000000002" } });
   });
 
   it("IVA del tratamiento estético: sin IVA solo si lo hace el médico en persona", async () => {
     const aesthetic = { vatRule: "AESTHETIC" as const, vatRateBp: 810 };
-    expect(serviceVatRateBp(aesthetic, { role: "DOCTOR", gln: "7601000000000" })).toBe(0);
-    expect(serviceVatRateBp(aesthetic, { role: "OWNER", gln: "7601000000000" })).toBe(0);
+    expect(serviceVatRateBp(aesthetic, { role: "DOCTOR", gln: "7601000000002", glnVerifiedAt: new Date() })).toBe(0);
+    expect(serviceVatRateBp(aesthetic, { role: "OWNER", gln: "7601000000002", glnVerifiedAt: new Date() })).toBe(0);
     expect(serviceVatRateBp(aesthetic, { role: "OWNER", gln: null })).toBe(810);
     expect(serviceVatRateBp(aesthetic, { role: "NURSE", gln: null })).toBe(810);
     expect(serviceVatRateBp(aesthetic, { role: "THERAPIST", gln: null })).toBe(810);
@@ -281,7 +281,9 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
     expect(serviceVatRateBp({ vatRule: "FIXED", vatRateBp: 260 }, { role: "DOCTOR", gln: "x" })).toBe(260);
     const curative = { vatRule: "CURATIVE" as const, vatRateBp: 0 };
     expect(serviceVatRateBp(curative, { role: "NURSE", gln: null })).toBe(0);
-    expect(serviceVatRateBp(curative, { role: "DOCTOR", gln: "7601000000000" })).toBe(0);
+    expect(serviceVatRateBp(curative, { role: "DOCTOR", gln: "7601000000002", glnVerifiedAt: new Date() })).toBe(0);
+    // GLN sin comprobar en MedReg: no es médico (PR 29), lleva IVA.
+    expect(serviceVatRateBp(curative, { role: "DOCTOR", gln: "7601000000002", glnVerifiedAt: null })).toBe(810);
     expect(serviceVatRateBp(curative, { role: "THERAPIST", gln: null })).toBe(810);
     expect(serviceVatRateBp(curative, null)).toBe(810);
 
@@ -304,7 +306,11 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
     const line = { description: "X", quantity: 1, unitPriceRappen: 100000, vatRateBp: 0 };
     await expect(addLine(c.ctx.RECEPTION, inv.id, { ...line, quantity: 1.005 })).rejects.toThrow(/2 decimales/);
     await expect(addLine(c.ctx.RECEPTION, inv.id, { ...line, quantity: 10_000, unitPriceRappen: 100_000_000 })).rejects.toThrow(/demasiado alto/);
-    await expect(issueInvoice(c.ctx.RECEPTION, (await draftWith(c, 0)).id)).rejects.toThrow(/0 CHF/);
+    // Una línea de 0 CHF ya no se deja añadir (ronda de 117 pruebas, 68); si llega por otra vía, no se emite.
+    await expect(draftWith(c, 0)).rejects.toThrow(/Falta el precio/);
+    const zero = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await db.invoiceLine.create({ data: { invoiceId: zero.id, description: "Regalo", quantity: 1, unitPriceRappen: 0, vatRateBp: 810, lineTotalRappen: 0 } });
+    await expect(issueInvoice(c.ctx.RECEPTION, zero.id)).rejects.toThrow(/0 CHF/);
   });
 });
 

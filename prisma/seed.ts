@@ -25,9 +25,9 @@ async function main() {
   } });
   const hash = await bcrypt.hash(PASSWORD, 12);
   const mk = (name: string, email: string, role: "OWNER" | "DOCTOR" | "NURSE" | "THERAPIST" | "RECEPTION", gln?: string) =>
-    db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, gln, totpSecret: encrypt(DEMO_TOTP_SECRET) } });
+    db.user.create({ data: { clinicId: clinic.id, name, email, role, passwordHash: hash, gln, ...(gln && { glnVerifiedAt: new Date(), glnVerifiedBy: "demo" }), totpSecret: encrypt(DEMO_TOTP_SECRET) } });
 
-  const owner = await mk("Dra. Elena Brunner", "direccion@lumen.demo", "OWNER", "7601000000001");
+  const owner = await mk("Dra. Elena Brunner", "direccion@lumen.demo", "OWNER", "7601000000019");
   const doctor = await mk("Dr. Marc Weber", "medico@lumen.demo", "DOCTOR", "7601000000002");
   const nurse = await mk("Sara Huber", "enfermeria@lumen.demo", "NURSE");
   const therapist = await mk("Nina Rossi", "estetica@lumen.demo", "THERAPIST");

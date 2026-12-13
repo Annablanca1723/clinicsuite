@@ -21,11 +21,12 @@ export async function makeClinic() {
     const u = await db.user.create({
       data: {
         clinicId: clinic.id, role, name: role, email: `${role.toLowerCase()}-${tag}@test.ch`,
-        passwordHash: "x", gln: role === "DOCTOR" ? "7601000000000" : null,
+        passwordHash: "x", gln: role === "DOCTOR" ? "7601000000002" : null,
+        ...(role === "DOCTOR" && { glnVerifiedAt: new Date(), glnVerifiedBy: "pruebas" }),
       },
     });
     users[role] = u;
-    ctx[role] = { userId: u.id, clinicId: clinic.id, role, edition: clinic.edition };
+    ctx[role] = { userId: u.id, clinicId: clinic.id, role, edition: clinic.edition, physician: role === "DOCTOR" };
   }
   const room = await db.room.create({ data: { clinicId: clinic.id, name: "Sala 1" } });
   const botox = await db.service.create({

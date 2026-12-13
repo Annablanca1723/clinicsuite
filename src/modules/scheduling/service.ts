@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { AppointmentStatus } from "@prisma/client";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
-import { assertCan } from "@/lib/rbac";
+import { assertCan, physicianFlag } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { publish } from "@/lib/events";
 import { decryptOpt, encryptOpt } from "@/lib/crypto";
@@ -124,8 +124,8 @@ export async function createAppointment(ctx: Ctx, input: z.input<typeof appointm
   if (!practitioner) throw new NotFoundError("Profesional");
   if (d.roomId && !room) throw new NotFoundError("Sala");
 
-  // Un tratamiento médico solo lo puede hacer un médico (rol médico, o dirección con GLN).
-  const isPhysician = practitioner.role === "DOCTOR" || (practitioner.role === "OWNER" && !!practitioner.gln);
+  // Un tratamiento médico solo lo puede hacer un médico (rol médico o dirección, con el GLN comprobado).
+  const isPhysician = (practitioner.role === "DOCTOR" || practitioner.role === "OWNER") && physicianFlag(practitioner);
   if (service.requiresDoctor && !isPhysician) {
     throw new BusinessError(`«${service.name}» requiere un médico`);
   }

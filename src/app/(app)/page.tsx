@@ -10,6 +10,7 @@ import { fDate, fTime, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { BlockError } from "@/components/block-error";
 import { failed, load } from "@/lib/blocks";
+import { recentPhysicianGrants } from "@/lib/users";
 
 export default async function Today({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx, user } = await requireCtx("agenda.view");
@@ -18,13 +19,15 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
   const to = new Date(from); to.setDate(to.getDate() + 1);
   const billing = can(ctx, "billing.view");
   // Agenda, stock y caja se cargan por separado: si una falla, las otras se ven igual.
-  const [apptsR, stockR, cashR] = await Promise.all([
+  const [apptsR, stockR, cashR, grantsR] = await Promise.all([
     load("citas", () => listAppointments(ctx, from, to)),
     load("stock", async () => (can(ctx, "stock.view") ? listStock(ctx) : [])),
     load("caja", async () => (billing
       ? { cash: await dailyCash(ctx, new Date()), pending: await openInvoiceCount(ctx) }
       : null)),
+    load("accesos de médico", () => recentPhysicianGrants(ctx)),
   ]);
+  const grants = grantsR.ok ? grantsR.value : [];
   const appts = apptsR.ok ? apptsR.value : [];
   const mine = user.role === "DOCTOR" || user.role === "NURSE" || user.role === "THERAPIST";
   const shown = mine ? appts.filter((a) => a.practitionerId === user.id) : appts;
@@ -37,6 +40,13 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
   return (
     <div className="space-y-6">
       <Flash sp={sp} />
+      {grants.length > 0 && (
+        <div className="card border-amber-300 bg-amber-50 text-sm" data-testid="physician-grants">
+          <strong>Cambios en el acceso de médico</strong> (quién ve historias clínicas) en los últimos 30 días:{" "}
+          {grants.map((g) => `${g.name}: ${g.kind === "granted" ? "acceso concedido" : "credenciales restablecidas, acceso suspendido hasta que soporte lo confirme con la persona"} (${fDate(g.at)})`).join("; ")}.
+          {" "}Si no lo esperabas, avisa a soporte y revisa Ajustes › Usuarios.
+        </div>
+      )}
       <div>
         <h1 className="h1">Hoy, {fDate(new Date())}</h1>
         <p className="text-sm text-stone-500">{mine ? "Tus citas" : `Todas las citas de ${EDITION_INFO[ctx.edition].business}`}</p>

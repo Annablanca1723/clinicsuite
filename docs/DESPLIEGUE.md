@@ -276,3 +276,22 @@ Es la opción 🟢 de `revisiones/opciones-alojamiento.md`: tarifas públicas de
 | **Total** | | **≈ 670-690 CHF** |
 
 El staging de este código lleva su propio worker y balanceador, para ser la misma arquitectura en pequeño. Por eso puede costar unos 20 CHF más que en el documento de opciones. Para ahorrar, el worker de staging se puede apagar fuera de las pruebas.
+
+## GLN: acceso de médico (secreto médico)
+
+Un GLN de 13 cifras con el dígito de control bien calculado se puede inventar, y el GLN es lo que da acceso a
+las historias clínicas. Por eso **solo cuenta un GLN comprobado en MedReg** (https://www.healthreg-public.admin.ch/medreg).
+Las reglas para el piloto (revisión de la PR 29):
+
+1. **Solo soporte de ClinicSuite comprueba**, nunca la clínica. Se hace con el script en el servidor, que la aplicación no ofrece.
+2. Dirección da de alta al médico en Ajustes › Usuarios con su GLN. La cuenta queda «pendiente de comprobar en MedReg» y no ve datos de salud.
+3. Soporte busca el GLN en MedReg y comprueba tres cosas: que existe, que la profesión es «Médico/a» y que el nombre coincide. Después concede el acceso con la **nota en formato fijo**, que la aplicación valida:
+   `npm run verificar:gln -- --email medico@clinica.ch --operador "Nombre" --medreg "MedReg 2026-12-13: Weber Marc, Médico, autorización ZH"`
+   La nota lleva la fecha de la consulta (de los últimos 7 días), el nombre tal como sale en MedReg, «Médico» o «Médica», y el cantón de la autorización de ejercicio («ninguna» si MedReg no la muestra).
+   Para un médico-director (dirección con GLN) se añade `--gln 760…`. Al dar de alta con `alta:direccion`, se usan `--gln` y `--medreg` con el mismo formato.
+4. **La comprobación caduca a los 365 días.** Pasado ese plazo, la cuenta deja de ver historias hasta que soporte la repite. Una vez al mes, soporte ejecuta `npm run verificar:gln -- --revisar`, que lista las pendientes, las caducadas y las que caducan en los próximos 30 días. Además, antes de cargar datos reales lista las fichas con un AVS que no cumple (solo los ids).
+5. **Si dirección restablece la contraseña o el doble factor de un médico**, la cuenta pierde el acceso de médico (`user.physician_suspended`). Soporte llama al médico a un número conocido, nunca al que dé quien pidió el restablecimiento, confirma que es él quien va a usar la cuenta y repite el paso 3.
+6. **Cuando un médico deja la clínica**, dirección lo desactiva **el mismo día** en Ajustes › Usuarios. Esto va en el contrato con la clínica.
+7. Todo queda en el registro de accesos (`user.physician_granted` y `user.physician_suspended`). Dirección y los médicos lo ven durante 30 días en la página de inicio.
+
+La migración `20261213001200_gln_verificado` se detiene si hay usuarios con un GLN no válido o médicos sin GLN, y dice cuáles son. Hay que corregirlos a mano y volver a migrar.

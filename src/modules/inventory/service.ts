@@ -47,11 +47,25 @@ export async function createProduct(
   assertCan(ctx, "stock.edit");
   if (!input.name.trim()) throw new BusinessError("Falta el nombre");
   if (input.isInjectable && ctx.edition !== "MEDICAL") throw new BusinessError("Esta edición no gestiona inyectables");
-  const p = await db.product.create({
-    data: { ...input, name: input.name.trim(), minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
+  const name = input.name.trim();
+  const brand = input.brand?.trim() || null;
+  return db.$transaction(async (tx) => {
+    // Un producto repetido parte el stock en dos y los avisos de mínimo dejan de cuadrar (ronda de 117 pruebas, 83).
+    // Mismo nombre y marca, sin mirar mayúsculas ni acentos. El cerrojo evita que dos altas a la vez se cuelen.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('product:' || ${ctx.clinicId}))`;
+    const dup = await tx.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "Product"
+      WHERE "clinicId" = ${ctx.clinicId}
+        AND public.cs_unaccent(lower("name")) = public.cs_unaccent(lower(${name}))
+        AND coalesce(public.cs_unaccent(lower("brand")), '') = coalesce(public.cs_unaccent(lower(${brand}::text)), '')
+      LIMIT 1`;
+    if (dup.length) throw new BusinessError("Ya hay un producto con ese nombre y esa marca: registra la entrada en el que ya existe");
+    const p = await tx.product.create({
+      data: { ...input, name, brand, minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
+    });
+    await audit(ctx, "product.create", "Product", p.id, undefined, tx);
+    return p;
   });
-  await audit(ctx, "product.create", "Product", p.id);
-  return p;
 }
 
 /** Entrada de mercancía. Si el lote ya existe, suma. */
