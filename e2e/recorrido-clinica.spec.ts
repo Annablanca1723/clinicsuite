@@ -219,12 +219,25 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   await submit(page, "Registrar punto de inyección");
   await expect(page.locator("td", { hasText: "glabela" })).toBeVisible();
 
+  // F14: la zona se anotó mal. Se corrige: el registro queda tachado, con motivo, y se anota el bueno.
+  const fix = page.getByTestId("fix-injection").first();
+  await fix.locator("summary").click();
+  await fix.locator("input[value=ZONA_ERRONEA]").check();
+  await fix.locator("input[name=zone]").fill("entrecejo");
+  await fix.locator("textarea[name=detail]").fill("Se escribió la zona de la sesión anterior");
+  await submit(page, "Guardar corrección");
+  await expect(page.getByTestId("injection-voided")).toContainText("zona equivocada");
+  await expect(page.locator("td", { hasText: "entrecejo" })).toBeVisible();
+
   // Retirada de lote (alerta de Swissmedic): la paciente aparece con la zona descifrada,
   // y los movimientos del lote (con sus motivos cifrados) se leen sin error.
   await page.goto("/stock");
   await page.click("a:has-text('C4610B')");
   await expect(page.locator("h2", { hasText: "Pacientes tratados con este lote" })).toBeVisible();
   await expect(page.locator("tr", { hasText: apellido }).locator("td", { hasText: "glabela" })).toBeVisible();
+  // La anulada sigue en la lista, marcada; la buena, válida.
+  await expect(page.locator("tr", { hasText: "glabela" }).getByTestId("recall-status")).toContainText("Anulada: corregida (zona equivocada)");
+  await expect(page.locator("tr", { hasText: "entrecejo" }).getByTestId("recall-status")).toHaveText("Válida");
   await expect(page.locator("td", { hasText: "Distribuidor X" }).first()).toBeVisible();
   // Un lote de la demo con inyección sembrada (C4521A) también se abre.
   await page.goto("/stock");

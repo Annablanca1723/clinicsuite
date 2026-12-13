@@ -8,8 +8,8 @@ import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
 import { decrypt, encrypt } from "@/lib/crypto";
 import { assertCan, isPhysician } from "@/lib/rbac";
-import { BusinessError, ForbiddenError, NotFoundError } from "@/lib/errors";
-import { addMonths } from "@/lib/clinic";
+import { BusinessError, NotFoundError } from "@/lib/errors";
+import { addMonths, consentValidityMonths } from "@/lib/clinic";
 import type { Ctx } from "@/lib/context";
 import { assertPatient } from "@/modules/patients";
 import { consumeForInjection, lotProductId, reverseInjectionConsumption } from "@/modules/inventory";
@@ -54,6 +54,18 @@ async function lockInjection(tx: Tx, ctx: Ctx, injectionId: string) {
   return inj;
 }
 
+/**
+ * Lo que se comprueba FUERA de la transacción (paciente de la clínica, producto del lote): esas funciones usan
+ * su propia conexión y, dentro de una transacción que espera un cerrojo, podrían agotar el pool con varias a la vez.
+ * Son datos que no cambian (la inyección no cambia de paciente ni de lote); dentro se vuelve a bloquear y comprobar.
+ */
+async function preRead(ctx: Ctx, injectionId: string) {
+  const pre = await db.injectionRecord.findFirst({ where: { id: injectionId, patient: { clinicId: ctx.clinicId } }, select: { patientId: true, lotId: true } });
+  if (!pre) throw new NotFoundError("Inyección");
+  await assertPatient(ctx, pre.patientId);
+  return pre;
+}
+
 const isLate = (administeredAt: Date, now = Date.now()) => now - administeredAt.getTime() > CORRECTION_WINDOW_MS;
 
 /** Traduce los avisos de la base sobre el consentimiento a un mensaje para la pantalla. */
@@ -61,7 +73,7 @@ function translate(e: unknown): unknown {
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2003") return new NotFoundError("Lote");
   const msg = e instanceof Error ? e.message : "";
   if (msg.includes("Consentimiento no válido para esta inyección")) return new BusinessError("El consentimiento no era válido en la fecha de la inyección");
-  if (msg.includes("solo la corrige un médico") || msg.includes("solo lo puede hacer un médico") || msg.includes("solo corrige un médico")) return new ForbiddenError("Esta corrección solo la puede hacer un médico");
+  if (msg.includes("solo la corrige un médico") || msg.includes("solo lo puede hacer un médico") || msg.includes("solo corrige un médico")) return new BusinessError("Esta corrección solo la puede hacer un médico");
   if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") return new BusinessError("Otra persona acaba de corregir esta inyección: recarga la ficha");
   return e;
 }
@@ -83,14 +95,15 @@ export async function correctInjection(
   if (!zone) throw new BusinessError("Indica la zona");
   checkQuantity(input.quantity);
   const physician = isPhysician(ctx);
+  await preRead(ctx, injectionId);
+  const productId = await lotProductId(ctx, input.lotId);
 
   return db.$transaction(async (tx) => {
     const orig = await lockInjection(tx, ctx, injectionId);
-    await assertPatient(ctx, orig.patientId);
     const late = isLate(orig.administeredAt);
     // (a) Hasta 7 días: quien la registró o un médico. Después, solo un médico. (La base lo comprueba también.)
     if (!physician && (late || orig.practitionerId !== ctx.userId)) {
-      throw new ForbiddenError(late ? "Han pasado más de 7 días: esta corrección solo la puede hacer un médico" : "Solo corrige quien la registró o un médico");
+      throw new BusinessError(late ? "Han pasado más de 7 días: esta corrección solo la puede hacer un médico" : "Solo corrige quien la registró o un médico");
     }
     // Lo que cambia tiene que coincidir con lo marcado (y lo marcado tiene que cambiar).
     const changed = {
@@ -103,7 +116,6 @@ export async function correctInjection(
       if (!changed[r] && reasons.includes(r)) throw new BusinessError(`Has marcado «${INJECTION_FIX_LABEL[r]}» pero no lo has cambiado`);
     }
     // (b) El producto bueno tiene que estar en el consentimiento del original. Si no, no es una corrección.
-    const productId = await lotProductId(ctx, input.lotId);
     const consent = orig.consentId ? await tx.consent.findUnique({ where: { id: orig.consentId }, select: { productIds: true } }) : null;
     if (!consent || !consent.productIds.includes(productId)) {
       throw new BusinessError("Este producto no está cubierto por el consentimiento de esa fecha: es un incidente; documéntalo en una nota clínica firmada por el médico");
@@ -137,15 +149,15 @@ export async function correctInjection(
  */
 export async function voidInjection(ctx: Ctx, injectionId: string, input: { reason: VoidReason; detail: string }) {
   assertCan(ctx, "injection.create");
-  if (!isPhysician(ctx)) throw new ForbiddenError("Anular una inyección sin registro bueno solo lo puede hacer un médico");
+  if (!isPhysician(ctx)) throw new BusinessError("Anular una inyección sin registro bueno solo lo puede hacer un médico");
   if (!(VOID_REASONS as readonly string[]).includes(input.reason)) throw new BusinessError("Elige el motivo de la anulación");
   const detail = checkDetail(input.detail);
+  await preRead(ctx, injectionId);
   return db.$transaction((tx) => voidInTx(tx, ctx, injectionId, input.reason, detail)).catch((e) => { throw translate(e); });
 }
 
 async function voidInTx(tx: Tx, ctx: Ctx, injectionId: string, reason: VoidReason, detail: string) {
   const orig = await lockInjection(tx, ctx, injectionId);
-  await assertPatient(ctx, orig.patientId);
   const voided = await tx.injectionVoid.create({
     data: { clinicId: ctx.clinicId, injectionId: orig.id, reasons: [reason], detail: encrypt(detail), voidedById: ctx.userId },
   });
@@ -166,10 +178,13 @@ export async function moveInjectionToPatient(
   input: { patientId: string; detail: string; warningsReviewed?: boolean },
 ) {
   assertCan(ctx, "injection.create");
-  if (!isPhysician(ctx)) throw new ForbiddenError("Pasar una inyección a otra paciente solo lo puede hacer un médico");
+  if (!isPhysician(ctx)) throw new BusinessError("Pasar una inyección a otra paciente solo lo puede hacer un médico");
   if (!input.warningsReviewed) throw new BusinessError("Revisa la anamnesis, las alergias y la medicación de la paciente correcta y marca que las has revisado");
   const detail = checkDetail(input.detail);
   await assertPatient(ctx, input.patientId);
+  const pre = await preRead(ctx, injectionId);
+  const productId = await lotProductId(ctx, pre.lotId);
+  const months = await consentValidityMonths(ctx);
 
   return db.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`
@@ -185,15 +200,13 @@ export async function moveInjectionToPatient(
       orig = await tx.injectionRecord.findUniqueOrThrow({ where: { id: injectionId }, include: { void: true, movedTo: { select: { id: true } } } });
     }
     // Consentimiento de la paciente correcta, válido en la fecha de la inyección y que cubra el producto.
-    const lot = await tx.lot.findUniqueOrThrow({ where: { id: orig.lotId }, select: { productId: true } });
-    const clinic = await tx.clinic.findUniqueOrThrow({ where: { id: ctx.clinicId }, select: { consentValidityMonths: true } });
     const at = orig.administeredAt;
     const candidates = await tx.consent.findMany({
-      where: { patientId: input.patientId, productIds: { has: lot.productId }, signatureData: { not: null }, template: { kind: "TREATMENT" } },
+      where: { patientId: input.patientId, productIds: { has: productId }, signatureData: { not: null }, template: { kind: "TREATMENT" } },
       orderBy: { signedAt: "desc" },
     });
     const consent = candidates.find((c) =>
-      c.signedAt.getTime() <= at.getTime() + 5 * 60_000 && (!c.revokedAt || c.revokedAt > at) && addMonths(c.signedAt, clinic.consentValidityMonths) >= at);
+      c.signedAt.getTime() <= at.getTime() + 5 * 60_000 && (!c.revokedAt || c.revokedAt > at) && addMonths(c.signedAt, months) >= at);
     if (!consent) throw new BusinessError("La paciente correcta no tenía en esa fecha un consentimiento firmado que cubra este producto: es un incidente; documéntalo en una nota clínica firmada por el médico");
     const moved = await tx.injectionRecord.create({
       data: {

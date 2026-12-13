@@ -179,8 +179,10 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
         include: {
           patient: { select: { id: true, firstName: true, lastName: true, phone: true, email: true } },
           practitioner: { select: { name: true } },
+          // Anuladas y corregidas siguen apareciendo, marcadas (F14, C5).
+          void: { select: { reasons: true, createdAt: true, replacement: { select: { lot: { select: { lotNumber: true } } } } } },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ administeredAt: "asc" }, { createdAt: "asc" }],
       },
     },
   });
