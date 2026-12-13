@@ -137,8 +137,8 @@ describe("cierre seguro de la ficha (revisión clínica PR 21, A1)", () => {
     const { makeClinic } = await import("./helpers");
     const c = await makeClinic();
     const doc = c.ctx.DOCTOR;
-    const v1 = await addAnamnesis(doc, c.patient.id, { alergias: "Látex", observaciones: "Reacción vasovagal en 2025" });
-    await addAnamnesis(doc, c.patient.id, { alergias: "Látex" });
+    const v1 = await addAnamnesis(doc, c.patient.id, { alergias: "Látex", observaciones: "Reacción vasovagal en 2025" }, 0);
+    await addAnamnesis(doc, c.patient.id, { alergias: "Látex" }, 1);
     // Dato dañado (clave mal rotada, disco…): la versión 1 ya no se puede descifrar.
     await db.$executeRawUnsafe(`ALTER TABLE "Anamnesis" DISABLE TRIGGER USER`);
     try {

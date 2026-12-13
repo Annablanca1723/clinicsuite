@@ -27,7 +27,7 @@ describe("ediciones: la estética (BEAUTY) no tiene nada médico", () => {
     const b = await makeBeautyClinic();
     const id = b.patient.id;
     await expect(createNote(b.ctx.OWNER, id, "nota")).rejects.toThrow(/Sin permiso/);
-    await expect(addAnamnesis(b.ctx.OWNER, id, { alergias: "polen" })).rejects.toThrow(/Sin permiso/);
+    await expect(addAnamnesis(b.ctx.OWNER, id, { alergias: "polen" }, 0)).rejects.toThrow(/Sin permiso/);
     await expect(collectConsent(b.ctx.OWNER, { patientId: id, templateId: "x", signedByName: "X", shownSha256: "" })).rejects.toThrow(/Sin permiso/);
     await expect(recordInjection(b.ctx.OWNER, { patientId: id, lotId: "x", zone: "z", quantity: 1 })).rejects.toThrow(/Sin permiso/);
     await expect(createPatient(b.ctx.RECEPTION, { firstName: "A", lastName: "B", ahvNumber: "756.1234.5678.97" })).rejects.toThrow(/datos de salud/);

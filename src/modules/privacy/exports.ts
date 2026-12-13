@@ -25,6 +25,8 @@ import { decryptStream, encryptStream } from "@/lib/stream-crypto";
 import { ctxForBackgroundUser } from "@/lib/users";
 import * as patients from "@/modules/patients";
 import { exportPatientDataLazy } from "./index";
+import { readableExportHtml } from "./readable";
+import { clinicDisplayName } from "@/lib/clinic";
 
 export const EXPORT_TTL_DAYS = 7;
 
@@ -125,7 +127,11 @@ export async function runExport(requestId: string, signal: AbortSignal, attemptT
     const photos = data.photoFiles ?? [];
     const zip = new yazl.ZipFile();
     const json = { ...data, photoFiles: data.photoFiles && photos.map((p) => ({ id: p.id, kind: p.kind, takenAt: p.takenAt, zone: p.zone, retractedAt: p.retractedAt, sha256: p.sha256, file: `fotos/${p.fileName}` })) };
-    zip.addBuffer(Buffer.from(JSON.stringify(json, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2)), "datos.json");
+    const jsonText = JSON.stringify(json, (_k, v) => (typeof v === "bigint" ? v.toString() : v), 2);
+    zip.addBuffer(Buffer.from(jsonText), "datos.json");
+    // Lo mismo, legible con doble clic (ronda de pruebas 31). Se genera de la MISMA cadena que datos.json (revisión
+    // PR 36, O1): solo datos planos (sin Decimal, Date ni prototipos), y los dos ficheros dicen exactamente lo mismo.
+    zip.addBuffer(Buffer.from(readableExportHtml(JSON.parse(jsonText) as Record<string, unknown>, await clinicDisplayName(r.clinicId))), "LEEME-datos.html");
     for (const p of photos) {
       // La foto se lee del almacén solo cuando el ZIP llega a ella: una a una, memoria constante.
       const source = Readable.from((async function* () {

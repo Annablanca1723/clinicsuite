@@ -335,9 +335,18 @@ model ClinicalNote {
   authorId      String
   author        User         @relation(fields: [authorId], references: [id])
   body          String // enc
+  /// CLINICAL = historia clínica (médico/enfermería). TREATMENT = nota de tratamiento de la esteticista: ella solo ve estas.
+  kind          NoteKind     @default(CLINICAL)
   signedAt      DateTime?
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
+
+  @@index([patientId, kind])
+}
+
+enum NoteKind {
+  CLINICAL
+  TREATMENT
 }
 
 // Punto de inyección: producto, lote, zona y dosis. Descuenta stock del lote.
@@ -573,6 +582,8 @@ model InvoiceLine {
   kind            InvoiceLineKind @default(SERVICE)
   /// Marcado a mano: asistencia sanitaria curativa (no estética). Obligatorio para el 0 % si trata enfermería.
   curative        Boolean         @default(false)
+  /// Descuento en puntos básicos (1000 = 10 %); lineTotalRappen ya va rebajado. Nunca en TARDOC.
+  discountBp      Int             @default(0)
 
   creditNoteLines CreditNoteLine[]
 }
@@ -636,6 +647,7 @@ model CreditNoteLine {
   quantity        Decimal     @db.Decimal(10, 2)
   unitPriceRappen Int
   vatRateBp       Int
+  discountBp      Int         @default(0)
   lineTotalRappen Int // sin IVA
 
   @@index([creditNoteId])

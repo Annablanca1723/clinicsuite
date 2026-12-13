@@ -3,7 +3,7 @@ import { requireCtx } from "@/lib/session";
 import { orNotFound } from "@/lib/pages";
 import { addAnamnesis, clinicalWarnings, getPatient, listAnamneses, updatePatient } from "@/modules/patients";
 import type { PhotoKind } from "@prisma/client";
-import { activeLegalHold, releaseLegalHold, collectConsent, consentText, validTreatmentConsents, createNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto, correctInjection, voidInjection, moveInjectionToPatient, CORRECTION_REASONS, VOID_REASONS, INJECTION_FIX_LABEL, CORRECTION_WINDOW_MS, type CorrectionReason, type VoidReason } from "@/modules/clinical";
+import { activeLegalHold, releaseLegalHold, collectConsent, consentText, validTreatmentConsents, createNote, createTreatmentNote, listTreatmentNotes, signTreatmentNote, getClinicalRecord, listConsentTemplates, hasPhotoConsent, listPhotos, recordInjection, retractPhoto, RETRACT_REASONS, revokeConsent, signNote, uploadPhoto, correctInjection, voidInjection, moveInjectionToPatient, CORRECTION_REASONS, VOID_REASONS, INJECTION_FIX_LABEL, CORRECTION_WINDOW_MS, type CorrectionReason, type VoidReason } from "@/modules/clinical";
 import { PatientPicker } from "@/components/patient-picker";
 import { BusinessError } from "@/lib/errors";
 import { sha256 } from "@/lib/crypto";
@@ -56,7 +56,10 @@ async function saveAnamnesis(form: FormData) {
   const { ctx } = await requireCtx("clinical.edit");
   const id = str(form, "id");
   const answers = Object.fromEntries(ANAMNESIS_QUESTIONS.map((q) => [q.key, str(form, q.key)]));
-  await runOnce(form, ctx, back(id), () => addAnamnesis(ctx, id, answers));
+  // Sin versión de partida (formulario antiguo en caché) cuenta como conflicto: mejor repetir que pisar.
+  const raw = str(form, "baseVersion");
+  const base = /^\d+$/.test(raw) ? Number(raw) : -1;
+  await runOnce(form, ctx, back(id), () => addAnamnesis(ctx, id, answers, base));
 }
 
 async function addNote(form: FormData) {
@@ -64,6 +67,19 @@ async function addNote(form: FormData) {
   const { ctx } = await requireCtx("clinical.edit");
   const id = str(form, "id");
   await runOnce(form, ctx, back(id), () => createNote(ctx, id, str(form, "body"), optStr(form, "appointmentId")));
+}
+
+async function addTreatmentNote(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("treatment.note");
+  const id = str(form, "id");
+  await runOnce(form, ctx, back(id), () => createTreatmentNote(ctx, id, str(form, "body"), optStr(form, "appointmentId")));
+}
+
+async function signTreatment(form: FormData) {
+  "use server";
+  const { ctx } = await requireCtx("treatment.note");
+  await runOnce(form, ctx, back(str(form, "id")), () => signTreatmentNote(ctx, str(form, "noteId")));
 }
 
 async function sign(form: FormData) {
@@ -191,6 +207,8 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
     // Bloqueo legal: dirección lo ve y lo levanta aquí, sin ver datos de salud (sea o no médica).
     load("bloqueo legal", async () => (ctx.role === "OWNER" && medical ? activeLegalHold(ctx, id) : null)),
   ]);
+  // Esteticista de la clínica médica: solo sus notas de tratamiento (quien ve la historia ya las tiene dentro).
+  const treatmentR = await load("notas de tratamiento", async () => (!clinical && can(ctx, "treatment.note") ? listTreatmentNotes(ctx, id) : []));
   const record = valueOr(recordR, null);
   const anamneses = valueOr(anamnesesR, []);
   const lots = valueOr(lotsR, []);
@@ -387,6 +405,45 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           </section>
         )}
 
+        {/* Notas de tratamiento de la esteticista (ronda de pruebas 10) */}
+        {!clinical && can(ctx, "treatment.note") && (
+          <section className="card" data-testid="treatment-notes">
+            <h2 className="h2">Notas de tratamiento</h2>
+            <p className="mb-2 text-xs text-stone-500">Lo que hiciste y cómo fue (producto, parámetros, reacción de la piel). Las ve también el equipo médico. La historia clínica y la anamnesis solo las ve el personal sanitario: si algo te preocupa, avisa al médico.</p>
+            {!treatmentR.ok ? <BlockError what="Las notas de tratamiento" failures={failed(treatmentR)} /> : (
+              <div className="space-y-3">
+                {valueOr(treatmentR, []).length === 0 && <p className="text-sm text-stone-500">Todavía no hay notas de tratamiento.</p>}
+                {valueOr(treatmentR, []).map((n) => (
+                  <div key={n.id} className="rounded-lg border border-stone-200 p-3 text-sm">
+                    <div className="mb-1 flex justify-between text-xs text-stone-500">
+                      <span>{fDateTime(n.createdAt)} · {n.author.name}</span>
+                      {n.signedAt ? <span className="text-emerald-700">Bloqueada {fDateTime(n.signedAt)}</span> : <span className="text-amber-700">Sin bloquear</span>}
+                    </div>
+                    <p className="whitespace-pre-wrap">{n.body}</p>
+                    {!n.signedAt && n.authorId === user.id && (
+                      <form action={signTreatment} className="mt-2">
+                        <input type="hidden" name="id" value={id} /><input type="hidden" name="noteId" value={n.id} />
+                        <button className="btn-secondary text-xs">Bloquear (ya no se podrá cambiar)</button>
+                      </form>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <form action={addTreatmentNote} className="mt-4 space-y-2">
+              <input type="hidden" name="id" value={id} />
+              <textarea name="body" rows={3} className="input" placeholder="Nueva nota de tratamiento…" required maxLength={10000} />
+              <div className="flex gap-2">
+                <select name="appointmentId" className="input">
+                  <option value="">Sin cita</option>
+                  {todayAppts.map((a) => <option key={a.id} value={a.id}>Cita de hoy: {a.service.name}</option>)}
+                </select>
+                <button className="btn">Guardar nota</button>
+              </div>
+            </form>
+          </section>
+        )}
+
         {/* Notas médicas */}
         {record && (
           <section className="card">
@@ -395,7 +452,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
               {record.notes.map((n) => (
                 <div key={n.id} className="rounded-lg border border-stone-200 p-3 text-sm">
                   <div className="mb-1 flex justify-between text-xs text-stone-500">
-                    <span>{fDateTime(n.createdAt)} · {n.author.name}</span>
+                    <span>{fDateTime(n.createdAt)} · {n.author.name}{n.kind === "TREATMENT" && <span className="ml-1 rounded bg-stone-100 px-1" data-testid="note-kind-treatment">nota de tratamiento (esteticista)</span>}</span>
                     {n.signedAt ? <span className="text-emerald-700">Firmada {fDateTime(n.signedAt)}</span> : <span className="text-amber-700">Sin firmar</span>}
                   </div>
                   <p className="whitespace-pre-wrap">{n.body}</p>
@@ -548,6 +605,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             {!anamnesesR.ok ? <BlockError what="La anamnesis" failures={failed(anamnesesR)} /> : (
             <form action={saveAnamnesis} className="space-y-2">
               <input type="hidden" name="id" value={id} />
+              <input type="hidden" name="baseVersion" value={last?.version ?? 0} />
               {ANAMNESIS_QUESTIONS.map((q) => (
                 <div key={q.key}>
                   <label className="label">{q.label}</label>
@@ -580,13 +638,15 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
             <Field label="Población" name="town" v={p.town} />
             <Field label="País (CH, DE, FR…)" name="country" v={p.country} />
             {medical && (
-              <div className="md:col-span-2 space-y-2 rounded-lg border border-stone-200 p-3">
+              <div className="group md:col-span-2 space-y-2 rounded-lg border border-stone-200 p-3">
                 <label className="flex items-center gap-2 text-sm">
                   <input type="checkbox" name="basicInsurance" defaultChecked={p.basicInsurance} /> Se le facturan actos al seguro básico (TARDOC)
                 </label>
                 <p className="text-xs text-stone-500">Solo entonces se piden caja, nº de asegurado y AVS (la ley solo permite usar el AVS para facturar a la caja). Al desmarcarla se borran.</p>
-                {p.basicInsurance && (
-                  <div className="grid gap-2 md:grid-cols-3">
+                {/* Los campos aparecen en cuanto se marca la casilla (sin guardar antes). Si está desmarcada al guardar,
+                    el servidor los borra igualmente: lo que se escriba aquí nunca se guarda sin seguro básico. */}
+                {(
+                  <div className="hidden gap-2 group-has-[input[name=basicInsurance]:checked]:grid md:grid-cols-3" data-testid="insurance-fields">
                     <Field label="Caja de seguro" name="insurer" v={p.insurer} />
                     <Field label="Nº de asegurado" name="insuranceNumber" v={p.insuranceNumber} />
                     <Field label="Nº AVS" name="ahvNumber" v={p.ahvNumber} />
