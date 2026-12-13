@@ -503,3 +503,40 @@ test("idioma de la factura: se elige en el borrador y la factura y la QR salen e
   await expect(page.locator(".print-only")).toContainText(/Facture \d{4}-\d{5}/);
   await expect(page.getByTestId("qr-receipt")).toContainText("Récépissé");
 });
+
+test("abono de una factura cobrada: número propio, devolución y factura sin cambiar (ronda de 117 pruebas, 75)", async ({ page }) => {
+  await loginDemo(page, "direccion@lumen.demo");
+  await page.goto("/caja");
+  await pickPatient(page, "mia schmid", "Schmid, Mia");
+  await Promise.all([page.waitForURL(/\/caja\/c/), page.click("button:has-text('Crear borrador')")]);
+  await page.fill("input[name=description]", "Crema hidratante");
+  await page.fill("input[name=quantity]", "2");
+  await page.fill("input[name=price]", "50");
+  await page.selectOption("select[name=kind]", "PRODUCT");
+  await page.selectOption("select[name=vat]", "810");
+  await submit(page, "Añadir");
+  await submit(page, "Emitir factura");
+  await expect(page.locator("text=/Factura \\d{4}-\\d{5}/")).toBeVisible();
+  await page.fill("input[name=amount]", "108.10");
+  await submit(page, "Cobrado");
+  await expect(page.locator("text=Pagada").first()).toBeVisible();
+  // Devuelve una crema: abono de 1 unidad; sin decir cómo se devuelve, no se hace.
+  const form = page.getByTestId("credit-form");
+  await form.locator("input[name^=q_]").fill("1");
+  await form.locator("input[name=reason]").fill("Devuelve una crema sin abrir");
+  await form.locator("button:has-text('Emitir abono')").click();
+  expect(await submitResult(page, "Sí, emitir abono")).toMatch(/hay que devolver/);
+  await form.locator("input[name^=q_]").fill("1");
+  await form.locator("input[name=reason]").fill("Devuelve una crema sin abrir");
+  await form.locator("select[name=refundMethod]").selectOption("CASH");
+  await form.locator("button:has-text('Emitir abono')").click();
+  await submit(page, "Sí, emitir abono");
+  const notes = page.getByTestId("credit-notes");
+  await expect(notes).toContainText(/C-\d{4}-\d{5}/);
+  await expect(notes).toContainText("devuelto CHF 54.05");
+  // El documento del abono: referencia a la factura, en el idioma del cantón, sin el motivo en el papel.
+  await notes.locator("a").first().click();
+  await expect(page.getByTestId("credit-ref")).toContainText(/Rechnung \d{4}-\d{5}/);
+  await expect(page.getByTestId("credit-note")).toContainText("Gutschrift");
+  await expect(page.getByTestId("credit-note")).not.toContainText("sin abrir");
+});

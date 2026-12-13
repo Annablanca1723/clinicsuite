@@ -6,7 +6,7 @@ export const isoDay = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: TZ 
 
 export const STATUS_LABEL: Record<string, string> = {
   BOOKED: "Reservada", CONFIRMED: "Confirmada", ARRIVED: "En clínica", DONE: "Hecha", CANCELLED: "Anulada", NO_SHOW: "No vino",
-  DRAFT: "Borrador", ISSUED: "Pendiente", PAID: "Pagada",
+  DRAFT: "Borrador", ISSUED: "Pendiente", PAID: "Pagada", CREDITED: "Abonada",
 };
 export const METHOD_LABEL: Record<string, string> = { CASH: "Efectivo", CARD: "Tarjeta", TWINT: "TWINT", TRANSFER: "Transferencia" };
 export const UNIT_LABEL: Record<string, string> = { UNIT: "U", ML: "ml", PIECE: "ud." };
