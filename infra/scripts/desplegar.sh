@@ -63,6 +63,8 @@ desplegar_worker() {
     && sudo chmod 0700 /var/lib/clinicsuite/trabajo \
     && sudo ln -sfn /var/lib/clinicsuite/metricas-worker/clinicsuite_cola.prom /var/lib/prometheus/node-exporter/clinicsuite_cola.prom"
   copiar "$WORKER" "$WM/compose.yaml" /opt/clinicsuite/app/compose.yaml 0644
+  # El compose exige ENTORNO (fallos simulados: la app no arranca si están encendidos fuera de pruebas).
+  remoto "$WORKER" "grep -q '^ENTORNO=' /etc/clinicsuite/entorno.env || echo 'ENTORNO=$ENTORNO' | sudo tee -a /etc/clinicsuite/entorno.env >/dev/null"
   copiar "$WORKER" "$S" /etc/clinicsuite/secrets.env
   printf '%s\n' "$ALMACEN" | remoto "$WORKER" "sudo sh -c 'umask 077; cat > /etc/clinicsuite/almacen.env'"
   login_registro "$WORKER"

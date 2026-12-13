@@ -7,6 +7,7 @@ import { assertCan, isPhysician } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import { getDecrypted, isStorageUnavailable, newStorageKey, putEncrypted, removeBlob } from "@/lib/storage";
 import type { Ctx } from "@/lib/context";
+import { safeErrorSummary } from "@/lib/safe-error";
 import { assertPatient } from "@/modules/patients";
 import { assertAppointment } from "@/modules/scheduling";
 
@@ -70,7 +71,7 @@ export async function uploadPhoto(
     // sin registro en la base de datos no puede quedar un fichero huérfano; si el almacén tampoco
     // responde, el fichero (cifrado y sin nombre) queda huérfano y se avisa para limpiarlo.
     await removeBlob(storageKey).catch((err) =>
-      console.error(`[ALERTA] Fichero huérfano ${storageKey}: no se pudo borrar tras fallar el registro`, err instanceof Error ? err.message : err));
+      console.error(`[ALERTA] Fichero huérfano ${storageKey}: no se pudo borrar tras fallar el registro`, safeErrorSummary(err)));
     throw e;
   }
   await audit(ctx, "photo.upload", "ClinicalPhoto", photo.id, { patientId: input.patientId, kind: input.kind });
@@ -132,7 +133,7 @@ async function verifiedBytes(ctx: Ctx, p: { id: string; patientId: string; stora
     // Si el almacén no responde no es un problema de integridad: se dice tal cual y no se alarma.
     if (isStorageUnavailable(e)) throw e;
     await audit(ctx, "photo.integrity_failed", "ClinicalPhoto", p.id, { patientId: p.patientId });
-    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, e instanceof Error ? e.message : e);
+    console.error(`[ALERTA] Foto ${p.id}: falla la comprobación de integridad`, safeErrorSummary(e));
     throw new BusinessError("La foto no se puede mostrar: no supera la comprobación de integridad. Avisa a soporte.");
   }
 }
@@ -310,7 +311,7 @@ export async function retryBlobRemoval(clinicId: string) {
       await db.clinicalPhoto.update({ where: { id: p.id }, data: { blobRemovedAt: new Date() } });
       removed++;
     } catch (e) {
-      console.error(`[ALERTA] No se pudo borrar el fichero de la foto destruida ${p.id}`, e instanceof Error ? e.message : e);
+      console.error(`[ALERTA] No se pudo borrar el fichero de la foto destruida ${p.id}`, safeErrorSummary(e));
     }
   }
   return { removed, pending: pending.length - removed };

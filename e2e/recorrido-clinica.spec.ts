@@ -5,10 +5,15 @@ import { codeAt, currentStep } from "../src/lib/totp";
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
 const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"; // ver prisma/seed.ts
 
-/** Escribe un código de la app; si el del intervalo actual ya se usó (otra prueba), usa el siguiente. */
+/**
+ * Escribe un código de la app. Cada código vale una sola vez: si otra prueba ya gastó el del intervalo actual y
+ * el siguiente, espera al primer intervalo sin usar (como haría una persona: esperar al código nuevo).
+ */
 async function enterCode(page: Page, secret: string, button: string) {
-  for (const offset of [0, 1]) {
-    await page.fill("input[name=code]", codeAt(secret, currentStep() + offset));
+  const start = currentStep();
+  for (const step of [start, start + 1, start + 2]) {
+    while (currentStep() < step - 1) await page.waitForTimeout(1000); // se acepta ±1 intervalo
+    await page.fill("input[name=code]", codeAt(secret, step));
     // Se espera a una URL distinta de la actual (tras un primer intento fallido, la actual ya lleva «error»).
     const before = page.url();
     await Promise.all([page.waitForURL((u) => u.href !== before && (!u.pathname.startsWith("/login") || u.search.includes("error"))), page.click(`button:has-text('${button}')`)]);
@@ -436,6 +441,9 @@ test("en bloques: si falla una parte, el resto funciona; sin avisos clínicos no
   await fallos("anamnesis");
   await expect(page.locator("[data-testid=block-error][data-section=anamnesis]")).toBeVisible();
   await expect(page.locator("button:has-text('Guardar como nueva versión')")).toHaveCount(0);
+  // …y tampoco inyectar: la casilla «He revisado la anamnesis» no se puede marcar sin verla (revisión clínica A1).
+  await expect(page.locator("[data-testid=blocked-action]")).toContainText("Registrar una inyección");
+  await expect(page.locator("button:has-text('Registrar punto de inyección')")).toHaveCount(0);
 
   // Una pantalla entera que falla (Caja) se queda en su sección: el menú y la Agenda siguen.
   await fallos("pantalla:caja");

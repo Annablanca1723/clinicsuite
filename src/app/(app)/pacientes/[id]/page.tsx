@@ -18,6 +18,7 @@ import { Flash } from "@/components/flash";
 import { SignaturePad } from "@/components/signature-pad";
 import { BlockError, BlockedAction } from "@/components/block-error";
 import { failed, load, valueOr } from "@/lib/blocks";
+import { consentBlockers, injectionBlockers, photoUploadBlockers } from "./gates";
 
 const ANAMNESIS_QUESTIONS: { key: string; label: string }[] = [
   { key: "alergias", label: "Alergias (medicamentos, lidocaína, látex…)" },
@@ -170,10 +171,10 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
   const validConsents = valueOr(validConsentsR, []);
   const doctors = valueOr(doctorsR, []);
   const hold = valueOr(holdR, null);
-  // Seguridad clínica: estos formularios solo se ofrecen si TODO lo que necesitan se ha cargado.
-  const injectionBlocked = failed(recordR, warningsR, validConsentsR, lotsR, doctorsR);
-  const consentBlocked = failed(templatesR, doctorsR);
-  const photoUploadBlocked = failed(photoConsentR);
+  // Seguridad clínica: estos formularios solo se ofrecen si TODO lo que necesitan se ha cargado (./gates.ts).
+  const injectionBlocked = injectionBlockers({ record: recordR, warnings: warningsR, anamneses: anamnesesR, validConsents: validConsentsR, lots: lotsR, doctors: doctorsR });
+  const consentBlocked = consentBlockers({ templates: templatesR, doctors: doctorsR });
+  const photoUploadBlocked = photoUploadBlockers({ photoConsent: photoConsentR });
   const productName = new Map(lots.map((l) => [l.product.id, l.product.name]));
   // Consentimiento elegido para firmar: su texto completo se muestra antes de la firma.
   const toSign = templates.find((t) => t.id === sp.consentimiento) ?? null;

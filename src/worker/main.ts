@@ -8,7 +8,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import "@/modules/wiring";
 import { db } from "@/lib/db";
+import { assertFaultSwitchSafe } from "@/lib/fault-switch";
 import { Worker, queueStats } from "@/lib/jobs";
+import { safeErrorSummary } from "@/lib/safe-error";
 import { exportGaveUp, exportMaintenance, exportQueue, runExport } from "@/modules/privacy";
 
 const HEARTBEAT_FILE = process.env.WORKER_HEARTBEAT_FILE ?? "/tmp/clinicsuite-worker-latido";
@@ -76,7 +78,7 @@ export async function maintenance(log: (m: string) => void = console.log) {
       const r = await fn();
       log(`[mantenimiento] ${name}: ${JSON.stringify(r)}`);
     } catch (e) {
-      log(`[mantenimiento] ${name} falló: ${e instanceof Error ? e.message : e}`);
+      log(`[mantenimiento] ${name} falló: ${safeErrorSummary(e)}`);
     }
   }
   try {
@@ -86,6 +88,7 @@ export async function maintenance(log: (m: string) => void = console.log) {
 }
 
 async function main() {
+  assertFaultSwitchSafe(process.env); // interruptor de fallos encendido en un servidor → no arranco (PR 21, B2)
   const worker = buildWorker();
   let stopping = false;
   const stop = async (sig: string) => {
@@ -112,7 +115,7 @@ async function main() {
       await writeFile(HEARTBEAT_FILE, String(Date.now()));
       if (METRICS_DIR) await writeMetrics(METRICS_DIR);
     } catch (e) {
-      console.error("[worker] sin conexión con la base:", e instanceof Error ? e.message : e);
+      console.error(`[worker] sin conexión con la base: ${safeErrorSummary(e)}`);
     }
   };
   await beat();
@@ -124,7 +127,7 @@ async function main() {
 
 if (process.env.WORKER_NO_MAIN !== "1") {
   main().catch((e) => {
-    console.error("[worker] error fatal:", e);
+    console.error(`[worker] error fatal: ${safeErrorSummary(e)}`);
     process.exit(1);
   });
 }

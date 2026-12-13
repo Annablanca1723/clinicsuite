@@ -155,22 +155,50 @@ describe("arquitectura modular", () => {
 describe("entorno de pruebas", () => {
   it("cada sección del menú tiene su propia pantalla de error (un fallo no tumba las demás)", () => {
     const appDir = path.join(SRC, "app", "(app)");
+    // Toda carpeta de primer nivel con alguna pantalla dentro, a cualquier profundidad (revisión PR 21, M3).
+    const hasPage = (d: string) => readdirSync(d, { recursive: true }).some((f) => path.basename(String(f)) === "page.tsx");
     const missing = readdirSync(appDir)
       .filter((d) => statSync(path.join(appDir, d)).isDirectory())
-      .filter((d) => readdirSync(path.join(appDir, d)).includes("page.tsx"))
+      .filter((d) => hasPage(path.join(appDir, d)))
       .filter((d) => !readdirSync(path.join(appDir, d)).includes("error.tsx"));
     expect(missing).toEqual([]);
   });
 
-  it("los fallos simulados nunca se activan en un despliegue", () => {
-    const ROOT = path.join(SRC, "..");
-    const deploy = [
-      ...readdirSync(path.join(ROOT, "infra"), { recursive: true }).map((f) => path.join(ROOT, "infra", String(f))).filter((f) => statSync(f).isFile()),
-      path.join(ROOT, "Dockerfile"),
-      path.join(ROOT, ".github", "workflows", "infra.yml"),
-    ];
-    const bad = deploy.filter((f) => readFileSync(f, "utf8").includes("CLINICSUITE_PERMITIR_FALLOS"));
+  // Fallos simulados: imposibles en un servidor (revisión PR 21, B2). Además de esto, la app no arranca si el
+  // interruptor está encendido en un entorno que no sea «pruebas» (tests/bloques.test.ts).
+  const ROOT_DIR = path.join(SRC, "..");
+  const filesUnder = (dir: string) =>
+    readdirSync(dir, { recursive: true }).map((f) => path.join(dir, String(f))).filter((f) => statSync(f).isFile());
+  // Cualquier forma de nombrar el interruptor, también partida («CLINICSUITE_PERMITIR_${X}», «PERMITIR_FALLOS»).
+  const MENTIONS_SWITCH = /PERMITIR_FALLOS|CLINICSUITE_PERMITIR|PERMITIR_\$|FALLOS_PERMIT/i;
+  const ALLOWED_INFRA_LINE = /^\s*CLINICSUITE_PERMITIR_FALLOS: "0"\s*$/;
+  const APP_COMPOSES = ["infra/maquinas/web/compose.yaml", "infra/maquinas/worker/app/compose.yaml"];
+
+  it("en la infraestructura, el interruptor de fallos solo aparece forzado a «0»", () => {
+    const bad: string[] = [];
+    for (const f of [...filesUnder(path.join(ROOT_DIR, "infra")), path.join(ROOT_DIR, "Dockerfile")]) {
+      readFileSync(f, "utf8").split("\n").forEach((line, i) => {
+        if (MENTIONS_SWITCH.test(line) && !ALLOWED_INFRA_LINE.test(line)) bad.push(`${path.relative(ROOT_DIR, f)}:${i + 1}`);
+      });
+    }
     expect(bad).toEqual([]);
+  });
+
+  it("cada compose de la aplicación fuerza el interruptor a «0» y declara su entorno", () => {
+    for (const rel of APP_COMPOSES) {
+      const lines = readFileSync(path.join(ROOT_DIR, rel), "utf8").split("\n");
+      expect(lines.some((l) => ALLOWED_INFRA_LINE.test(l)), rel).toBe(true);
+      expect(lines.some((l) => /^\s*CLINICSUITE_ENTORNO: \$\{ENTORNO:\?/.test(l)), rel).toBe(true);
+    }
+  });
+
+  it("ningún workflow ni documento enciende el interruptor de fallos (solo playwright.config.ts, para e2e)", () => {
+    const files = [...filesUnder(path.join(ROOT_DIR, ".github")), ...filesUnder(path.join(ROOT_DIR, "docs"))];
+    const bad = files.filter((f) => /PERMITIR_FALLOS\s*[=:]\s*["']?1|CLINICSUITE_PERMITIR_\$/.test(readFileSync(f, "utf8")));
+    expect(bad.map((f) => path.relative(ROOT_DIR, f))).toEqual([]);
+    // En los workflows, ni siquiera nombrarlo: lo pone playwright.config.ts solo para el servidor de e2e.
+    const wf = filesUnder(path.join(ROOT_DIR, ".github")).filter((f) => MENTIONS_SWITCH.test(readFileSync(f, "utf8")));
+    expect(wf.map((f) => path.relative(ROOT_DIR, f))).toEqual([]);
   });
 
   it("las pruebas usan la base de datos de pruebas, nunca la de desarrollo", async () => {

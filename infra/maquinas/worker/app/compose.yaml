@@ -13,6 +13,10 @@ services:
     environment:
       NODE_ENV: production
       TZ: Europe/Zurich
+      # Fallos simulados APAGADOS a la fuerza (`environment` gana a env_file) y entorno declarado: si alguien
+      # los enciende, la aplicación no arranca (src/lib/fault-switch.ts; revisión PR 21, B2).
+      CLINICSUITE_PERMITIR_FALLOS: "0"
+      CLINICSUITE_ENTORNO: ${ENTORNO:?falta ENTORNO en /etc/clinicsuite/entorno.env}
       STORAGE_BACKEND: s3
       WORKER_HEARTBEAT_FILE: /tmp/clinicsuite-worker-latido
       # Las exportaciones se preparan en disco (no en /tmp en memoria: contaría para el límite de 1 GB),

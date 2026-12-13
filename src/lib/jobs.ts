@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import os from "node:os";
 import type { Prisma } from "@prisma/client";
 import { db } from "./db";
+import { safeErrorSummary } from "./safe-error";
 
 type Tx = Prisma.TransactionClient;
 
@@ -134,7 +135,8 @@ export async function claim(q: QueueSpec<unknown>, workerId: string): Promise<Cl
 }
 
 /** Mensaje corto para guardar: sin pila ni datos (los mensajes propios ya no llevan datos personales). */
-const shortError = (e: unknown) => (e instanceof Error ? `${e.name}: ${e.message}` : String(e)).slice(0, 300);
+// Va al log y a Job.lastError: sin datos (un error de Prisma dentro de un manejador citaría sus argumentos).
+const shortError = (e: unknown) => safeErrorSummary(e, (x) => x instanceof PermanentJobError || (x.name === "TimeoutError" && /^Tiempo máximo agotado \(\d+ s\)$/.test(x.message))).slice(0, 300);
 
 /** Termina bien. Solo si el trabajo sigue siendo nuestro (si venció y lo cogió otro, no se pisa). */
 export async function complete(jobId: string, workerId: string) {
