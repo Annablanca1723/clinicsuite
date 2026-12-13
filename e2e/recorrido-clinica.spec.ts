@@ -594,14 +594,14 @@ test("registro de accesos legible, con filtro por fecha y persona (ronda de 117 
   await page.click("a:has-text('Meier')");
   await page.goto("/auditoria");
   await expect(page.locator("input[type=date][name=desde]")).toBeVisible();
-  const row = page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).first();
-  await expect(row).toContainText("Meier, Laura");
+  // Otras pruebas abren otras fichas a la vez: se busca la fila de Laura Meier, legible y con su nombre.
+  await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).filter({ hasText: "Meier, Laura" }).first()).toBeVisible();
   await expect(page.locator("main")).not.toContainText("patient.view");
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
   await page.fill("input[name=desde]", today);
   await page.fill("input[name=hasta]", today);
   await page.click("button:has-text('Filtrar')");
   await expect(page).toHaveURL(/desde=\d{4}-\d{2}-\d{2}/);
-  await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).first()).toBeVisible();
+  await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).filter({ hasText: "Meier, Laura" }).first()).toBeVisible();
 });
 
