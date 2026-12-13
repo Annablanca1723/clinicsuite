@@ -20,5 +20,6 @@ export {
   insuranceForInvoice,
   billingAddress,
   patientsWithActivitySince,
+  patientNames,
   type PatientInput,
 } from "./service";

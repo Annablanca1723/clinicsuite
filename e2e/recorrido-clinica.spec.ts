@@ -238,6 +238,15 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   // La anulada sigue en la lista, marcada; la buena, válida.
   await expect(page.locator("tr", { hasText: "glabela" }).getByTestId("recall-status")).toContainText("Anulada: corregida (zona equivocada)");
   await expect(page.locator("tr", { hasText: "entrecejo" }).getByTestId("recall-status")).toHaveText("Válida");
+  // La lista se descarga en CSV para avisar a las pacientes (ronda de 117 pruebas, 87).
+  const csvRes = await page.request.get(await page.getByTestId("recall-csv").getAttribute("href") as string);
+  expect(csvRes.headers()["content-type"]).toContain("text/csv");
+  const csvText = await csvRes.text();
+  expect(csvText).toContain(apellido);
+  expect(csvText).toContain("Anulada: corregida (zona equivocada)");
+  // Sin zona ni dosis (minimización): la cabecera es la fijada y la zona no aparece.
+  expect(csvText.split("\r\n")[0]).toBe("\uFEFFFecha de la inyección;Estado;Apellidos;Nombre;Teléfono;Email;Profesional");
+  expect(csvText).not.toContain("entrecejo");
   await expect(page.locator("td", { hasText: "Distribuidor X" }).first()).toBeVisible();
   // Un lote de la demo con inyección sembrada (C4521A) también se abre.
   await page.goto("/stock");
@@ -578,3 +587,25 @@ test("abono de una factura cobrada: número propio, devolución y factura sin ca
   await expect(page.getByTestId("credit-note")).toContainText("Gutschrift");
   await expect(page.getByTestId("credit-note")).not.toContainText("sin abrir");
 });
+
+test("registro de accesos legible, con filtro por fecha y persona (ronda de 117 pruebas, 107 y 115)", async ({ page }) => {
+  await loginDemo(page, "direccion@lumen.demo");
+  await page.goto("/pacientes");
+  // Abre la ficha (y espera a que se abra: es lo que queda en el registro).
+  await Promise.all([page.waitForURL(/\/pacientes\/c/), page.click("a:has-text('Meier')")]);
+  await expect(page.locator("h1")).toContainText("Meier");
+  await page.goto("/auditoria");
+  await expect(page.locator("input[type=date][name=desde]")).toBeVisible();
+  await expect(page.locator("main")).not.toContainText("patient.view");
+  // Otras pruebas usan la app a la vez: se filtra por hoy, por la persona y por fichas.
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" });
+  await page.fill("input[name=desde]", today);
+  await page.fill("input[name=hasta]", today);
+  await page.selectOption("select[name=usuario]", { label: "Dra. Elena Brunner" });
+  await page.selectOption("select[name=accion]", { label: "Fichas de pacientes" });
+  await page.click("button:has-text('Filtrar')");
+  await expect(page).toHaveURL(/desde=\d{4}-\d{2}-\d{2}/);
+  await expect(page.getByTestId("audit-row").first()).toContainText("Dra. Elena Brunner");
+  await expect(page.getByTestId("audit-row").filter({ hasText: "abrió la ficha" }).filter({ hasText: "Meier, Laura" }).first()).toBeVisible();
+});
+

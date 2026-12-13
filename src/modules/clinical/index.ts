@@ -44,6 +44,7 @@ export {
   voidInjection,
   moveInjectionToPatient,
   recentInjectionVoids,
+  injectionStatusLabel,
 } from "./corrections";
 export type { CorrectionReason, VoidReason } from "./corrections";
 export type { RetractReason, RetractedAccessReason } from "./photos";
