@@ -1,6 +1,7 @@
 # shellcheck shell=bash
 # Funciones compartidas por los scripts de operación. Se carga con: source "$(dirname "$0")/comun.sh"
-set -euo pipefail
+# -E: la trampa ERR (vuelta atrás de desplegar.sh) también salta si falla algo dentro de una función.
+set -Eeuo pipefail
 
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ENTORNO="${1:?Indica el entorno: produccion o staging}"
