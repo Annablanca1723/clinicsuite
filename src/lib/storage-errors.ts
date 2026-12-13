@@ -33,4 +33,8 @@ export interface BlobStoreLike {
   put(key: string, encrypted: Buffer): Promise<void>;
   get(key: string): Promise<Buffer>;
   remove(key: string): Promise<void>;
+  /** Sube un fichero grande desde disco sin cargarlo en memoria (ya cifrado). */
+  putFile(key: string, filePath: string): Promise<void>;
+  /** Lee un fichero grande como flujo (cifrado). */
+  getStream(key: string): Promise<import("node:stream").Readable>;
 }

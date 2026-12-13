@@ -149,23 +149,37 @@ const canSeeRetracted = (ctx: Ctx) => isPhysician(ctx);
  * las que son de OTRA paciente, que nunca se entregan.
  */
 export async function exportPhotoFiles(ctx: Ctx, patientId: string) {
+  const list = await exportPhotoList(ctx, patientId);
+  const out = [];
+  for (const p of list) {
+    const { load, fileName, ...meta } = p;
+    void fileName;
+    out.push({ ...meta, image: toDataUrl(await load(), "image/jpeg") });
+  }
+  return out;
+}
+
+/**
+ * Lo mismo, pero sin cargar ninguna imagen: cada foto trae `load()` para leerla (y comprobar su huella)
+ * justo cuando se va a escribir. Lo usa la exportación en ZIP del worker: memoria constante, tenga
+ * la paciente 5 fotos o 5000.
+ */
+export async function exportPhotoList(ctx: Ctx, patientId: string) {
   if (!canSeeRetracted(ctx)) throw new BusinessError("Solo un médico puede exportar los datos de salud de una paciente");
   await assertPatient(ctx, patientId);
   const rows = await db.clinicalPhoto.findMany({
     where: { patientId, destroyedAt: null, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] },
     orderBy: { takenAt: "asc" },
+    select: { id: true, patientId: true, kind: true, takenAt: true, zone: true, deletedAt: true, sha256: true, storageKey: true, mime: true },
   });
-  const out = [];
-  for (const r of rows) {
-    out.push({
-      id: r.id, kind: r.kind, takenAt: r.takenAt, zone: decryptOpt(r.zone), retractedAt: r.deletedAt, sha256: r.sha256,
-      image: toDataUrl(await verifiedBytes(ctx, r), r.mime),
-    });
-  }
   const retracted = rows.filter((r) => r.deletedAt).map((r) => r.id);
   if (retracted.length) await audit(ctx, "photo.view_retracted", "Patient", patientId, { reason: "PATIENT_REQUEST", photos: retracted });
-  await audit(ctx, "photo.export", "Patient", patientId, { count: out.length });
-  return out;
+  await audit(ctx, "photo.export", "Patient", patientId, { count: rows.length });
+  return rows.map((r, i) => ({
+    id: r.id, kind: r.kind, takenAt: r.takenAt, zone: decryptOpt(r.zone), retractedAt: r.deletedAt, sha256: r.sha256,
+    fileName: `${String(i + 1).padStart(4, "0")}-${r.takenAt.toISOString().slice(0, 10)}-${r.kind.toLowerCase()}.jpg`,
+    load: () => verifiedBytes(ctx, r),
+  }));
 }
 
 /** Motivos posibles (lista cerrada: el registro de accesos no guarda texto libre). */

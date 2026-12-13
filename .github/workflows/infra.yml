@@ -63,6 +63,14 @@ jobs:
       - uses: docker/build-push-action@v6
         with:
           context: .
+          target: worker
+          push: ${{ github.event_name == 'push' }}
+          secrets: |
+            next_actions_key=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
+          tags: ghcr.io/annablanca1723/clinicsuite-worker:${{ github.sha }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
           target: migraciones
           push: ${{ github.event_name == 'push' }}
           tags: ghcr.io/annablanca1723/clinicsuite-migraciones:${{ github.sha }}
@@ -75,3 +83,14 @@ jobs:
           for i in $(seq 1 30); do curl -fs "http://127.0.0.1:3000/api/health?check=live" && break; sleep 1; done
           curl -fs "http://127.0.0.1:3000/api/health?check=live"
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:3000/api/health)" = 503
+      # Worker: sin root, arranca y, sin base de datos, NO se cae (reintenta) y no se declara sano.
+      - if: github.event_name == 'pull_request'
+        run: |
+          docker build -q --target worker -t prueba-worker .
+          test "$(docker run --rm --entrypoint id prueba-worker -u)" != "0"
+          docker run -d --name prueba-worker -e DATABASE_URL=postgresql://x:x@127.0.0.1:1/x -e CLINICAL_DATA_KEY=BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc= -e STORAGE_BACKEND=disco -e STORAGE_DIR=/tmp/f --read-only --tmpfs /tmp prueba-worker
+          sleep 12
+          docker logs prueba-worker
+          test "$(docker inspect -f '{{.State.Running}}' prueba-worker)" = true
+          docker logs prueba-worker 2>&1 | grep -q "arrancado"
+          docker exec prueba-worker node -e "require('@prisma/client'); require('sharp'); console.log('dependencias ok')"

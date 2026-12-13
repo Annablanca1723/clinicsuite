@@ -365,3 +365,42 @@ test("móvil y tablet: menú plegable y nada se sale de la pantalla (2ª ronda S
   await expect(menu).toBeVisible();
   await expect(page.getByTestId("menu-button")).toBeHidden();
 });
+
+test("exportación nLPD: se prepara en segundo plano (worker) y se descarga el ZIP", async ({ page }) => {
+  test.setTimeout(120_000);
+  await loginDemo(page, "medico@lumen.demo");
+  await page.goto("/pacientes");
+  await page.fill("input[name=firstName]", "Lea");
+  await page.fill("input[name=lastName]", `Exporta${Date.now()}`);
+  await Promise.all([page.waitForURL(/\/pacientes\/c/), page.click("button:has-text('Crear ficha')")]);
+  await page.click("a:has-text('Exportar datos')");
+  await expect(page).toHaveURL(/\/exportaciones/);
+  await page.click("[data-testid=export-prepare]");
+  await expect(page.getByTestId("export-status").first()).toHaveText(/En cola|Preparándose/);
+
+  // Sin worker la petición espera (la pantalla sigue funcionando). Arrancamos el worker como en producción.
+  const { spawn } = await import("node:child_process");
+  // Directamente con node (no con npx): así al pararlo no queda un proceso huérfano.
+  const worker = spawn(process.execPath, ["--import", "tsx", "src/worker/main.ts"], { env: { ...process.env, WORKER_POLL_MS: "300" }, stdio: "inherit" });
+  try {
+    await expect(async () => {
+      await page.reload();
+      await expect(page.getByTestId("export-status").first()).toHaveText("Lista");
+    }).toPass({ timeout: 60_000, intervals: [1000, 2000] });
+    const href = (await page.getByTestId("export-download").first().getAttribute("href"))!;
+    const res = await page.request.get(href);
+    expect(res.status()).toBe(200);
+    expect(res.headers()["content-type"]).toBe("application/zip");
+    const body = await res.body();
+    expect(body.subarray(0, 2).toString()).toBe("PK");
+    expect(body.includes(Buffer.from("datos.json"))).toBe(true);
+    // Sin sesión no se descarga.
+    const anon = await page.context().browser()!.newContext();
+    const anonRes = await anon.request.get(new URL(href, page.url()).toString(), { maxRedirects: 0 });
+    expect(anonRes.status()).not.toBe(200);
+    await anon.close();
+  } finally {
+    worker.kill("SIGTERM");
+    await new Promise((r) => worker.once("exit", r));
+  }
+});

@@ -158,3 +158,14 @@ export async function assertActiveDoctor(ctx: Ctx, userId: string | null | undef
   const ok = userId ? await db.user.count({ where: { id: userId, clinicId: ctx.clinicId, active: true, ...PHYSICIAN } }) : 0;
   if (!ok) throw new BusinessError(`Falta ${what}`);
 }
+
+/**
+ * Contexto de la persona que pidió un trabajo en segundo plano, leído EN EL MOMENTO de ejecutarlo:
+ * si mientras tanto se la desactivó o se le cambió el rol, el trabajo se hace con lo que tenga ahora
+ * (o no se hace). Null si ya no está activa o no es de esa clínica.
+ */
+export async function ctxForBackgroundUser(userId: string, clinicId: string): Promise<Ctx | null> {
+  const u = await db.user.findFirst({ where: { id: userId, clinicId, active: true }, include: { clinic: { select: { edition: true } } } });
+  if (!u) return null;
+  return { userId: u.id, clinicId: u.clinicId, role: u.role, edition: u.clinic.edition, physician: !!u.gln, ip: null };
+}

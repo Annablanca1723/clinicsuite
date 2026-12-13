@@ -1,0 +1,35 @@
+# Worker de la aplicación (cola de trabajos: exportaciones; más adelante fotos, TARDOC, mensajes).
+# Lo arranca infra/scripts/desplegar.sh en la máquina worker, ANTES de los servidores web:
+#   docker compose --env-file /etc/clinicsuite/entorno.env --env-file /etc/clinicsuite/version.env up -d
+# Secretos: los mismos /etc/clinicsuite/secrets.env y almacen.env que la web (los pone el despliegue).
+# En bloques: su propio límite de memoria; si muere, Docker lo reinicia y lo que estaba a medias vuelve
+# a la cola al vencer su plazo. La web no depende de él para responder.
+name: clinicsuite-app
+
+services:
+  worker:
+    image: ${IMAGEN}-worker:${VERSION}
+    env_file: [/etc/clinicsuite/secrets.env, /etc/clinicsuite/almacen.env]
+    environment:
+      NODE_ENV: production
+      TZ: Europe/Zurich
+      STORAGE_BACKEND: s3
+      WORKER_HEARTBEAT_FILE: /tmp/clinicsuite-worker-latido
+      # Las exportaciones se preparan en disco (no en /tmp en memoria: contaría para el límite de 1 GB),
+      # ya cifradas, y se borran al subirlas. Al arrancar se limpian restos de más de 1 h.
+      TMPDIR: /trabajo
+      # Métricas para Prometheus (textfile collector de node_exporter): latido y colas.
+      WORKER_METRICS_DIR: /metricas
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    volumes:
+      - /var/lib/clinicsuite/trabajo:/trabajo
+      - /var/lib/clinicsuite/metricas-worker:/metricas
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 1.5
+    # Parada ordenada: termina lo que tiene en marcha (máx. 25 s); lo demás espera en la cola.
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options: { max-size: "20m", max-file: "5" }

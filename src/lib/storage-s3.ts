@@ -3,7 +3,10 @@
 // Cada llamada tiene tiempo máximo, para que una caída del almacén no deje colgado el servidor web.
 import { DeleteObjectCommand, GetObjectCommand, PutObjectCommand, S3Client, S3ServiceException } from "@aws-sdk/client-s3";
 import { NodeHttpHandler } from "@smithy/node-http-handler";
+import { createReadStream } from "node:fs";
+import { stat } from "node:fs/promises";
 import { Agent } from "node:https";
+import type { Readable } from "node:stream";
 import { Agent as HttpAgent } from "node:http";
 import { assertStorageKey, BlobNotFoundError, StorageUnavailableError, type BlobStoreLike } from "./storage-errors";
 
@@ -85,6 +88,34 @@ export class S3Store implements BlobStoreLike {
       const out = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }), { abortSignal: AbortSignal.timeout(this.deadlineMs) });
       if (!out.Body) throw new BlobNotFoundError(key);
       return Buffer.from(await out.Body.transformToByteArray());
+    } catch (e) {
+      if (e instanceof BlobNotFoundError) throw e;
+      if (isNotFound(e)) throw new BlobNotFoundError(key);
+      throw unavailable(e);
+    }
+  }
+
+  /** Fichero grande desde disco, en flujo. Tope total amplio (30 min); el tiempo sin actividad sigue en 15 s. */
+  async putFile(key: string, filePath: string) {
+    assertStorageKey(key);
+    const { size } = await stat(filePath);
+    try {
+      await this.client.send(new PutObjectCommand({
+        Bucket: this.bucket, Key: key, Body: createReadStream(filePath),
+        ContentType: "application/octet-stream", ContentLength: size,
+      }), { abortSignal: AbortSignal.timeout(30 * 60_000) });
+    } catch (e) {
+      throw unavailable(e);
+    }
+  }
+
+  /** Flujo de lectura. Sin tope total (la descarga puede ser lenta), pero sí por inactividad. */
+  async getStream(key: string): Promise<Readable> {
+    assertStorageKey(key);
+    try {
+      const out = await this.client.send(new GetObjectCommand({ Bucket: this.bucket, Key: key }));
+      if (!out.Body) throw new BlobNotFoundError(key);
+      return out.Body as Readable;
     } catch (e) {
       if (e instanceof BlobNotFoundError) throw e;
       if (isNotFound(e)) throw new BlobNotFoundError(key);
