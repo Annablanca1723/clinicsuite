@@ -56,17 +56,21 @@ export async function getClinicBilling(ctx: Ctx) {
   assertCan(ctx, "settings.edit");
   return db.clinic.findUniqueOrThrow({
     where: { id: ctx.clinicId },
-    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatRegistered: true, vatNumber: true, paymentTermDays: true, canton: true },
+    select: { name: true, street: true, houseNumber: true, postalCode: true, town: true, country: true, iban: true, vatRegistered: true, vatNumber: true, paymentTermDays: true, canton: true, version: true },
   });
 }
 
-export async function updateClinicBilling(ctx: Ctx, input: z.input<typeof clinicBillingInput>) {
+export const STALE_SETTINGS = "Otra persona ha cambiado estos ajustes mientras los editabas. Ahora ves sus cambios: revisa y vuelve a guardar los tuyos";
+
+export async function updateClinicBilling(ctx: Ctx, input: z.input<typeof clinicBillingInput>, expectedVersion?: number) {
   assertCan(ctx, "settings.edit");
   const r = clinicBillingInput.safeParse(input);
   if (!r.success) throw new BusinessError(r.error.issues.map((i) => i.message).join(". "));
   const d = r.data;
   if (!isValidPostalCode(d.postalCode, d.country)) throw new BusinessError("El código postal no es válido");
-  await db.clinic.update({ where: { id: ctx.clinicId }, data: d });
+  // Bloqueo optimista: solo si nadie los cambió desde que se abrieron (la versión la sube un trigger).
+  const { count } = await db.clinic.updateMany({ where: { id: ctx.clinicId, ...(expectedVersion !== undefined && { version: expectedVersion }) }, data: d });
+  if (count === 0) throw new BusinessError(STALE_SETTINGS);
   // Sin el IBAN en el registro (solo que cambió).
   await audit(ctx, "clinic.billing_update", "Clinic", ctx.clinicId, { vatRegistered: d.vatRegistered, vatNumber: !!d.vatNumber, paymentTermDays: d.paymentTermDays });
 }

@@ -106,14 +106,27 @@ export async function createPatient(ctx: Ctx, input: PatientInput) {
   return p;
 }
 
-export async function updatePatient(ctx: Ctx, id: string, input: PatientInput) {
+export const STALE_PATIENT = "Otra persona ha cambiado esta ficha mientras la editabas. Ahora ves sus cambios: revisa y vuelve a guardar los tuyos";
+
+/**
+ * Guardar la ficha. `expectedVersion` es la versión que se leyó al abrir el formulario (bloqueo optimista):
+ * si otra persona guardó antes, no se pisa nada y se avisa. Sin ella (procesos internos), guarda sin comprobar.
+ */
+export async function updatePatient(ctx: Ctx, id: string, input: PatientInput, expectedVersion?: number) {
   assertCan(ctx, "patient.edit");
   const existing = await db.patient.findFirst({ where: { id, clinicId: ctx.clinicId } });
   if (!existing) throw new NotFoundError("Paciente");
+  if (expectedVersion !== undefined && !Number.isInteger(expectedVersion)) throw new BusinessError(STALE_PATIENT);
   const data = toData(ctx, input);
   // Quien no ve alertas médicas no puede borrarlas sin querer al guardar el formulario.
   if (!can(ctx, "clinical.edit")) data.alerts = existing.alerts;
-  const p = await db.patient.update({ where: { id }, data });
+  // La versión se comprueba en la misma orden de escritura (la sube el trigger bump_version).
+  const { count } = await db.patient.updateMany({
+    where: { id, clinicId: ctx.clinicId, version: expectedVersion ?? existing.version },
+    data,
+  });
+  if (count === 0) throw new BusinessError(STALE_PATIENT);
+  const p = await db.patient.findUniqueOrThrow({ where: { id } });
   await audit(ctx, "patient.update", "Patient", id, { fields: Object.keys(input) });
   if (existing.basicInsurance && !data.basicInsurance) await audit(ctx, "patient.insurance_cleared", "Patient", id);
   return p;
@@ -124,12 +137,17 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput) {
 export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>) {
   assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);
-  const last = await db.anamnesis.findFirst({ where: { patientId }, orderBy: { version: "desc" } });
-  const a = await db.anamnesis.create({
-    data: { patientId, version: (last?.version ?? 0) + 1, data: encrypt(JSON.stringify(answers)), createdById: ctx.userId },
+  return db.$transaction(async (tx) => {
+    // Se bloquea la ficha mientras se numera: dos anamnesis a la vez quedan como versiones seguidas,
+    // nunca chocan («leer el máximo + 1» sin bloqueo daba «Error inesperado»).
+    await tx.$queryRaw`SELECT "id" FROM "Patient" WHERE "id" = ${patientId} FOR UPDATE`;
+    const last = await tx.anamnesis.findFirst({ where: { patientId }, orderBy: { version: "desc" } });
+    const a = await tx.anamnesis.create({
+      data: { patientId, version: (last?.version ?? 0) + 1, data: encrypt(JSON.stringify(answers)), createdById: ctx.userId },
+    });
+    await audit(ctx, "anamnesis.create", "Anamnesis", a.id, { patientId, version: a.version }, tx);
+    return a;
   });
-  await audit(ctx, "anamnesis.create", "Anamnesis", a.id, { patientId, version: a.version });
-  return a;
 }
 
 export async function listAnamneses(ctx: Ctx, patientId: string) {

@@ -43,7 +43,7 @@ async function saveData(form: FormData) {
       insurer: optStr(form, "insurer"), insuranceNumber: optStr(form, "insuranceNumber"), ahvNumber: optStr(form, "ahvNumber"),
       alerts: optStr(form, "alerts"),
       marketingConsent: form.get("marketingConsent") === "on"
-    }),
+    }, Number(str(form, "version"))),
   );
 }
 
@@ -407,6 +407,7 @@ export default async function PatientPage({ params, searchParams }: { params: Pr
           <h2 className="h2">{medical ? "Datos personales y seguro" : "Datos personales"}</h2>
           <form action={saveData} className="grid gap-2 md:grid-cols-2">
             <input type="hidden" name="id" value={id} />
+            <input type="hidden" name="version" value={p.version} />
             <Field label="Nombre" name="firstName" v={p.firstName} />
             <Field label="Apellidos" name="lastName" v={p.lastName} />
             <Field label="Nacimiento" name="birthDate" type="date" v={p.birthDate ? isoDay(p.birthDate) : ""} />
