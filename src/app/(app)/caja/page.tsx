@@ -4,7 +4,7 @@ import Link from "next/link";
 import type { BillingType } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
 import { createInvoice, dailyCash, listInvoices } from "@/modules/billing";
-import { listPatients } from "@/modules/patients";
+import { PatientPicker } from "@/components/patient-picker";
 import { can } from "@/lib/rbac";
 import { runOnce, str } from "@/lib/actions";
 import { chf } from "@/lib/money";
@@ -23,7 +23,7 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
   const { ctx } = await requireCtx("billing.view");
   await pageFault("caja");
   const sp = await searchParams;
-  const [invoices, cash, patients] = await Promise.all([listInvoices(ctx, sp.estado || undefined), dailyCash(ctx, new Date()), listPatients(ctx)]);
+  const [invoices, cash] = await Promise.all([listInvoices(ctx, sp.estado || undefined), dailyCash(ctx, new Date()), ]);
   return (
     <div className="space-y-6">
       <Flash sp={sp} />
@@ -63,10 +63,7 @@ export default async function Caja({ searchParams }: { searchParams: Promise<Rec
           {can(ctx, "billing.edit") && (
             <form action={create} className="card space-y-2">
               <h2 className="h2">Factura o venta suelta</h2>
-              <select name="patientId" className="input" required>
-                <option value="">{EDITION_INFO[ctx.edition].client}…</option>
-                {patients.map((p) => <option key={p.id} value={p.id}>{p.lastName}, {p.firstName}</option>)}
-              </select>
+              <PatientPicker label={EDITION_INFO[ctx.edition].client} />
               <select name="billingType" className="input">
                 <option value="PRIVATE">Privada</option>
                 {ctx.edition === "MEDICAL" && <option value="TARDOC">TARDOC (seguro básico)</option>}
