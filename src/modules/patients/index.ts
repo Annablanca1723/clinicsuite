@@ -3,6 +3,9 @@
 export {
   patientInput,
   listPatients,
+  searchPatients,
+  PATIENT_PAGE_SIZE,
+  type PatientSearchResult,
   getPatient,
   createPatient,
   updatePatient,

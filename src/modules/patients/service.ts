@@ -1,4 +1,4 @@
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { db } from "@/lib/db";
 import { audit } from "@/lib/audit";
@@ -37,29 +37,74 @@ function checkAddress(d: { street?: string | null; postalCode?: string | null; t
   if (!isValidPostalCode(d.postalCode, d.country)) throw new BusinessError("El código postal no es válido");
 }
 
-export async function listPatients(ctx: Ctx, q = "") {
+/** Como mucho tantas fichas por página: con miles de fichas, se pagina y se dice cuántas hay (nunca se corta en silencio). */
+export const PATIENT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
+
+/** Escapa los comodines de LIKE: «%» y «_» se buscan como texto (ronda de pruebas, 23). */
+const likeEscape = (t: string) => t.replace(/[\\%_]/g, (c) => `\\${c}`);
+
+/** «+41 79 123 45 67», «079/123.45.67»… → búsqueda por teléfono (solo cifras). */
+function phoneDigits(q: string): string | null {
+  if (!/^[\d\s+()./-]+$/.test(q)) return null;
+  const d = q.replace(/\D/g, "");
+  if (d.length < 3) return null;
+  // «079 123…» (nacional) y «+41 79 123…» (internacional) son el mismo número: se busca sin el prefijo
+  // (también con pocas cifras: «079 001» encuentra «+41 79 001 01 01»; revisión PR 22, B1).
+  const t = q.trim();
+  if (/^(?:\+|00)41/.test(t)) return d.replace(/^(?:0041|41)/, "") || null;
+  if (t.startsWith("0") && d.length >= 3) return d.slice(1);
+  return d;
+}
+
+export interface PatientSearchResult {
+  rows: { id: string; firstName: string; lastName: string; birthDate: Date | null; phone: string | null; email: string | null }[];
+  /** Cuántas fichas cumplen la búsqueda (todas, no solo las de esta página). */
+  total: number;
+  page: number;
+  pageSize: number;
+}
+
+/**
+ * Busca fichas de la clínica. Sin acentos ni diéresis («Muller» → «Müller»), por nombre completo en cualquier
+ * orden («Laura Meier», «Meier Laura»), por teléfono (solo cifras) o por email; «%» y «_» son texto. Paginada,
+ * con el total: la pantalla dice «hay N» en vez de cortar en silencio (ronda de pruebas 108/109).
+ */
+export async function searchPatients(ctx: Ctx, q = "", opts: { page?: number; pageSize?: number } = {}): Promise<PatientSearchResult> {
   assertCan(ctx, "patient.view");
-  const term = q.trim();
-  const rows = await db.patient.findMany({
-    where: {
-      clinicId: ctx.clinicId,
-      ...(term && {
-        OR: [
-          { lastName: { contains: term, mode: "insensitive" } },
-          { firstName: { contains: term, mode: "insensitive" } },
-          { phone: { contains: term } },
-          { email: { contains: term, mode: "insensitive" } },
-        ],
-      }),
-    },
-    orderBy: [{ lastName: "asc" }, { firstName: "asc" }],
-    take: 100,
-    select: { id: true, firstName: true, lastName: true, birthDate: true, phone: true, email: true },
-  });
+  const term = q.trim().slice(0, 100);
+  const pageSize = Math.min(Math.max(1, Math.floor(opts.pageSize ?? PATIENT_PAGE_SIZE)), MAX_PAGE_SIZE);
+  const page = Math.max(1, Math.floor(Number.isFinite(opts.page) ? opts.page! : 1));
+  const P = Prisma;
+
+  const conds: Prisma.Sql[] = [P.sql`"clinicId" = ${ctx.clinicId}`];
+  const digits = term ? phoneDigits(term) : null;
+  if (digits) {
+    conds.push(P.sql`cs_digits("phone") LIKE ${`%${digits}%`}`);
+  } else if (term) {
+    // Cada palabra tiene que aparecer (en nombre, apellidos o email), en cualquier orden.
+    for (const word of term.split(/\s+/).filter(Boolean).slice(0, 5)) {
+      conds.push(P.sql`cs_patient_search_text("firstName", "lastName", "email") LIKE ('%' || lower(cs_unaccent(${likeEscape(word)})) || '%')`);
+    }
+  }
+  const where = P.join(conds, " AND ");
+  const [rows, [{ count }]] = await Promise.all([
+    db.$queryRaw<PatientSearchResult["rows"]>`
+      SELECT "id", "firstName", "lastName", "birthDate", "phone", "email" FROM "Patient"
+      WHERE ${where}
+      ORDER BY lower("lastName"), lower("firstName"), "id"
+      LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+    db.$queryRaw<{ count: bigint }[]>`SELECT count(*)::bigint AS count FROM "Patient" WHERE ${where}`,
+  ]);
   // Registro de lecturas: el término buscado puede ser un nombre, así que solo se guarda si hubo búsqueda.
-  // Qué pacientes aparecieron (ids internos, como mucho 100); nunca el término buscado.
-  await audit(ctx, "patient.list", "Patient", null, { search: !!term, count: rows.length, patientIds: rows.map((r) => r.id) });
-  return rows;
+  // Qué pacientes aparecieron (ids internos, como mucho una página); nunca el término buscado.
+  await audit(ctx, "patient.list", "Patient", null, { search: !!term, count: rows.length, total: Number(count), page, patientIds: rows.map((r) => r.id) });
+  return { rows, total: Number(count), page, pageSize };
+}
+
+/** Primera página de la búsqueda (para quien solo necesita las filas). */
+export async function listPatients(ctx: Ctx, q = "") {
+  return (await searchPatients(ctx, q)).rows;
 }
 
 export async function getPatient(ctx: Ctx, id: string) {
@@ -160,6 +205,7 @@ export async function listAnamneses(ctx: Ctx, patientId: string) {
 
 /** Comprueba que el paciente existe y es de esta clínica. Lo usan los demás módulos. */
 export async function assertPatient(ctx: Ctx, patientId: string) {
+  if (!patientId) throw new BusinessError("Elige una ficha de la lista (escribe parte del nombre y pulsa en ella)");
   const p = await db.patient.findFirst({ where: { id: patientId, clinicId: ctx.clinicId } });
   if (!p) throw new NotFoundError("Paciente");
   return p;

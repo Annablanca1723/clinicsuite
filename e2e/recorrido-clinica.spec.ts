@@ -5,6 +5,14 @@ import { codeAt, currentStep } from "../src/lib/totp";
 const PASSWORD = process.env.DEMO_PASSWORD ?? "Lumen-demo-2026!";
 const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"; // ver prisma/seed.ts
 
+/** Elige una ficha en el buscador de los formularios (escribe y pulsa en el resultado). */
+async function pickPatient(page: Page, search: string, label: string) {
+  const input = page.getByTestId("patient-picker");
+  await input.fill(search);
+  await page.getByRole("option", { name: label }).first().click();
+  await expect(input).toHaveValue(new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+}
+
 /**
  * Escribe un código de la app. Cada código vale una sola vez: si otra prueba ya gastó el del intervalo actual y
  * el siguiente, espera al primer intervalo sin usar (como haría una persona: esperar al código nuevo).
@@ -234,7 +242,7 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   let booked = false;
   for (let h = 6; h <= 22 && !booked; h++) {
     await page.goto("/agenda");
-    await page.selectOption("select[name=patientId]", { label: `${apellido}, Eva` });
+    await pickPatient(page, `Eva ${apellido}`, `${apellido}, Eva`);
     await page.selectOption("select[name=serviceId]", { label: "HydraFacial (60 min)" });
     await page.selectOption("select[name=practitionerId]", { label: "Nina Rossi" });
     await page.fill("input[name=time]", `${String(h).padStart(2, "0")}:00`);
@@ -307,7 +315,7 @@ test("edición estética: sin nada médico en pantalla", async ({ page }) => {
   await page.goto("/ajustes/facturacion");
   await expect(page.getByTestId("vat-registration").locator("input[value=no]")).toBeChecked();
   await page.goto("/caja");
-  await page.selectOption("select[name=patientId]", { label: "Steiner, Julia" });
+  await pickPatient(page, "julia steiner", "Steiner, Julia");
   await Promise.all([page.waitForURL(/\/caja\/c/), page.click("button:has-text('Crear borrador')")]);
   await expect(page.getByTestId("no-vat")).toBeVisible();
   await page.fill("input[name=description]", "Corte y peinado");
@@ -330,7 +338,7 @@ test("doble clic no duplica, y lo que no existe dice «No encontrado» en españ
 
   // Doble clic en «Crear borrador»: una sola factura en borrador para esa paciente.
   await page.goto("/caja");
-  await page.selectOption("select[name=patientId]", { label: `${apellido}, Carla` });
+  await pickPatient(page, apellido, `${apellido}, Carla`);
   await Promise.all([page.waitForURL(/\/caja\/c/), page.dblclick("button:has-text('Crear borrador')")]);
   await page.goto("/caja?estado=DRAFT");
   await expect(page.locator(`tr:has-text('${apellido}')`)).toHaveCount(1);

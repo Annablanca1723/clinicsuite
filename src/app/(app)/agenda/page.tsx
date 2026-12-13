@@ -6,7 +6,7 @@ import { requireCtx } from "@/lib/session";
 import { EDITION_INFO } from "@/lib/edition";
 import { completeAppointment, createAppointment, listAppointments, listResources, setAppointmentStatus } from "@/modules/scheduling";
 import { invoiceForAppointment } from "@/modules/billing";
-import { listPatients } from "@/modules/patients";
+import { PatientPicker } from "@/components/patient-picker";
 import { can } from "@/lib/rbac";
 import { runOnce, str, optStr } from "@/lib/actions";
 import { fDate, fTime, isoDay, STATUS_LABEL } from "@/lib/format";
@@ -54,10 +54,9 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
   const to = new Date(from); to.setDate(to.getDate() + 1);
   const prev = new Date(from); prev.setDate(prev.getDate() - 1);
 
-  const [appts, { practitioners, services, rooms }, patients] = await Promise.all([
+  const [appts, { practitioners, services, rooms }] = await Promise.all([
     listAppointments(ctx, from, to),
     listResources(ctx),
-    listPatients(ctx),
   ]);
   const edit = can(ctx, "agenda.edit");
   const billing = can(ctx, "billing.view");
@@ -123,11 +122,8 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
           <h2 className="h2 md:col-span-6">Nueva cita</h2>
           <input type="hidden" name="day" value={day} />
           <div className="md:col-span-2">
-            <label className="label">{EDITION_INFO[ctx.edition].client}</label>
-            <select name="patientId" className="input" required>
-              <option value="">Elige…</option>
-              {patients.map((p) => <option key={p.id} value={p.id}>{p.lastName}, {p.firstName}</option>)}
-            </select>
+            {/* Buscador, no desplegable: con miles de fichas, el desplegable solo tenía las 100 primeras. */}
+            <PatientPicker label={EDITION_INFO[ctx.edition].client} />
           </div>
           <div className="md:col-span-2">
             <label className="label">Servicio</label>
