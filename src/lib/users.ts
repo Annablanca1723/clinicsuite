@@ -1,5 +1,6 @@
 // Gestión de usuarios de la clínica (solo dirección) y de la propia cuenta.
 import bcrypt from "bcryptjs";
+import { DOCTOR_NEEDS_GLN, GLN_INVALID, isValidGln } from "./gs1";
 import { z } from "zod";
 import { db } from "./db";
 import { audit } from "./audit";
@@ -24,7 +25,7 @@ export const newUserInput = z.object({
   name: z.string().trim().min(2),
   email: z.string().trim().toLowerCase().email(),
   role: roleSchema,
-  gln: z.string().trim().regex(/^\d{13}$/, "El GLN tiene 13 dígitos").optional().nullable().or(z.literal("").transform(() => null)),
+  gln: z.string().trim().regex(/^\d{13}$/, "El GLN tiene 13 dígitos").refine(isValidGln, GLN_INVALID).optional().nullable().or(z.literal("").transform(() => null)),
   initialPassword: z.string(),
 });
 
@@ -37,6 +38,8 @@ export async function createUser(ctx: Ctx, input: z.input<typeof newUserInput>) 
   assertCan(ctx, "settings.edit");
   const d = newUserInput.parse(input);
   if (!EDITION_ROLES[ctx.edition].includes(d.role)) throw new BusinessError("Ese rol no existe en esta edición");
+  // Ronda de 117 pruebas, 12: un «médico» sin GLN no es identificable como profesional sanitario.
+  if (d.role === "DOCTOR" && !d.gln) throw new BusinessError(DOCTOR_NEEDS_GLN);
   // El email es el identificador de acceso en toda la plataforma: mensaje neutro, sin decir de qué clínica es.
   if (await db.user.findUnique({ where: { email: d.email } })) throw new BusinessError("Ese email no se puede usar. Usa otro.");
   const passwordHash = await hashPassword(d.initialPassword, [d.email, d.name]);
@@ -80,6 +83,7 @@ export async function setUserRole(ctx: Ctx, userId: string, role: string) {
   if (!parsed.success || !EDITION_ROLES[ctx.edition].includes(parsed.data)) throw new BusinessError("Rol no válido");
   if (userId === ctx.userId) throw new BusinessError("No puedes cambiar tu propio rol");
   const u = await clinicUser(ctx, userId);
+  if (parsed.data === "DOCTOR" && !u.gln) throw new BusinessError(DOCTOR_NEEDS_GLN);
   if (u.role === "OWNER" && parsed.data !== "OWNER") {
     const owners = await db.user.count({ where: { clinicId: ctx.clinicId, role: "OWNER", active: true } });
     if (owners <= 1) throw new BusinessError("Tiene que quedar al menos una persona de dirección activa");

@@ -21,15 +21,15 @@ async function draft(c: C, providerId: string | null, vatRateBp = 0, description
 describe("IVA 0 % solo si trata un profesional sanitario", () => {
   it("la regla: médico (también dirección con GLN) y enfermería sí; esteticista, recepción y dirección sin GLN no", () => {
     const k = "c1";
-    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000000", clinicId: k }, k)).toBe(true);
-    expect(isHealthProfessional({ role: "OWNER", gln: "7601000000000", clinicId: k }, k)).toBe(true);
+    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000002", clinicId: k }, k)).toBe(true);
+    expect(isHealthProfessional({ role: "OWNER", gln: "7601000000002", clinicId: k }, k)).toBe(true);
     expect(isHealthProfessional({ role: "NURSE", gln: null, clinicId: k }, k)).toBe(true);
     expect(isHealthProfessional({ role: "THERAPIST", gln: null, clinicId: k }, k)).toBe(false);
     expect(isHealthProfessional({ role: "RECEPTION", gln: null, clinicId: k }, k)).toBe(false);
     expect(isHealthProfessional({ role: "OWNER", gln: null, clinicId: k }, k)).toBe(false);
     expect(isHealthProfessional(null, k)).toBe(false);
     // R1: el médico de OTRA clínica no justifica el 0 % aquí.
-    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000000", clinicId: "otra" }, k)).toBe(false);
+    expect(isHealthProfessional({ role: "DOCTOR", gln: "7601000000002", clinicId: "otra" }, k)).toBe(false);
   });
 
   it("el caso de la prueba 77: esteticista + línea sin IVA → NO se emite, con un mensaje que dice qué hacer", async () => {

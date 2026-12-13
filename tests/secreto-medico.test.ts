@@ -43,7 +43,7 @@ describe("secreto médico: dirección sin título sanitario no ve datos de salud
 
   it("médico-director (dirección con GLN): ve la historia, inyecta sin supervisor y puede informar o supervisar", async () => {
     const c = await makeClinic();
-    await db.user.update({ where: { id: c.users.OWNER.id }, data: { gln: "7601000000017" } });
+    await db.user.update({ where: { id: c.users.OWNER.id }, data: { gln: "7601000000019" } });
     const md: Ctx = { ...c.ctx.OWNER, physician: true };
     await expect(getClinicalRecord(md, c.patient.id)).resolves.toBeTruthy();
     expect((await listActiveDoctors(md)).map((d) => d.id).sort()).toEqual([c.users.DOCTOR.id, c.users.OWNER.id].sort());
@@ -65,7 +65,7 @@ describe("secreto médico: dirección sin título sanitario no ve datos de salud
     const t = await db.consentTemplate.create({ data: { clinicId: c.clinic.id, productIds: [c.product.id], title: "T", body: "B" } });
     await expect(db.consent.create({ data: { patientId: c.patient.id, templateId: t.id, textSnapshot: "x", textSha256: "x", signedByName: "X", signatureData: "v1:f", witnessUserId: c.users.RECEPTION.id, informedById: c.users.OWNER.id } })).rejects.toThrow(/médico que ha informado/);
     // Con GLN sí.
-    await db.user.update({ where: { id: c.users.OWNER.id }, data: { gln: "7601000000017" } });
+    await db.user.update({ where: { id: c.users.OWNER.id }, data: { gln: "7601000000019" } });
     await expect(db.injectionRecord.create({ data: { ...base, practitionerId: c.users.OWNER.id } })).resolves.toBeTruthy();
   });
 
