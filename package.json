@@ -10,12 +10,12 @@
     "typecheck": "tsc --noEmit",
     "test": "TZ=Europe/Zurich vitest run",
     "db:migrate": "prisma migrate deploy",
-    "db:seed": "tsx prisma/seed.ts",
+    "db:seed": "TZ=Europe/Zurich tsx prisma/seed.ts",
     "test:e2e": "playwright test",
-    "alta:direccion": "tsx scripts/alta-direccion.ts",
-    "verificar:gln": "tsx scripts/verificar-gln.ts",
-    "conservacion": "tsx scripts/conservacion.ts",
-    "worker": "tsx src/worker/main.ts",
+    "alta:direccion": "TZ=Europe/Zurich tsx scripts/alta-direccion.ts",
+    "verificar:gln": "TZ=Europe/Zurich tsx scripts/verificar-gln.ts",
+    "conservacion": "TZ=Europe/Zurich tsx scripts/conservacion.ts",
+    "worker": "TZ=Europe/Zurich tsx src/worker/main.ts",
     "build:worker": "esbuild src/worker/main.ts --bundle --platform=node --target=node22 --format=esm --packages=external --outfile=dist/worker.mjs"
   },
   "dependencies": {

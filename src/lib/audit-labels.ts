@@ -2,7 +2,7 @@
 // Una acción nueva sin texto aquí se muestra con su código: tests/registro-accesos.test.ts lo vigila.
 
 export const AUDIT_GROUPS: Record<string, string> = {
-  patient: "Fichas de pacientes", anamnesis: "Anamnesis", clinical: "Historia clínica", note: "Notas clínicas",
+  patient: "Fichas de pacientes", anamnesis: "Anamnesis", clinical: "Historia clínica", note: "Notas clínicas", treatment_note: "Notas de tratamiento",
   consent: "Consentimientos", injection: "Inyecciones", photo: "Fotos clínicas", hold: "Bloqueo legal",
   appointment: "Citas", agenda: "Agenda", invoice: "Facturas", product: "Productos", stock: "Stock", lot: "Lotes",
   user: "Usuarios", auth: "Inicios de sesión", audit: "Registro de accesos", clinic: "Ajustes de la clínica",

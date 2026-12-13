@@ -4,7 +4,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { listAudit, AUDIT_PAGE_SIZE } from "@/lib/audit";
-import { AUDIT_LABEL } from "@/lib/audit-labels";
+import { AUDIT_GROUPS, AUDIT_LABEL } from "@/lib/audit-labels";
 import { csvCell, toCsv, RECALL_CSV_HEADER } from "@/lib/csv";
 import { zurichDayStart } from "@/lib/format";
 import { recordInjection } from "@/modules/clinical";
@@ -26,6 +26,11 @@ describe("registro de accesos", () => {
     for (const m of src.matchAll(/"([a-z_]+\.[a-z_]+)" : "([a-z_]+\.[a-z_]+)"/g)) { used.add(m[1]); used.add(m[2]); }
     expect(used.size).toBeGreaterThan(40);
     expect([...used].filter((a) => !AUDIT_LABEL[a])).toEqual([]);
+  });
+
+  it("cada tipo de acción se puede elegir en el filtro «Acción» (ronda 2, escenario 237)", () => {
+    const prefixes = new Set(Object.keys(AUDIT_LABEL).map((a) => a.split(".")[0]));
+    expect([...prefixes].filter((p) => !AUDIT_GROUPS[p])).toEqual([]);
   });
 
   it("filtra por día (hora de Zúrich), persona y tipo; pagina hacia atrás sin saltarse filas", async () => {

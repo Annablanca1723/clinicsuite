@@ -256,3 +256,15 @@ describe("revisión de la PR 36", () => {
     await expect(db.clinicalNote.create({ data: { patientId: c.patient.id, authorId: other.users.THERAPIST.id, body: "x", kind: "TREATMENT" } })).rejects.toThrow(/clínica de la paciente/);
   });
 });
+
+describe("hora suiza en todos los procesos (ronda 2, escenarios 104 y 105)", () => {
+  it("todo script que ejecuta código de la app fija TZ=Europe/Zurich", async () => {
+    // Sin TZ, la demo se sembraba con el día y las horas UTC: entre las 00:00 y la 01:00 de Zúrich las citas de
+    // «hoy» salían en el día anterior (y el worker o la conservación calcularían días en UTC).
+    const { readFileSync } = await import("node:fs");
+    const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts as Record<string, string>;
+    const runs = Object.entries(scripts).filter(([, cmd]) => /\b(tsx |next (dev|start)|vitest)/.test(cmd));
+    expect(runs.length).toBeGreaterThan(5);
+    expect(runs.filter(([, cmd]) => !/TZ=Europe\/Zurich /.test(cmd)).map(([k]) => k)).toEqual([]);
+  });
+});
