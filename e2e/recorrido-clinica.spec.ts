@@ -9,7 +9,9 @@ const DEMO_TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP"; // ver prisma/seed.
 async function enterCode(page: Page, secret: string, button: string) {
   for (const offset of [0, 1]) {
     await page.fill("input[name=code]", codeAt(secret, currentStep() + offset));
-    await Promise.all([page.waitForURL((u) => !u.pathname.startsWith("/login") || u.search.includes("error")), page.click(`button:has-text('${button}')`)]);
+    // Se espera a una URL distinta de la actual (tras un primer intento fallido, la actual ya lleva «error»).
+    const before = page.url();
+    await Promise.all([page.waitForURL((u) => u.href !== before && (!u.pathname.startsWith("/login") || u.search.includes("error"))), page.click(`button:has-text('${button}')`)]);
     if (!page.url().includes("/login")) return;
   }
   throw new Error("No se aceptó el código del doble factor");
@@ -309,4 +311,31 @@ test("edición estética: sin nada médico en pantalla", async ({ page }) => {
   await submit(page, "Emitir factura");
   await expect(page.locator("text=/Factura \\d{4}-\\d{5}/")).toBeVisible();
   await expect(page.locator("main")).not.toContainText(MEDICAL_WORDS);
+});
+
+test("doble clic no duplica, y lo que no existe dice «No encontrado» en español (2ª ronda N2, N3)", async ({ page }) => {
+  await loginDemo(page, "direccion@lumen.demo"); // otra persona: el código de recepción ya se usó en este intervalo
+  const apellido = `Doble${Date.now()}`;
+  await page.goto("/pacientes");
+  await page.fill("input[name=firstName]", "Carla");
+  await page.fill("input[name=lastName]", apellido);
+  await Promise.all([page.waitForURL(/\/pacientes\/c/), page.dblclick("button:has-text('Crear ficha')")]);
+  await page.goto(`/pacientes?q=${apellido}`);
+  await expect(page.locator(`a:has-text('${apellido}')`)).toHaveCount(1);
+
+  // Doble clic en «Crear borrador»: una sola factura en borrador para esa paciente.
+  await page.goto("/caja");
+  await page.selectOption("select[name=patientId]", { label: `${apellido}, Carla` });
+  await Promise.all([page.waitForURL(/\/caja\/c/), page.dblclick("button:has-text('Crear borrador')")]);
+  await page.goto("/caja?estado=DRAFT");
+  await expect(page.locator(`tr:has-text('${apellido}')`)).toHaveCount(1);
+
+  for (const url of ["/pacientes/noexiste", "/caja/noexiste", "/stock/lote/noexiste"]) {
+    await page.goto(url);
+    await expect(page.getByTestId("not-found"), url).toContainText("No encontrado");
+    await expect(page.locator("body"), url).not.toContainText(/Application error|server-side exception/);
+  }
+  const r = await page.goto("/esto-no-existe");
+  expect(r?.status()).toBe(404);
+  await expect(page.getByTestId("not-found")).toContainText("Página no encontrada");
 });

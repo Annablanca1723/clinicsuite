@@ -21,7 +21,7 @@ const ALLOWED_DEPS: Record<string, string[]> = {
 
 /** Cada tabla tiene un único dueño. Solo su dueño la consulta o modifica directamente. */
 const OWNED_MODELS: Record<string, string[]> = {
-  platform: ["clinic", "user", "session", "auditLog", "recoveryCode", "authThrottle"], // src/lib
+  platform: ["clinic", "user", "session", "auditLog", "recoveryCode", "authThrottle", "formSubmission"], // src/lib
   patients: ["patient", "anamnesis"],
   scheduling: ["appointment", "service", "room"],
   clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord", "clinicalPhoto", "clinicalHold"],

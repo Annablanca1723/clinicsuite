@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { requireCtx } from "@/lib/session";
 import { clearNotice, readNotice, setNotice } from "@/lib/auth";
 import { createUser, listUsers, resetUserMfa, resetUserPassword, setUserActive, setUserRole } from "@/lib/users";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { EDITION_ROLES, ROLE_LABEL } from "@/lib/rbac";
 import { fDate } from "@/lib/format";
 import { Flash } from "@/components/flash";
@@ -13,7 +13,7 @@ const BACK = "/ajustes/usuarios";
 async function create(form: FormData) {
   "use server";
   const { ctx, sessionId } = await requireCtx("settings.edit");
-  await run(BACK, async () => {
+  await runOnce(form, ctx, BACK, async () => {
     const r = await createUser(ctx, {
       name: str(form, "name"), email: str(form, "email"), role: str(form, "role") as Role,
       gln: optStr(form, "gln"), initialPassword: str(form, "initialPassword"),
@@ -30,17 +30,17 @@ async function hideNotice() {
 async function toggle(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("settings.edit");
-  await run(BACK, () => setUserActive(ctx, str(form, "id"), str(form, "active") === "1"));
+  await runOnce(form, ctx, BACK, () => setUserActive(ctx, str(form, "id"), str(form, "active") === "1"));
 }
 async function role(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("settings.edit");
-  await run(BACK, () => setUserRole(ctx, str(form, "id"), str(form, "role")));
+  await runOnce(form, ctx, BACK, () => setUserRole(ctx, str(form, "id"), str(form, "role")));
 }
 async function mfa(form: FormData) {
   "use server";
   const { ctx, sessionId } = await requireCtx("settings.edit");
-  await run(BACK, async () => {
+  await runOnce(form, ctx, BACK, async () => {
     const r = await resetUserMfa(ctx, str(form, "id"), str(form, "password"));
     await setNotice(sessionId, `activacion|${str(form, "name")}|${r.activationCode}`);
   });
@@ -48,7 +48,7 @@ async function mfa(form: FormData) {
 async function password(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("settings.edit");
-  await run(BACK, () => resetUserPassword(ctx, str(form, "id"), str(form, "password")));
+  await runOnce(form, ctx, BACK, () => resetUserPassword(ctx, str(form, "id"), str(form, "password")));
 }
 
 export default async function Users({ searchParams }: { searchParams: Promise<Record<string, string>> }) {

@@ -567,3 +567,14 @@ model ClinicalHold {
 
   @@index([patientId])
 }
+
+/// Envíos de formulario ya procesados (clave «_once» de un solo uso): un envío repetido no vuelve a
+/// crear nada y lleva al mismo resultado. Se guardan 24 h. Sin datos de pacientes.
+model FormSubmission {
+  key       String   @id
+  userId    String
+  resultUrl String?
+  createdAt DateTime @default(now())
+
+  @@index([createdAt])
+}

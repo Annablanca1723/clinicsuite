@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
+import { orNotFound } from "@/lib/pages";
 import { lotRecall } from "@/modules/inventory";
 import { fDate, fDateTime, UNIT_LABEL } from "@/lib/format";
 
@@ -8,7 +9,7 @@ const MOVE_LABEL: Record<string, string> = { RECEIPT: "Entrada", INJECTION: "Iny
 export default async function LotPage({ params }: { params: Promise<{ id: string }> }) {
   const { ctx } = await requireCtx("clinical.view");
   const { id } = await params;
-  const lot = await lotRecall(ctx, id);
+  const lot = await orNotFound(lotRecall(ctx, id));
   const u = UNIT_LABEL[lot.product.unit];
   const patients = new Map(lot.injections.map((i) => [i.patient.id, i.patient]));
   return (

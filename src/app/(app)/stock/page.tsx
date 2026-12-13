@@ -3,14 +3,14 @@ import type { ProductUnit } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
 import { adjustLot, createProduct, listStock, receiveLot } from "@/modules/inventory";
 import { can } from "@/lib/rbac";
-import { run, str, optStr } from "@/lib/actions";
+import { runOnce, str, optStr } from "@/lib/actions";
 import { fDate, UNIT_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
 async function newProduct(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("stock.edit");
-  await run("/stock", () =>
+  await runOnce(form, ctx, "/stock", () =>
     createProduct(ctx, {
       name: str(form, "name"), brand: optStr(form, "brand"), unit: str(form, "unit") as ProductUnit,
       isInjectable: form.get("isInjectable") === "on", minStock: Number(str(form, "minStock") || 0),
@@ -21,7 +21,7 @@ async function newProduct(form: FormData) {
 async function receive(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("stock.edit");
-  await run("/stock", () =>
+  await runOnce(form, ctx, "/stock", () =>
     receiveLot(ctx, {
       productId: str(form, "productId"), lotNumber: str(form, "lotNumber"), expiresAt: new Date(str(form, "expiresAt")),
       quantity: Number(str(form, "quantity").replace(",", ".")), supplier: optStr(form, "supplier"),
@@ -32,7 +32,7 @@ async function receive(form: FormData) {
 async function adjust(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("stock.edit");
-  await run("/stock", () => adjustLot(ctx, str(form, "lotId"), Number(str(form, "delta").replace(",", ".")), str(form, "reason")));
+  await runOnce(form, ctx, "/stock", () => adjustLot(ctx, str(form, "lotId"), Number(str(form, "delta").replace(",", ".")), str(form, "reason")));
 }
 
 export default async function Stock({ searchParams }: { searchParams: Promise<Record<string, string>> }) {

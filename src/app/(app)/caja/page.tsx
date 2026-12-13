@@ -5,7 +5,7 @@ import { requireCtx } from "@/lib/session";
 import { createInvoice, dailyCash, listInvoices } from "@/modules/billing";
 import { listPatients } from "@/modules/patients";
 import { can } from "@/lib/rbac";
-import { run, str } from "@/lib/actions";
+import { runOnce, str } from "@/lib/actions";
 import { chf } from "@/lib/money";
 import { fDate, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
@@ -13,7 +13,7 @@ import { Flash } from "@/components/flash";
 async function create(form: FormData) {
   "use server";
   const { ctx } = await requireCtx("billing.edit");
-  await run("/caja", () => createInvoice(ctx, str(form, "patientId"), str(form, "billingType") as BillingType), (inv) => `/caja/${inv.id}`);
+  await runOnce(form, ctx, "/caja", () => createInvoice(ctx, str(form, "patientId"), str(form, "billingType") as BillingType), (inv) => `/caja/${inv.id}`);
 }
 
 const FILTERS = [["", "Todas"], ["DRAFT", "Borradores"], ["ISSUED", "Pendientes de cobro"], ["PAID", "Pagadas"], ["CANCELLED", "Anuladas"]];

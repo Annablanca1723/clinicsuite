@@ -2,10 +2,14 @@ import "server-only";
 import { redirect } from "next/navigation";
 import { isRedirectError } from "next/dist/client/components/redirect-error";
 import { ForbiddenError } from "./rbac";
+import { Prisma } from "@prisma/client";
 import { BusinessError, NotFoundError } from "./errors";
+import { db } from "./db";
 
-/** Ejecuta una acción; si falla por una regla de negocio, vuelve a la página con el mensaje. */
-export async function run<T>(back: string, fn: () => Promise<T>, done?: string | ((result: T) => string)) {
+type Done<T> = string | ((result: T) => string);
+
+/** Ejecuta la acción y devuelve adónde ir: la página con «Guardado» o con el mensaje del error. */
+async function outcome<T>(back: string, fn: () => Promise<T>, done?: Done<T>): Promise<{ ok: boolean; url: string }> {
   let result: T;
   try {
     result = await fn();
@@ -14,9 +18,50 @@ export async function run<T>(back: string, fn: () => Promise<T>, done?: string |
     const known = e instanceof BusinessError || e instanceof NotFoundError || e instanceof ForbiddenError;
     const msg = known ? (e as Error).message : e instanceof Error && e.name === "ZodError" ? "Revisa los datos del formulario" : "Error inesperado";
     if (!known) console.error(e);
-    redirect(withParam(withParam(back, "error", msg), "t", String(Date.now())));
+    return { ok: false, url: withParam(withParam(back, "error", msg), "t", String(Date.now())) };
   }
-  redirect(typeof done === "function" ? done(result) : (done ?? withParam(withParam(back, "ok", "1"), "t", String(Date.now()))));
+  return { ok: true, url: typeof done === "function" ? done(result) : (done ?? withParam(withParam(back, "ok", "1"), "t", String(Date.now()))) };
+}
+
+/** Ejecuta una acción; si falla por una regla de negocio, vuelve a la página con el mensaje. */
+export async function run<T>(back: string, fn: () => Promise<T>, done?: Done<T>) {
+  redirect((await outcome(back, fn, done)).url);
+}
+
+const ONCE_TTL_MS = 24 * 3600_000;
+
+/**
+ * Como run(), pero cada envío de formulario se procesa UNA vez (2ª ronda de pruebas N2: doble clic).
+ * El navegador manda una clave «_once» (components/form-guard.tsx); si la misma clave llega otra vez,
+ * no se vuelve a ejecutar nada y se lleva a la misma página de resultado. Sin clave (sin JavaScript),
+ * se comporta como run().
+ */
+export async function runOnce<T>(form: FormData, ctx: { userId: string }, back: string, fn: () => Promise<T>, done?: Done<T>) {
+  const token = str(form, "_once");
+  if (!/^[A-Za-z0-9-]{16,64}$/.test(token)) return run(back, fn, done);
+  const key = `${ctx.userId}:${token}`;
+  try {
+    await db.formSubmission.create({ data: { key, userId: ctx.userId } });
+  } catch (e) {
+    if (!(e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002")) throw e;
+    // Repetido: se espera (poco) al resultado del primero y se va allí.
+    for (let i = 0; i < 20; i++) {
+      const prev = await db.formSubmission.findUnique({ where: { key } });
+      if (prev?.resultUrl) redirect(prev.resultUrl);
+      if (!prev) break;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    redirect(withParam(back, "t", String(Date.now())));
+  }
+  const res = await outcome(back, fn, done);
+  if (res.ok) {
+    await db.formSubmission.update({ where: { key }, data: { resultUrl: res.url } });
+    await db.formSubmission.deleteMany({ where: { createdAt: { lt: new Date(Date.now() - ONCE_TTL_MS) } } });
+  } else {
+    // Falló: se puede volver a intentar con la misma clave (p. ej. tras corregir el dato).
+    await db.formSubmission.delete({ where: { key } }).catch(() => undefined);
+  }
+  redirect(res.url);
 }
 
 export function withParam(url: string, key: string, value: string) {
