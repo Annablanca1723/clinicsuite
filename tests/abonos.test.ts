@@ -300,3 +300,24 @@ describe("2ª revisión fiscal PR 31: IVA por tipo, fecha y quién (M1, M2, M3, 
     await expect(db.creditNote.create({ data: { clinicId: c.clinic.id, invoiceId: inv.id, reason: "enc", userId: "no-existe", number: "C-2099-00042", subtotalRappen: 10000, vatRappen: 810, totalRappen: 10810, lines: { create: crema } } })).rejects.toThrow();
   });
 });
+
+describe("3ª revisión fiscal PR 31: N1", () => {
+  it("el abono que cierra la factura tiene que abonar todas las líneas (no vale la línea al 0 % con el total completo)", async () => {
+    const c = await makeClinic();
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await db.invoice.update({ where: { id: inv.id }, data: { providerId: c.users.DOCTOR.id, serviceDate: new Date() } });
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Consulta", quantity: 1, unitPriceRappen: 10000, vatRateBp: 0 });
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Crema", quantity: 1, unitPriceRappen: 10000, vatRateBp: 810, kind: "PRODUCT" });
+    await issueInvoice(c.ctx.RECEPTION, inv.id);
+    const full = await getInvoice(c.ctx.RECEPTION, inv.id);
+    expect(full.totalRappen).toBe(20810);
+    const consulta = { invoiceLineId: lineOf(full, "Consulta").id, description: "Consulta", quantity: 1, unitPriceRappen: 10000, vatRateBp: 0, lineTotalRappen: 10000 };
+    await expect(db.creditNote.create({ data: { clinicId: c.clinic.id, invoiceId: inv.id, reason: "enc", userId: c.users.OWNER.id, number: "C-2099-00051", subtotalRappen: 10000, vatRappen: 810, totalRappen: 20810, lines: { create: consulta } } })).rejects.toThrow(/todas las líneas que quedan|IVA del abono|base \+ IVA/);
+    // Los dos casos legítimos: abonar la consulta sola (sin IVA) y después el resto.
+    const a = await creditInvoice(c.ctx.OWNER, inv.id, { lines: [{ invoiceLineId: consulta.invoiceLineId, quantity: 1 }], reason: "a" });
+    expect(a).toMatchObject({ subtotalRappen: 10000, vatRappen: 0, totalRappen: 10000 });
+    const b = await creditInvoice(c.ctx.OWNER, inv.id, { lines: "ALL", reason: "b" });
+    expect(b).toMatchObject({ subtotalRappen: 10000, vatRappen: 810, totalRappen: 10810 });
+    expect((await getInvoice(c.ctx.RECEPTION, inv.id)).status).toBe("CREDITED");
+  });
+});

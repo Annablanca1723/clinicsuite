@@ -8,7 +8,7 @@ import { Flash } from "@/components/flash";
 import { PrintButton } from "@/components/print-button";
 import type { Creditor, Debtor } from "../../printed-invoice";
 
-type Lang = "de" | "fr" | "it";
+type Lang = "de" | "fr" | "it" | "en";
 const T: Record<Lang, Record<string, string>> = {
   de: {
     title: "Rechnungskorrektur / Gutschrift", date: "Datum", ref: "Korrektur zu Rechnung", of: "vom", treatment: "Leistungsdatum", vat: "MWST-Nr.", item: "Leistung", qty: "Menge",
@@ -25,6 +25,12 @@ const T: Record<Lang, Record<string, string>> = {
     price: "Prezzo", vatRate: "IVA", amount: "Importo", subtotal: "Subtotale", total: "Totale nota di credito CHF", exempt: "escluso dall'imposta",
     refund: "Rimborsato", CASH: "in contanti", CARD: "carta", TWINT: "TWINT", TRANSFER: "bonifico",
   },
+  // Inglés (facturas en inglés, PR 32). Actos médicos: «excluded from VAT» (art. 21 LIVA), no «exempt» (art. 23).
+  en: {
+    title: "Invoice correction / Credit note", date: "Date", ref: "Correction of invoice", of: "of", treatment: "Date of service", vat: "VAT No.", item: "Service", qty: "Quantity",
+    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total credit CHF", exempt: "excluded from VAT",
+    refund: "Refunded", CASH: "cash", CARD: "card", TWINT: "TWINT", TRANSFER: "bank transfer",
+  },
 };
 const d = (x: Date) => x.toLocaleDateString("de-CH", { timeZone: "Europe/Zurich", day: "2-digit", month: "2-digit", year: "numeric" });
 const amt = (r: number) => (r / 100).toFixed(2).replace(/\B(?=(\d{3})+(?!\d))/g, " ");
@@ -37,7 +43,7 @@ export default async function CreditNotePage({ params, searchParams }: { params:
   const note = await orNotFound(getCreditNote(ctx, id, noteId));
   const creditor = note.invoice.creditorSnapshot as unknown as Creditor;
   const debtor = note.invoice.debtorSnapshot as unknown as Debtor;
-  const t = T[creditor.language] ?? T.de;
+  const t = T[creditor.language as Lang] ?? T.de;
   const showVat = !!creditor.vatNumber;
   const addr = (a: { name: string; street?: string | null; houseNumber?: string | null; postalCode?: string; town?: string }) =>
     [a.name, [a.street, a.houseNumber].filter(Boolean).join(" "), [a.postalCode, a.town].filter(Boolean).join(" ")].filter((l) => l && l.trim());

@@ -146,8 +146,16 @@ BEGIN
   SELECT "totalRappen", "subtotalRappen", "vatRappen" INTO inv FROM public."Invoice" WHERE "id" = NEW."invoiceId";
   credited := public.cs_invoice_credited(NEW."invoiceId");
   final := credited = inv."totalRappen";
+  -- Cantidad de la factura que queda sin abonar (contando este abono).
+  SELECT COALESCE(SUM(il."quantity" - COALESCE((SELECT SUM(cl."quantity") FROM public."CreditNoteLine" cl WHERE cl."invoiceLineId" = il."id"), 0)), 0)
+    INTO left_qty FROM public."InvoiceLine" il WHERE il."invoiceId" = NEW."invoiceId";
 
   IF final THEN
+    -- N1 (2ª revisión fiscal PR 31): el abono que cierra la factura tiene que abonar todo lo que quedaba. Si no,
+    -- se podría declarar el total completo (con su IVA) abonando solo una línea sin IVA.
+    IF left_qty <> 0 THEN
+      RAISE EXCEPTION 'Un abono por el total que queda tiene que abonar todas las líneas que quedan';
+    END IF;
     -- Por tipo: lo facturado menos lo abonado en los abonos anteriores (todos ellos no finales).
     SELECT COALESCE(SUM(public.cs_vat_of(f.base, f.bp) - COALESCE(p.vat, 0)), 0) INTO expected_vat
       FROM (SELECT "vatRateBp" AS bp, SUM("lineTotalRappen") AS base FROM public."InvoiceLine" WHERE "invoiceId" = NEW."invoiceId" GROUP BY 1) f
@@ -170,8 +178,6 @@ BEGIN
       RAISE EXCEPTION 'El total del abono no es base + IVA redondeado a 5 cts.';
     END IF;
     -- Si ya está abonada toda la cantidad, este abono tenía que ser el último (y cuadrar con el total).
-    SELECT COALESCE(SUM(il."quantity" - COALESCE((SELECT SUM(cl."quantity") FROM public."CreditNoteLine" cl WHERE cl."invoiceLineId" = il."id"), 0)), 0)
-      INTO left_qty FROM public."InvoiceLine" il WHERE il."invoiceId" = NEW."invoiceId";
     IF left_qty = 0 THEN
       RAISE EXCEPTION 'Este abono deja abonada toda la factura: tiene que cuadrar con su total';
     END IF;
