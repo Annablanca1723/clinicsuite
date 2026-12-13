@@ -55,7 +55,7 @@ describe("buscar fichas", () => {
   });
 
   it("por teléfono, como se escriba (nacional o internacional, con espacios o barras)", async () => {
-    for (const q of ["079 123 45 67", "+41 79 123 45 67", "0041791234567", "079/123.45.67", "123 45"]) {
+    for (const q of ["079 123 45 67", "+41 79 123 45 67", "0041791234567", "079/123.45.67", "123 45", "079 123", "079123", "+41 79"]) {
       const r = await searchPatients(c.ctx.RECEPTION, q);
       expect(r.rows.map((p) => p.lastName), q).toEqual(["Müller"]);
     }

@@ -15,7 +15,7 @@ CREATE OR REPLACE FUNCTION cs_unaccent(text) RETURNS text
 -- Texto de búsqueda de una ficha: nombre, apellidos y email sin acentos y en minúsculas.
 CREATE OR REPLACE FUNCTION cs_patient_search_text(first_name text, last_name text, email text) RETURNS text
   LANGUAGE sql IMMUTABLE PARALLEL SAFE
-  AS $$ SELECT lower(cs_unaccent(coalesce(first_name, '') || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, ''))) $$;
+  AS $$ SELECT lower(public.cs_unaccent(coalesce(first_name, '') || ' ' || coalesce(last_name, '') || ' ' || coalesce(email, ''))) $$;
 
 -- Teléfono solo con cifras («+41 79 123 45 67» → «41791234567»).
 CREATE OR REPLACE FUNCTION cs_digits(text) RETURNS text
