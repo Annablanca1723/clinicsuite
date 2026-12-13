@@ -94,6 +94,7 @@ model User {
   notes                ClinicalNote[]
   injections           InjectionRecord[] @relation("InjectionPractitioner")
   supervisedInjections InjectionRecord[] @relation("InjectionSupervisor")
+  injectionVoids       InjectionVoid[]   @relation("InjectionVoidedBy")
   providedInvoices     Invoice[]         @relation("InvoiceProvider")
   creditNotes          CreditNote[]      @relation("CreditNoteUser")
   informedConsents     Consent[]         @relation("ConsentInformedBy")
@@ -341,28 +342,64 @@ model ClinicalNote {
 
 // Punto de inyección: producto, lote, zona y dosis. Descuenta stock del lote.
 model InjectionRecord {
-  id                  String       @id @default(cuid())
-  patientId           String
-  patient             Patient      @relation(fields: [patientId], references: [id])
-  appointmentId       String?
-  appointment         Appointment? @relation(fields: [appointmentId], references: [id])
-  practitionerId      String
-  practitioner        User         @relation("InjectionPractitioner", fields: [practitionerId], references: [id])
-  lotId               String
-  lot                 Lot          @relation(fields: [lotId], references: [id])
-  zone                String // enc; p. ej. "glabela", "labio superior"
-  quantity            Decimal      @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
+  id                      String           @id @default(cuid())
+  patientId               String
+  patient                 Patient          @relation(fields: [patientId], references: [id])
+  appointmentId           String?
+  appointment             Appointment?     @relation(fields: [appointmentId], references: [id])
+  practitionerId          String
+  practitioner            User             @relation("InjectionPractitioner", fields: [practitionerId], references: [id])
+  lotId                   String
+  lot                     Lot              @relation(fields: [lotId], references: [id])
+  zone                    String // enc; p. ej. "glabela", "labio superior"
+  quantity                Decimal          @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
   /// Consentimiento en el que se basa (obligatorio en las nuevas; lo comprueba un trigger).
-  consentId           String?
-  consent             Consent?     @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  consentId               String?
+  consent                 Consent?         @relation(fields: [consentId], references: [id], onDelete: Restrict)
   /// Médico responsable cuando inyecta alguien que no es médico (enfermería por delegación; lo exige la base).
-  supervisingDoctorId String?
-  supervisingDoctor   User?        @relation("InjectionSupervisor", fields: [supervisingDoctorId], references: [id], onDelete: Restrict)
-  createdAt           DateTime     @default(now())
+  supervisingDoctorId     String?
+  supervisingDoctor       User?            @relation("InjectionSupervisor", fields: [supervisingDoctorId], references: [id], onDelete: Restrict)
+  /// Cuándo se puso la inyección (createdAt = cuándo se anotó). Solo una corrección (F14) lleva una fecha pasada.
+  administeredAt          DateTime         @default(now())
+  /// Registro bueno de una corrección (F14): el original que corrige (anulado con su InjectionVoid).
+  correctsId              String?          @unique
+  corrects                InjectionRecord? @relation("InjectionCorrection", fields: [correctsId], references: [id], onDelete: Restrict)
+  correctedBy             InjectionRecord? @relation("InjectionCorrection")
+  /// Registro en la paciente correcta de una inyección anotada en otra (F14, C6).
+  wrongPatientOfId        String?          @unique
+  wrongPatientOf          InjectionRecord? @relation("InjectionWrongPatient", fields: [wrongPatientOfId], references: [id], onDelete: Restrict)
+  movedTo                 InjectionRecord? @relation("InjectionWrongPatient")
+  /// El lote ya estaba caducado el día de la inyección (solo puede pasar en una corrección hecha por un médico).
+  expiredAtAdministration Boolean          @default(false)
+  createdAt               DateTime         @default(now())
 
   stockMovement StockMovement?
+  reversal      StockMovement? @relation("InjectionReversal")
+  void          InjectionVoid? @relation("VoidedInjection")
+  replacementOf InjectionVoid? @relation("VoidReplacement")
 
   @@index([consentId])
+}
+
+/// Anulación de una inyección mal anotada (F14). Nunca se borra ni se cambia: el original queda tachado.
+model InjectionVoid {
+  id            String           @id @default(cuid())
+  clinicId      String
+  injectionId   String           @unique
+  injection     InjectionRecord  @relation("VoidedInjection", fields: [injectionId], references: [id], onDelete: Restrict)
+  /// Motivos de una lista cerrada (van al registro sin datos de salud).
+  reasons       String[]
+  detail        String // enc; explicación libre (mín. 10 caracteres)
+  voidedById    String
+  voidedBy      User             @relation("InjectionVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  /// Registro bueno (null = anulada sin reemplazo: no administrada, duplicada o paciente equivocada).
+  replacementId String?          @unique
+  replacement   InjectionRecord? @relation("VoidReplacement", fields: [replacementId], references: [id], onDelete: Restrict)
+  /// Más de 7 días después de la inyección: solo un médico comprobado («corrección tardía»).
+  late          Boolean          @default(false)
+  createdAt     DateTime         @default(now())
+
+  @@index([clinicId, createdAt])
 }
 
 enum PhotoKind {
@@ -441,19 +478,23 @@ enum MovementType {
   INJECTION // consumo en paciente
   SALE // venta en caja
   ADJUSTMENT // inventario, rotura, caducado
+  INJECTION_REVERSAL // devolución al lote de una inyección anulada (F14)
 }
 
 model StockMovement {
-  id          String           @id @default(cuid())
-  lotId       String
-  lot         Lot              @relation(fields: [lotId], references: [id])
-  type        MovementType
-  quantity    Decimal          @db.Decimal(10, 2) // positivo entra, negativo sale
-  reason      String? // enc; texto libre (puede nombrar a una paciente)
-  userId      String
-  injectionId String?          @unique
-  injection   InjectionRecord? @relation(fields: [injectionId], references: [id])
-  createdAt   DateTime         @default(now())
+  id                  String           @id @default(cuid())
+  lotId               String
+  lot                 Lot              @relation(fields: [lotId], references: [id])
+  type                MovementType
+  quantity            Decimal          @db.Decimal(10, 2) // positivo entra, negativo sale
+  reason              String? // enc; texto libre (puede nombrar a una paciente)
+  userId              String
+  injectionId         String?          @unique
+  injection           InjectionRecord? @relation(fields: [injectionId], references: [id])
+  /// Devolución al lote de una inyección anulada (F14): a qué inyección corresponde.
+  reversedInjectionId String?          @unique
+  reversedInjection   InjectionRecord? @relation("InjectionReversal", fields: [reversedInjectionId], references: [id], onDelete: Restrict)
+  createdAt           DateTime         @default(now())
 }
 
 // ---------- Caja y facturas ----------

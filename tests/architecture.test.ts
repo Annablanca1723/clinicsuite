@@ -24,7 +24,7 @@ const OWNED_MODELS: Record<string, string[]> = {
   platform: ["clinic", "user", "session", "auditLog", "recoveryCode", "authThrottle", "formSubmission", "job"], // src/lib
   patients: ["patient", "anamnesis"],
   scheduling: ["appointment", "service", "room"],
-  clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord", "clinicalPhoto", "clinicalHold"],
+  clinical: ["clinicalNote", "consent", "consentTemplate", "injectionRecord", "clinicalPhoto", "clinicalHold", "injectionVoid"],
   inventory: ["product", "lot", "stockMovement"],
   billing: ["invoice", "invoiceLine", "payment", "invoiceCounter", "creditNote", "creditNoteLine", "creditNoteCounter"],
   privacy: ["exportRequest"],

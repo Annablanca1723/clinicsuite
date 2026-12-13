@@ -120,7 +120,13 @@ export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: 
 export async function consumeForInjection(
   tx: Tx,
   ctx: Ctx,
-  input: { lotId: string; quantity: Prisma.Decimal; injectionId: string },
+  input: {
+    lotId: string; quantity: Prisma.Decimal; injectionId: string;
+    /** Corrección (F14): la caducidad se mira en la fecha de la inyección, no hoy. */
+    administeredAt?: Date;
+    /** Corrección hecha por un médico con un lote ya caducado ese día: se documenta lo real (C4). */
+    allowExpired?: boolean;
+  },
 ) {
   const lot = await tx.lot.findFirst({
     where: { id: input.lotId, product: { clinicId: ctx.clinicId } },
@@ -128,17 +134,34 @@ export async function consumeForInjection(
   });
   if (!lot) throw new NotFoundError("Lote");
   if (!lot.product.isInjectable) throw new BusinessError("El producto no está marcado como inyectable");
-  if (lot.expiresAt < new Date()) throw new BusinessError(`El lote ${lot.lotNumber} está caducado`);
+  if (lot.expiresAt < (input.administeredAt ?? new Date()) && !input.allowExpired) throw new BusinessError(`El lote ${lot.lotNumber} está caducado`);
   // Descuento atómico: solo resta si hay existencias suficientes.
   const { count } = await tx.lot.updateMany({
     where: { id: lot.id, quantity: { gte: input.quantity } },
     data: { quantity: { decrement: input.quantity } },
   });
-  if (count === 0) throw new BusinessError(`No queda suficiente en el lote ${lot.lotNumber}`);
+  if (count === 0) {
+    throw new BusinessError(input.administeredAt
+      ? `No queda suficiente en el lote ${lot.lotNumber}: registra antes un ajuste de stock de ese lote con su motivo`
+      : `No queda suficiente en el lote ${lot.lotNumber}`);
+  }
   await tx.stockMovement.create({
     data: { lotId: lot.id, type: "INJECTION", quantity: input.quantity.negated(), userId: ctx.userId, injectionId: input.injectionId },
   });
   return { lotNumber: lot.lotNumber, productName: lot.product.name };
+}
+
+/**
+ * Devuelve al lote lo que consumió una inyección anulada (F14). Movimiento propio (INJECTION_REVERSAL) enlazado
+ * a la inyección: no se borra el consumo original, los dos pasos quedan trazados. Solo una vez por inyección.
+ */
+export async function reverseInjectionConsumption(tx: Tx, ctx: Ctx, input: { injectionId: string }) {
+  const consumed = await tx.stockMovement.findFirst({ where: { injectionId: input.injectionId, type: "INJECTION", lot: { product: { clinicId: ctx.clinicId } } } });
+  if (!consumed) return null; // inyecciones antiguas sin movimiento: nada que devolver
+  const quantity = consumed.quantity.negated();
+  await tx.lot.update({ where: { id: consumed.lotId }, data: { quantity: { increment: quantity } } });
+  await tx.stockMovement.create({ data: { lotId: consumed.lotId, type: "INJECTION_REVERSAL", quantity, userId: ctx.userId, reversedInjectionId: input.injectionId } });
+  return { lotId: consumed.lotId, quantity };
 }
 
 /**
@@ -156,8 +179,10 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
         include: {
           patient: { select: { id: true, firstName: true, lastName: true, phone: true, email: true } },
           practitioner: { select: { name: true } },
+          // Anuladas y corregidas siguen apareciendo, marcadas (F14, C5).
+          void: { select: { reasons: true, createdAt: true, replacement: { select: { lot: { select: { lotNumber: true } } } } } },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ administeredAt: "asc" }, { createdAt: "asc" }],
       },
     },
   });

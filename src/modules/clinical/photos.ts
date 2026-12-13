@@ -265,14 +265,16 @@ export async function releaseLegalHold(ctx: Ctx, patientId: string) {
 /** Pacientes con actividad clínica desde `since` (o con bloqueo legal activo): NO se destruye nada suyo. */
 export async function patientsWithClinicalActivitySince(clinicId: string, since: Date): Promise<string[]> {
   const inClinic = { clinicId };
-  const [notes, injections, photos, consents, holds] = await Promise.all([
+  const [notes, injections, photos, consents, holds, voids] = await Promise.all([
     db.clinicalNote.findMany({ where: { patient: inClinic, OR: [{ createdAt: { gte: since } }, { updatedAt: { gte: since } }, { signedAt: { gte: since } }] }, select: { patientId: true } }),
     db.injectionRecord.findMany({ where: { patient: inClinic, createdAt: { gte: since } }, select: { patientId: true } }),
     db.clinicalPhoto.findMany({ where: { patient: inClinic, OR: [{ takenAt: { gte: since } }, { deletedAt: { gte: since } }] }, select: { patientId: true } }),
     db.consent.findMany({ where: { patient: inClinic, OR: [{ signedAt: { gte: since } }, { revokedAt: { gte: since } }] }, select: { patientId: true } }),
     db.clinicalHold.findMany({ where: { patient: inClinic, releasedAt: null }, select: { patientId: true } }),
+    // C7 (F14): una corrección o anulación de una inyección también cuenta para el plazo de conservación.
+    db.injectionVoid.findMany({ where: { clinicId, createdAt: { gte: since } }, select: { injection: { select: { patientId: true } } } }),
   ]);
-  return [...new Set([...notes, ...injections, ...photos, ...consents, ...holds].map((r) => r.patientId))];
+  return [...new Set([...notes, ...injections, ...photos, ...consents, ...holds, ...voids.map((v) => v.injection)].map((r) => r.patientId))];
 }
 
 /** Fotos aún no destruidas de las pacientes de la clínica que NO están en `protectedPatientIds`. */
