@@ -21,7 +21,7 @@ services:
     restart: unless-stopped
   grafana:
     image: grafana/grafana-oss:12.1.0
-    ports: ["3000:3000"]
+    ports: ["127.0.0.1:3000:3000"] # solo por túnel SSH (la contraseña no viaja en claro)
     env_file: [/etc/clinicsuite/grafana.env]
     environment:
       GF_ANALYTICS_REPORTING_ENABLED: "false"

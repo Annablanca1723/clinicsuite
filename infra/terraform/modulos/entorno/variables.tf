@@ -18,6 +18,11 @@ variable "dominio" {
   type        = string
 }
 
+variable "zona_dns" {
+  description = "Zona DNS en Exoscale que contiene el dominio (p. ej. clinicsuite.ch). La clave de certificados solo puede tocar sus TXT _acme-challenge."
+  type        = string
+}
+
 variable "web_cantidad" {
   description = "Servidores web detrás del balanceador. 2 en producción: si uno cae, el otro sigue atendiendo."
   type        = number

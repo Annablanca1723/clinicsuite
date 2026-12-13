@@ -17,3 +17,12 @@ scrape_configs:
       - { source_labels: [__address__], target_label: __param_target }
       - { source_labels: [__param_target], target_label: instance }
       - { target_label: __address__, replacement: "blackbox:9115" }
+  # Cada servidor web por separado (https://<ip>/api/health con el nombre del dominio).
+  - job_name: servidores
+    metrics_path: /probe
+    params: { module: [salud_servidor] }
+    file_sd_configs: [{ files: [/etc/prometheus/objetivos/servidores.json] }]
+    relabel_configs:
+      - { source_labels: [__address__], target_label: __param_target }
+      - { source_labels: [__param_target], target_label: instance }
+      - { target_label: __address__, replacement: "blackbox:9115" }

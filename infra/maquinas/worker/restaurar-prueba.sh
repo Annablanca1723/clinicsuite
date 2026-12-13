@@ -3,7 +3,7 @@
 # Descarga la última copia DIARIA del otro proveedor, la descifra, la restaura en un PostgreSQL 16 desechable
 # en esta misma máquina y comprueba:
 #   - que pg_restore termina sin errores,
-#   - que cada tabla tiene al menos las filas del manifiesto,
+#   - que cada tabla tiene exactamente las filas del manifiesto (misma instantánea que el volcado),
 #   - que siguen los triggers que protegen consentimientos y facturas.
 # Al terminar, borra la base restaurada y los ficheros descifrados. Nunca sale nada de la máquina.
 set -euo pipefail
@@ -34,7 +34,8 @@ docker exec "$PG" pg_restore -U postgres -d restaurada --no-owner --no-privilege
 fallos=0
 while IFS=$'\t' read -r tabla esperado; do
   real=$(docker exec "$PG" psql -U postgres -d restaurada -tAc "SELECT count(*) FROM public.\"$tabla\"")
-  if (( real < esperado )); then echo "✖ $tabla: $real filas, esperadas al menos $esperado"; fallos=$((fallos+1)); fi
+  # Recuento y volcado son de la misma instantánea: tiene que coincidir exactamente.
+  if (( real != esperado )); then echo "✖ $tabla: $real filas, esperadas $esperado"; fallos=$((fallos+1)); fi
 done < "$DIR/filas.tsv"
 triggers=$(docker exec "$PG" psql -U postgres -d restaurada -tAc "SELECT count(*) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid::regclass::text IN ('\"Consent\"','\"Invoice\"','\"InjectionRecord\"')")
 (( triggers > 0 )) || { echo "✖ Faltan los triggers de protección"; fallos=$((fallos+1)); }

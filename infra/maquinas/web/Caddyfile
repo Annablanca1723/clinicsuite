@@ -1,5 +1,5 @@
-# TLS termina aquí (el balanceador de Exoscale es de capa 4). Certificado de Let's Encrypt por DNS-01,
-# renovado por renovar-certificado.timer: así los dos servidores lo obtienen sin depender del balanceador.
+# TLS termina aquí (el balanceador de Exoscale es de capa 4). Certificado de Let's Encrypt por DNS-01: lo pide
+# el worker (renovar-certificado.timer) y lo entrega a cada servidor (recibir-certificado.sh).
 {
 	auto_https disable_redirects
 }

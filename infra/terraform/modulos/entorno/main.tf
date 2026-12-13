@@ -52,6 +52,17 @@ resource "exoscale_security_group_rule" "web_http" {
   end_port          = 80
 }
 
+# El worker entrega el certificado TLS a los servidores web por SSH, con una clave que solo puede ejecutar
+# recibir-certificado.sh (ver infra/maquinas/web).
+resource "exoscale_security_group_rule" "ssh_certificados" {
+  security_group_id      = exoscale_security_group.web.id
+  type                   = "INGRESS"
+  protocol               = "TCP"
+  user_security_group_id = exoscale_security_group.interno.id
+  start_port             = 22
+  end_port               = 22
+}
+
 # Métricas de las máquinas (node_exporter) solo para la monitorización.
 resource "exoscale_security_group_rule" "metricas" {
   for_each               = { web = exoscale_security_group.web.id, interno = exoscale_security_group.interno.id }
@@ -75,16 +86,7 @@ resource "exoscale_security_group_rule" "ssh_admin" {
   end_port          = 22
 }
 
-# Grafana (3000) solo desde las IP de administración.
-resource "exoscale_security_group_rule" "grafana_admin" {
-  for_each          = toset(var.ips_admin)
-  security_group_id = exoscale_security_group.interno.id
-  type              = "INGRESS"
-  protocol          = "TCP"
-  cidr              = each.value
-  start_port        = 3000
-  end_port          = 3000
-}
+# Grafana no se abre a internet: solo por túnel SSH (la contraseña no viaja en claro).
 
 # Los servidores web nunca en el mismo host físico: una avería de host no tumba los dos.
 resource "exoscale_anti_affinity_group" "web" {
@@ -118,15 +120,34 @@ resource "exoscale_iam_api_key" "app_ficheros" {
   role_id = exoscale_iam_role.app_ficheros.id
 }
 
-# Renovar el certificado TLS (reto DNS-01 de Let's Encrypt): solo DNS.
+# Renovar el certificado TLS (reto DNS-01 de Let's Encrypt). La clave la tiene SOLO el worker (sin entradas
+# públicas), nunca los servidores web, y solo puede crear y borrar registros TXT «_acme-challenge» de la zona
+# del dominio (revisión PR 18, B1). Con más permiso, quien la robara podría emitir certificados y suplantar
+# ClinicSuite.
 resource "exoscale_iam_role" "certificados" {
   name        = "${local.nombre}-certificados"
-  description = "ClinicSuite: solo DNS, para renovar el certificado"
+  description = "ClinicSuite: solo registros TXT _acme-challenge de ${var.zona_dns}"
   editable    = true
   policy = {
     default_service_strategy = "deny"
     services = {
-      dns = { type = "allow" }
+      dns = {
+        type = "rules"
+        rules = [
+          {
+            action     = "allow"
+            expression = "operation in ['list-dns-domains', 'get-dns-domain', 'list-dns-domain-records', 'get-dns-domain-record']"
+          },
+          {
+            action     = "allow"
+            expression = "operation == 'create-dns-domain-record' && resources.dns_domain.unicode_name == '${var.zona_dns}' && parameters.type == 'TXT' && parameters.name.startsWith('_acme-challenge')"
+          },
+          {
+            action     = "allow"
+            expression = "operation in ['update-dns-domain-record', 'delete-dns-domain-record'] && resources.dns_domain.unicode_name == '${var.zona_dns}' && resources.dns_domain_record.type == 'TXT' && resources.dns_domain_record.name.startsWith('_acme-challenge')"
+          },
+        ]
+      }
     }
   }
 }
@@ -200,7 +221,9 @@ resource "exoscale_nlb_service" "https" {
   protocol         = "tcp"
   port             = 443
   target_port      = 443
-  strategy         = "round-robin"
+  # Cada clínica (por IP de origen) va siempre al mismo servidor mientras esté sano: durante un despliegue
+  # no se mezclan páginas de una versión con acciones de la otra (revisión PR 18, B6).
+  strategy = "source-hash"
   # Solo recibe pacientes el servidor que responde «listo» (base accesible y sin retirarse por despliegue).
   healthcheck {
     mode     = "https"

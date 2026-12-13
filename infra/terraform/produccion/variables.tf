@@ -5,6 +5,9 @@ variable "zona" {
 variable "dominio" {
   type = string
 }
+variable "zona_dns" {
+  type = string
+}
 variable "email_avisos" {
   type = string
 }

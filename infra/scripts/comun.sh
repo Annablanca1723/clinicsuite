@@ -19,3 +19,5 @@ login_registro() {
   [[ -f "$SECRETOS/ghcr.token" ]] || { echo "Falta $SECRETOS/ghcr.token (token de GitHub con read:packages)" >&2; exit 2; }
   remoto "$1" "sudo docker login ghcr.io -u annablanca1723 --password-stdin >/dev/null" < "$SECRETOS/ghcr.token"
 }
+# El commit se mete en órdenes remotas: solo se acepta un hash de git.
+validar_commit() { [[ "${1:-}" =~ ^[0-9a-f]{7,40}$ ]] || { echo "Commit no válido: «${1:-}» (hash de git, 7-40 caracteres hexadecimales)" >&2; exit 2; }; printf '%s' "$1"; }

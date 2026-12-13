@@ -4,8 +4,9 @@ import { checkDatabase, isDraining } from "@/lib/health";
 // Comprobación de salud (ruta pública, sin datos):
 // - /api/health            «listo»: lo usan el balanceador y la monitorización externa. 503 si la base no
 //                          responde o si el servidor se está retirando para un despliegue.
-// - /api/health?check=live «vivo»: no mira la base. Si falla, Docker reinicia el contenedor; no se usa en el
-//                          balanceador, para no reiniciar servidores sanos cuando la base tiene un problema.
+// - /api/health?check=live «vivo»: no mira la base. Lo usa el HEALTHCHECK de Docker; si falla, el vigilante
+//                          de cada servidor (reiniciar-colgados.timer) reinicia el contenedor (Docker solo no lo
+//                          hace). No se usa en el balanceador, para no retirar servidores sanos si falla la base.
 export const dynamic = "force-dynamic";
 
 const NO_STORE = { "Cache-Control": "no-store" };

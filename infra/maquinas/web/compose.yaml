@@ -1,6 +1,7 @@
 # Servidor web de ClinicSuite. Lo arranca infra/scripts/desplegar.sh con:
 #   docker compose --env-file /etc/clinicsuite/entorno.env --env-file /etc/clinicsuite/version.env up -d
-# Secretos (clave de datos clínicos, conexión a la base): /etc/clinicsuite/secrets.env (0600), puesto por el despliegue.
+# Secretos (conexión a la base, clave de acciones de Next.js…): /etc/clinicsuite/secrets.env (0600), puesto por el
+# despliegue. Todos los ficheros de esta carpeta los copia desplegar.sh en cada despliegue (siempre al día).
 name: clinicsuite
 
 services:
@@ -28,7 +29,7 @@ services:
       options: { max-size: "20m", max-file: "5" }
 
   caddy:
-    image: caddy:2
+    image: caddy:2.10.0
     depends_on: [web]
     ports: ["80:80", "443:443"]
     environment:

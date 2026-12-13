@@ -1,7 +1,9 @@
 "use client";
+import { useReloadOnNewVersion } from "@/components/new-version";
 
 // Último recurso si falla el propio marco de la aplicación: también en español.
 export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+  useReloadOnNewVersion(error);
   return (
     <html lang="es">
       <body style={{ fontFamily: "system-ui, sans-serif", textAlign: "center", padding: "6rem 1rem" }}>

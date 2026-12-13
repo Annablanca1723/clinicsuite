@@ -49,3 +49,14 @@ output "ficheros_secreto" {
   value     = exoscale_iam_api_key.app_ficheros.secret
   sensitive = true
 }
+
+output "certificados_clave" {
+  description = "Clave de DNS para el certificado (solo TXT _acme-challenge). Va SOLO al worker (configurar-worker.sh)."
+  value       = exoscale_iam_api_key.certificados.key
+  sensitive   = true
+}
+
+output "certificados_secreto" {
+  value     = exoscale_iam_api_key.certificados.secret
+  sensitive = true
+}

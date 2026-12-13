@@ -12,7 +12,7 @@ cuentas.
 ```
 Internet ─► Balanceador de red (Exoscale NLB) ──► web-1 ┐ grupo de máquinas en hosts físicos
                                                └─► web-2 ┘ distintos (Caddy TLS + Next.js)
-            worker   copia diaria cifrada, restauración de prueba semanal, migraciones
+            worker   copias cifradas, restauración de prueba semanal, migraciones, certificado TLS
                      (más adelante, la cola de trabajos pesados)
             monitor  Prometheus + Alertmanager + Grafana
             PostgreSQL 16 gestionado Premium-4: primario + 2 réplicas, vuelta a cualquier minuto (31 días)
@@ -26,7 +26,7 @@ Staging: lo mismo en pequeño (1 web, base Hobbyist), SOLO con datos sintéticos
 | `infra/terraform/modulos/entorno` | Un entorno completo: red y cortafuegos, máquinas, balanceador, base, bucket y claves con permiso mínimo |
 | `infra/terraform/produccion`, `staging` | Los dos entornos, con sus tamaños |
 | `infra/terraform/copias-externas` | Buckets de cloudscale.ch con bloqueo de objetos |
-| `infra/maquinas/*` | Configuración de cada máquina: web (Caddy y aplicación), worker (copias) y monitor |
+| `infra/maquinas/*` | Configuración de cada máquina: web (Caddy, aplicación y vigilante), worker (copias, restauración y certificado TLS) y monitor |
 | `infra/scripts` | `desplegar.sh`, `migrar.sh`, `configurar-worker.sh`, `configurar-monitor.sh` |
 | `infra/sql` | Roles de la base (`roles.sql`) y la comprobación de citas solapadas previa a la PR 17 |
 | `Dockerfile` | Imagen `web` (sin root, con hora suiza) e imagen `migraciones` |
@@ -43,6 +43,7 @@ El CI (`.github/workflows/infra.yml`) hace estas comprobaciones en cada cambio:
 Hay que pedir y revisar el **contrato de encargo** (DPA) a Exoscale y a cloudscale.ch. Lo que se compruebe se anota en `docs/CUMPLIMIENTO.md`:
 
 - **Exoscale (Akenes SA, Lausana):**
+  - cláusula de **auxiliar sujeto al secreto profesional** (art. 321 CP, «Hilfsperson»): Exoscale y su personal quedan obligados al secreto médico y su soporte **no accede** a máquinas, discos ni base sin autorización escrita de cada vez;
   - pertenece al grupo A1 Telekom Austria: revisar su exposición a leyes extranjeras de acceso;
   - lista de subencargados;
   - las copias de la base quedan en la zona suiza elegida;
@@ -53,6 +54,8 @@ Hay que pedir y revisar el **contrato de encargo** (DPA) a Exoscale y a cloudsca
   - las copias van cifradas con una clave que cloudscale no tiene.
 - Cuando se borre una paciente, sus datos pueden seguir en las copias como mucho 31 días más (Exoscale) y 30 días (cloudscale). Hay que ponerlo en el contrato con la clínica y en la información a pacientes.
 - **Registro de imágenes:** GitHub (`ghcr.io`) solo guarda la imagen del programa, nunca datos. Hay que anotarlo igualmente.
+- **Proveedor del KMS** (otro proveedor suizo, ver §3): el mismo tipo de contrato, con cláusula de auxiliar sujeto al secreto.
+- **Abogado sanitario:** confirma por escrito que la clave en un KMS de otro proveedor (§3) más el contrato de auxiliar con Exoscale bastan para el secreto médico, o si hacen falta máquinas confidenciales. **Sin esa confirmación no entran datos reales.**
 
 ## 2. Lo que hace anna una vez (cuentas y claves)
 
@@ -62,8 +65,10 @@ Hay que pedir y revisar el **contrato de encargo** (DPA) a Exoscale y a cloudsca
 2. **Bucket del estado de Terraform.** En la consola de Exoscale, en *Storage*, crear un bucket privado en `ch-gva-2`, por ejemplo `clinicsuite-estado-<algo>`.
    - Guarda el estado de Terraform, que contiene la contraseña del administrador de la base.
 3. **cloudscale.ch.** Crear la cuenta y un token de API con permiso de escritura.
-4. **Dominio.** Delegar el DNS del dominio (p. ej. `clinicsuite.ch`) a Exoscale DNS. Lo necesitan los certificados (reto DNS-01).
-5. **GitHub.** Crear un token *fine-grained* con permiso de solo lectura de paquetes, para que las máquinas descarguen la imagen.
+4. **Dominio.** Delegar el DNS del dominio (p. ej. `clinicsuite.ch`) a Exoscale DNS. Lo necesitan los certificados (reto DNS-01). La clave que los renueva solo puede tocar los registros TXT `_acme-challenge` de esa zona, y solo la tiene el worker.
+5. **GitHub.**
+   - Un token con permiso de solo lectura de paquetes (`read:packages`), para que las máquinas descarguen la imagen. Si el *fine-grained* no sirve con `ghcr.io`, uno clásico solo con `read:packages`.
+   - En *Settings › Secrets › Actions* del repositorio: `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` (`openssl rand -base64 32`).
 6. **Monitor externo y latidos.** Contratar un servicio de vigilancia de URL alojado en Suiza o en la UE.
    - Tres «latidos»: copia horaria (avisa a las 2 h), copia diaria (26 h) y restauración de prueba (8 días).
    - Una sonda de `https://<dominio>/api/health` cada minuto, desde fuera de Exoscale.
@@ -74,15 +79,23 @@ Va en `~/.clinicsuite/produccion/` y `~/.clinicsuite/staging/`, con permisos 070
 
 | Fichero | Contenido | Cómo se genera |
 |---|---|---|
-| `secrets.env` | `DATABASE_URL=postgresql://clinicsuite_app:…@<bd_host>:21699/clinicsuite?sslmode=require` y `CLINICAL_DATA_KEY=…` | `openssl rand -base64 32` para la clave. **Una distinta por entorno.** Si se pierde la de producción, los datos clínicos no se pueden leer: guardarla también en papel, en una caja fuerte |
-| `owner.url` | La misma conexión, con `clinicsuite_owner` (solo para las migraciones) | — |
+| `secrets.env` | `DATABASE_URL=postgresql://clinicsuite_app:…@<bd_host>:21699/clinicsuite?sslmode=require` y la clave clínica (ver abajo) | `openssl rand -base64 32`. **Distinta por entorno** |
+| `owner.env` | La conexión del dueño, solo para las migraciones: `DATABASE_URL=postgresql://clinicsuite_owner:…`, y además `PGHOST`, `PGPORT`, `PGDATABASE=clinicsuite`, `PGUSER=clinicsuite_owner`, `PGPASSWORD`, `PGSSLMODE=require` | `migrar.sh` la sube al worker, la usa sin ponerla en la línea de órdenes y la borra al terminar, también si falla |
 | `copias.env` | Ver `infra/maquinas/worker/copias.env.ejemplo` | Usuario `clinicsuite_copias` y salida `rclone` de `copias-externas` |
 | `copias-clave.txt` | La identidad de `age` | `age-keygen -o copias-clave.txt`. La línea `age1…` va como `AGE_DESTINATARIO`. Imprimirla y guardarla en la caja fuerte |
 | `ghcr.token` | El token de GitHub del paso 2.5 | — |
 | `alertmanager.yml` | El correo de alertas | Ver `infra/maquinas/monitor/alertmanager.yml.ejemplo` |
 | `grafana.env` | `GF_SECURITY_ADMIN_PASSWORD=…` | `openssl rand -base64 24` |
 
-> Hoy la clave de datos clínicos vive en `secrets.env`, dentro de las máquinas web. El paso siguiente pendiente (`CUMPLIMIENTO.md`) es moverla a un KMS. Exoscale ya ofrece «KMS Key» en Terraform: hay que evaluarlo, junto con la rotación y el *crypto-shredding*.
+### La clave de datos clínicos (secreto médico)
+
+Mientras la aplicación descifre en máquinas de Exoscale, ningún diseño deja la clave *técnicamente* fuera del alcance de quien controla el hipervisor. El estándar razonable con un proveedor suizo es:
+
+1. **La clave nunca se guarda en el proveedor:** ni en disco, ni en instantáneas, ni en el estado de Terraform, ni en `user_data`. Cada servidor la pide al arrancar a un **KMS de otro proveedor suizo** con una credencial propia y revocable, la tiene solo en memoria, y cada entrega queda registrada fuera de Exoscale. Un KMS de Exoscale **no** sirve: la clave seguiría en Exoscale.
+2. **Contrato de auxiliar sujeto al secreto** con Exoscale y con el proveedor del KMS (§1).
+3. **Confirmación del abogado sanitario** (§1).
+
+Hasta la PR del KMS, `desplegar.sh` **se niega a desplegar en producción** si `secrets.env` contiene `CLINICAL_DATA_KEY` o no contiene `CLINICAL_KEY_SOURCE=kms-externo`. En staging (solo datos sintéticos) sí se usa `CLINICAL_DATA_KEY=…` en `secrets.env`. Si se pierde la clave de producción, los datos clínicos no se pueden leer: el KMS debe tener copia de seguridad, y además en papel, en una caja fuerte.
 
 ## 4. Primera puesta en marcha (primero staging, después producción)
 
@@ -112,11 +125,14 @@ terraform output ip_balanceador        # → registro A del dominio en Exoscale 
 psql "$(terraform output -raw bd_uri_admin)" -v ON_ERROR_STOP=1 \
   -v pw_owner=… -v pw_app=… -v pw_copias=… -f ../../sql/roles.sql
 
-# 4.4 Primer despliegue (aplica las migraciones y arranca la web), copias y monitorización
+# 4.4 Worker (certificado TLS, copias, restauración de prueba), primer despliegue y monitorización
 cd ../../..
-infra/scripts/desplegar.sh staging <commit de main>
-infra/scripts/configurar-worker.sh staging      # hace ya las primeras copias y la primera restauración de prueba
+infra/scripts/configurar-worker.sh staging      # pide el certificado y hace ya las primeras copias y la restauración de prueba
+infra/scripts/desplegar.sh staging <commit de main>   # migraciones, configuración, certificado y aplicación
 infra/scripts/configurar-monitor.sh produccion  # solo producción tiene máquina de monitorización
+
+# 4.5 Comprobar que los contenedores no leen los metadatos de la máquina (tiene que FALLAR):
+ssh ubuntu@<ip web> "sudo docker exec clinicsuite-web-1 node -e \"fetch('http://169.254.169.254/1.0/user-data').then(()=>console.log('MAL: accesible'),()=>console.log('bien: bloqueado'))\""
 ```
 
 **Staging solo con datos sintéticos:** se carga con `npm run db:seed` (demo) y con el generador de volumen, que todavía hay que guardar en el repositorio. Nunca se copian datos reales a staging.
@@ -128,15 +144,17 @@ infra/scripts/configurar-monitor.sh produccion  # solo producción tiene máquin
 3. `infra/scripts/desplegar.sh produccion <commit>`. **La misma imagen**, nunca una reconstruida.
 
 Qué hace `desplegar.sh`:
-1. Aplica las migraciones pendientes desde el worker, con el rol dueño.
-2. Después, servidor a servidor:
+1. Comprueba el candado de producción: la clave clínica tiene que venir de un KMS externo.
+2. Aplica las migraciones pendientes desde el worker, con el rol dueño.
+3. Después, servidor a servidor:
+   - copia la configuración (`compose.yaml`, `Caddyfile`, vigilante) y el certificado, para que todos los servidores estén siempre iguales;
    - descarga la imagen;
    - el servidor responde 503 en `/api/health`, así que el balanceador lo retira;
    - espera 20 s a que terminen las peticiones;
    - cambia la versión y comprueba que responde;
    - espera a que vuelva al balanceador antes de seguir con el siguiente.
 
-Si un servidor no arranca, el script se detiene y el resto sigue con la versión anterior.
+Si un servidor no arranca con la versión nueva, el script le vuelve a poner la anterior, se detiene, y el resto sigue con la anterior. Durante el despliegue, el balanceador envía cada clínica (por su IP) siempre al mismo servidor, y todos usan la misma imagen, así que comparten la clave de las acciones de Next.js (el secreto `NEXT_SERVER_ACTIONS_ENCRYPTION_KEY` del CI la mantiene además entre versiones). Así un formulario abierto no falla al cambiar de versión. Si aun así pasa, la pantalla se recarga sola una vez.
 
 **Volver atrás** (en menos de 5 minutos):
 
@@ -151,11 +169,13 @@ Por eso las migraciones siempre son compatibles con la versión anterior: primer
 - Se ejecutan **antes** de desplegar, como paso propio (`migrar.sh`), con `clinicsuite_owner` y `lock_timeout=5s`. Si una migración espera un cerrojo, falla en lugar de parar la agenda.
 - **Paso obligatorio de la PR 17 (concurrencia).** Antes de aplicar `20261213000500_concurrencia` sobre una base que ya tenga citas, `migrar.sh` ejecuta `infra/sql/solapes-citas.sql`.
   - Si encuentra citas solapadas, se detiene sin tocar nada. Hay que anular a mano la cita que sobre en cada pareja y repetir.
-  - Se puede ejecutar a mano con `psql "<owner.url>" -f infra/sql/solapes-citas.sql`, que no debe devolver ninguna fila.
+  - Si la comprobación misma falla (red, contraseña, base cambiando de nodo), `migrar.sh` **aborta**: nunca migra sin haber comprobado.
+  - Se puede ejecutar a mano en el worker con las variables de `owner.env` y `psql -f infra/sql/solapes-citas.sql`, que no debe devolver ninguna fila.
 - **Si una migración falla,** Prisma la marca como fallida (error P3009) y bloquea todas las siguientes. Se corrige la causa y, desde el worker:
 
   ```bash
-  docker run --rm -e DATABASE_URL="$(sudo cat /etc/clinicsuite/owner.url)" \
+  # con owner.env subido a mano (y borrado después): sudo shred -u /etc/clinicsuite/owner.env
+  sudo docker run --rm --env-file /etc/clinicsuite/owner.env \
     ghcr.io/annablanca1723/clinicsuite-migraciones:<commit> npx prisma migrate resolve --rolled-back <migración>
   ```
 
@@ -164,25 +184,29 @@ Por eso las migraciones siempre son compatibles con la versión anterior: primer
 | Capa | Qué | Recuperación |
 |---|---|---|
 | Exoscale (Premium-4) | Dos réplicas en espera y copias con vuelta a cualquier minuto, 31 días | Si cae el nodo, el cambio es automático. Ante un error humano, se restaura a un minuto concreto en una base nueva (consola o `exo dbaas`) |
-| cloudscale.ch | `pg_dump` **cada hora** (se guarda 3 días) y **cada noche** a las 02:30 (se guarda 30 días), cifrado con `age` antes de salir, con manifiesto de filas por tabla. Nadie puede borrarlo antes de tiempo | Se descarga, se descifra con `copias-clave.txt` y se hace `pg_restore` en una base nueva |
-| Restauración de prueba | Los domingos a las 05:00, el worker restaura la última copia externa en un PostgreSQL desechable. Comprueba la huella, las filas por tabla y los triggers de protección, y después lo borra todo | Si falla, salta una alerta. Una copia que nunca se ha restaurado no cuenta |
+| cloudscale.ch | `pg_dump` **cada hora** (se guarda 3 días) y **cada noche** a las 02:30 (se guarda 30 días), cifrado con `age` antes de salir, con el recuento de filas por tabla hecho en la misma instantánea que el volcado. Nadie puede borrarlo antes de tiempo | Se descarga, se descifra con `copias-clave.txt` y se hace `pg_restore` en una base nueva |
+| Restauración de prueba | Los domingos a las 05:00, el worker restaura la última copia externa en un PostgreSQL desechable. Comprueba la huella, que cada tabla tiene exactamente las filas del recuento y los triggers de protección, y después lo borra todo | Si falla, salta una alerta. Una copia que nunca se ha restaurado no cuenta |
 
 Objetivos del piloto: **RPO ≤ 5 min** (cuánto se puede perder) y **RTO ≤ 4 h** (cuánto se tarda en volver). Si se perdiera el centro de datos entero de Exoscale, como mucho **1 hora** de datos (última copia horaria). Una vez al trimestre se hace un simulacro completo con cronómetro y se anota.
 
-Comprobado en local (13/12/2026): la copia y la restauración de prueba funcionan sobre la base de la demo. La restauración rechaza una copia alterada («Huella distinta»).
+Comprobado en local (13/12/2026): la copia y la restauración de prueba funcionan sobre la base de la demo, también con filas borrándose y creándose sin parar durante la copia. La restauración rechaza una copia alterada («Huella distinta»).
 
 ## 8. Monitorización y alertas
 
 La máquina `monitor` vigila con Prometheus:
 - cada máquina (CPU, memoria y disco);
 - la entrada pública, `https://<dominio>/api/health` vista como la ve una clínica;
+- **cada servidor web por separado** (con dos servidores, la entrada sigue en verde aunque uno esté caído);
 - la edad de la última copia y de la última restauración buenas.
 
-Alertmanager envía un correo. Las S1 se repiten cada 30 min.
+En cada servidor web, un vigilante (`reiniciar-colgados.timer`, cada minuto) reinicia el contenedor si su comprobación «vivo» falla tres veces: Docker por sí solo no reinicia un proceso colgado.
+
+Alertmanager envía un correo. Las S1 se repiten cada 30 min. Grafana no está abierto a internet: se entra por túnel SSH (`ssh -L 3000:localhost:3000 ubuntu@<ip monitor>` y `http://localhost:3000`).
 
 | Alerta | Cuándo | Gravedad |
 |---|---|---|
 | EntradaCaida | Las clínicas no pueden entrar durante 2 min | S1 |
+| ServidorWebFuera | Un servidor web lleva 5 min sin responder «listo» | S2 |
 | CopiaDiariaAntigua | La última copia diaria externa tiene más de 26 h | S1 |
 | CopiaHorariaAntigua | La última copia horaria externa tiene más de 2 h | S2 |
 | RestauracionDePruebaAntigua | No hay restauración buena en 8 días | S2 |
@@ -195,6 +219,9 @@ Faltan las alertas de 5xx, latencia, cola y outbox: necesitan que la aplicación
 
 ## 9. Qué hacer si… (manuales cortos)
 
+- **Salta ServidorWebFuera.** Un servidor no responde «listo». El vigilante de cada servidor reinicia en 1-3 min un contenedor colgado. Si sigue fuera:
+  1. `ssh` al servidor: `sudo docker compose -p clinicsuite ps`, `sudo docker compose -p clinicsuite logs --tail 100 web`.
+  2. Si es una máquina nueva del grupo (Exoscale la recreó), su IP no está en el filtro de la base: `terraform apply` del entorno y después `desplegar.sh` con la versión actual.
 - **Salta EntradaCaida.**
   1. `curl https://<dominio>/api/health`. Si responde `db_unavailable`, es la base (siguiente punto).
   2. Si no responde: `ssh` a cada web y ejecutar `docker compose -p clinicsuite ps` y `logs --tail 100 web`.
@@ -216,7 +243,7 @@ Lo bloquean estos puntos del código, que van en sus propias PR con revisión:
    - Hasta entonces, staging funciona con un solo servidor y producción no se abre a datos reales.
 2. **Worker con cola** (P0-6): exportaciones, fotos y conservación fuera del proceso web.
 3. **Métricas y logs estructurados** de la aplicación (P0-13 y O4) y sus alertas.
-4. **Clave de datos clínicos en un KMS**, con rotación (`CUMPLIMIENTO.md`).
+4. **Clave de datos clínicos en un KMS de otro proveedor suizo** (§3), con rotación y *crypto-shredding* (`CUMPLIMIENTO.md`), más el contrato de auxiliar y la confirmación del abogado (§1). **Bloquea los datos reales**, y `desplegar.sh` no despliega producción sin ella.
 5. **E2E automático contra staging** tras cada despliegue, pruebas de carga y los dos simulacros (base caída y brecha).
 6. **Generador de datos de volumen** guardado en el repositorio, para staging.
 

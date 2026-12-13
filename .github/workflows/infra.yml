@@ -57,6 +57,8 @@ jobs:
           context: .
           target: web
           push: ${{ github.event_name == 'push' }}
+          secrets: |
+            next_actions_key=${{ secrets.NEXT_SERVER_ACTIONS_ENCRYPTION_KEY }}
           tags: ghcr.io/annablanca1723/clinicsuite:${{ github.sha }}
       - uses: docker/build-push-action@v6
         with:

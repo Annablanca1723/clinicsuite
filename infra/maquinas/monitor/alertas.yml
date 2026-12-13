@@ -8,6 +8,11 @@ groups:
         for: 2m
         labels: { gravedad: S1 }
         annotations: { resumen: "Las clínicas no pueden entrar ({{ $labels.instance }}). Manual: docs/DESPLIEGUE.md «Base caída o servicio caído»." }
+      - alert: ServidorWebFuera
+        expr: probe_success{job="servidores"} == 0
+        for: 5m
+        labels: { gravedad: S2 }
+        annotations: { resumen: "El servidor web {{ $labels.instance }} no responde «listo»: la clínica trabaja con capacidad reducida. Manual: docs/DESPLIEGUE.md §9." }
       - alert: CertificadoCaducaPronto
         expr: (probe_ssl_earliest_cert_expiry{job="entrada"} - time()) / 86400 < 14
         for: 1h
