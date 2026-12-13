@@ -235,7 +235,7 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput, e
  * guardó otra, se rechaza: si no, la segunda versión «borraría» lo que escribió la primera (ronda de pruebas 221:
  * médico y enfermería a la vez → la alergia al látex desaparecía de la anamnesis vigente y de los avisos).
  */
-export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>, baseVersion?: number) {
+export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>, baseVersion: number) {
   assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);
   // Una anamnesis en blanco no es «sin antecedentes»: pondría fecha nueva a la anamnesis sin que nadie haya
@@ -248,7 +248,8 @@ export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<
     // nunca chocan («leer el máximo + 1» sin bloqueo daba «Error inesperado»).
     await tx.$queryRaw`SELECT "id" FROM "Patient" WHERE "id" = ${patientId} FOR UPDATE`;
     const last = await tx.anamnesis.findFirst({ where: { patientId }, orderBy: { version: "desc" } });
-    if (baseVersion !== undefined && (last?.version ?? 0) !== baseVersion) {
+    // Obligatoria en todas las vías (revisión PR 36, O4): sin ella no hay forma de saber si se pisa otra versión.
+    if (!Number.isInteger(baseVersion) || (last?.version ?? 0) !== baseVersion) {
       throw new BusinessError("Otra persona ha guardado la anamnesis mientras la tenías abierta. No se ha guardado lo tuyo: revisa la versión nueva y vuelve a escribir tus cambios");
     }
     const a = await tx.anamnesis.create({

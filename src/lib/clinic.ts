@@ -52,6 +52,11 @@ export const clinicBillingInput = z.object({
   return d.vatRegistered ? d : { ...d, vatNumber: null };
 });
 
+/** Nombre de la clínica para textos dirigidos a la paciente (p. ej. la exportación legible). */
+export async function clinicDisplayName(clinicId: string): Promise<string | undefined> {
+  return (await db.clinic.findUnique({ where: { id: clinicId }, select: { name: true } }))?.name;
+}
+
 export async function getClinicBilling(ctx: Ctx) {
   assertCan(ctx, "settings.edit");
   return db.clinic.findUniqueOrThrow({

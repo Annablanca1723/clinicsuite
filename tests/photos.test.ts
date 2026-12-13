@@ -268,7 +268,7 @@ describe("fotos: derecho de acceso, retiradas y fin de conservación", () => {
     };
     const idle = await mk("Inactiva");
     const anam = await mk("Anamnesis");
-    await addAnamnesis(c.ctx.DOCTOR, anam.p.id, { alergias: "ninguna" });
+    await addAnamnesis(c.ctx.DOCTOR, anam.p.id, { alergias: "ninguna" }, 0);
     const appt = await mk("Cita");
     await db.appointment.create({ data: { clinicId: c.clinic.id, patientId: appt.p.id, serviceId: c.services.facial.id, roomId: c.room.id, practitionerId: c.users.DOCTOR.id, startsAt: recent, endsAt: new Date(recent.getTime() + 3600_000), status: "DONE", createdAt: longAgo } });
     const inv = await mk("Factura");

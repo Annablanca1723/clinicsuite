@@ -302,7 +302,7 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
   await assertPatient(ctx, patientId);
   const [consents, notes, injections, photos] = await Promise.all([
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
-    db.clinicalNote.findMany({ where: { patientId } }),
+    db.clinicalNote.findMany({ where: { patientId }, include: { author: { select: { name: true } } }, orderBy: { createdAt: "asc" } }),
     // Una inyección anotada en esta ficha por error, siendo de OTRA paciente (F14, C6), no es dato de esta.
     db.injectionRecord.findMany({
       where: { patientId, NOT: { void: { reasons: { has: "PACIENTE_EQUIVOCADA" } } } },
@@ -317,7 +317,7 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
     photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt, retractReason: p.retractReason, destroyedAt: p.destroyedAt })),
     consents,
-    notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
+    notes: notes.map((n) => ({ kind: n.kind, author: n.author.name, createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
       date: i.administeredAt, recordedAt: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
       // Las anulaciones y correcciones también son datos de la paciente (art. 25 nLPD): salen marcadas.

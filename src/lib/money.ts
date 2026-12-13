@@ -16,12 +16,13 @@ export interface LineInput {
   vatRateBp: number;
   /** Descuento de la línea en puntos básicos (1000 = 10 %). El IVA se calcula sobre el importe ya rebajado. */
   discountBp?: number;
+  /** Importe ya guardado de la línea (manda sobre el cálculo: p. ej. el resto de la última línea de un abono). */
+  lineTotalRappen?: number;
 }
 
 export function lineNet(l: LineInput): number {
   const d = l.discountBp ?? 0;
-  if (!d) return Math.round(l.quantity * l.unitPriceRappen);
-  // Con descuento, en enteros exactos (como round() de PostgreSQL, que lo comprueba igual): cantidad en
+  // Siempre en enteros exactos (como round() de PostgreSQL, que lo comprueba igual): cantidad en
   // centésimas × precio × (10000 − descuento) / 1 000 000, redondeado al céntimo (mitades hacia arriba).
   const num = BigInt(Math.round(l.quantity * 100)) * BigInt(l.unitPriceRappen) * BigInt(10000 - d);
   const den = BigInt(1_000_000);
@@ -41,7 +42,7 @@ export function invoiceTotals(lines: LineInput[]) {
   const byRate = new Map<number, number>();
   let subtotal = 0;
   for (const l of lines) {
-    const net = lineNet(l);
+    const net = l.lineTotalRappen ?? lineNet(l);
     subtotal += net;
     byRate.set(l.vatRateBp, (byRate.get(l.vatRateBp) ?? 0) + net);
   }

@@ -11,12 +11,12 @@ describe("anamnesis vacía (ronda, escenario 47)", () => {
   it("guardar el formulario en blanco no crea una versión nueva", async () => {
     const c = await makeClinic();
     const empty = { alergias: "", medicacion: "", anticoagulantes: "", embarazo: "", observaciones: "   " };
-    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, empty)).rejects.toThrow(/vacía/);
+    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, empty, 0)).rejects.toThrow(/vacía/);
     expect(await db.anamnesis.count({ where: { patientId: c.patient.id } })).toBe(0);
     // «Ninguna» es una respuesta: sí se guarda.
-    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { ...empty, alergias: "Ninguna" });
+    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { ...empty, alergias: "Ninguna" }, 0);
     // Vaciar una anamnesis que ya tenía respuestas tampoco deja una versión en blanco.
-    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, empty)).rejects.toThrow(/vacía/);
+    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, empty, 1)).rejects.toThrow(/vacía/);
     const list = await listAnamneses(c.ctx.DOCTOR, c.patient.id);
     expect(list.map((a) => a.version)).toEqual([1]);
     expect(list[0].data.alergias).toBe("Ninguna");
@@ -178,5 +178,81 @@ describe("anamnesis guardada a la vez por dos personas (ronda 2, escenario 221)"
     expect(await db.anamnesis.count({ where: { patientId: c.patient.id } })).toBe(3);
     // Un formulario sin versión de partida (-1) nunca pisa.
     await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, { observaciones: "x" }, -1)).rejects.toThrow(/Otra persona/);
+  });
+});
+
+describe("revisión de la PR 36", () => {
+  it("O2: 3 × 3,33 CHF con 10 % se abona entera en tres abonos (la última parte lleva el resto)", async () => {
+    const c = await makeClinic();
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Ampolla", quantity: 3, unitPriceRappen: 333, vatRateBp: 810, discountBp: 1000, kind: "PRODUCT" });
+    await issueInvoice(c.ctx.RECEPTION, inv.id);
+    const issued = await getInvoice(c.ctx.RECEPTION, inv.id);
+    const line = issued.lines[0];
+    expect(line.lineTotalRappen).toBe(899);
+    const a = await creditInvoice(c.ctx.OWNER, inv.id, { lines: [{ invoiceLineId: line.id, quantity: 1 }], reason: "a" });
+    const b = await creditInvoice(c.ctx.OWNER, inv.id, { lines: [{ invoiceLineId: line.id, quantity: 1 }], reason: "b" });
+    const last = await creditInvoice(c.ctx.OWNER, inv.id, { lines: "ALL", reason: "c" });
+    expect([a.subtotalRappen, b.subtotalRappen, last.subtotalRappen]).toEqual([300, 300, 299]);
+    expect(a.totalRappen + b.totalRappen + last.totalRappen).toBe(issued.totalRappen);
+    expect((await getInvoice(c.ctx.RECEPTION, inv.id)).status).toBe("CREDITED");
+    // La vista del abono final cuadra con lo guardado (usa el importe guardado, no el recalculado).
+    const shown = await getCreditNote(c.ctx.RECEPTION, inv.id, last.id);
+    expect(shown.vatBreakdown.reduce((s, x) => s + x.netRappen, 0)).toBe(299);
+  });
+
+  it("O2 en la base: la última parte de una línea tiene que llevar justo el resto", async () => {
+    const c = await makeClinic();
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Ampolla", quantity: 1, unitPriceRappen: 333, vatRateBp: 810, discountBp: 1000, kind: "PRODUCT" });
+    await issueInvoice(c.ctx.RECEPTION, inv.id);
+    const line = (await getInvoice(c.ctx.RECEPTION, inv.id)).lines[0];
+    await expect(db.$transaction(async (tx) => {
+      const n = await tx.creditNote.create({ data: { invoiceId: inv.id, clinicId: c.clinic.id, number: "C-2099-99998", reason: "x", subtotalRappen: 1, vatRappen: 0, totalRappen: 1, userId: c.users.OWNER.id } });
+      await tx.creditNoteLine.create({ data: { creditNoteId: n.id, invoiceLineId: line.id, description: "Ampolla", quantity: 1, unitPriceRappen: 333, vatRateBp: 810, discountBp: 1000, lineTotalRappen: 1 } });
+    })).rejects.toThrow(/resto de la línea/);
+  });
+
+  it("O3: la anamnesis no se cambia, no se borra y no se vacía por la base", async () => {
+    const c = await makeClinic();
+    const a = await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "Látex" }, 0);
+    await expect(db.anamnesis.update({ where: { id: a.id }, data: { data: "v1:otra" } })).rejects.toThrow(/no se cambia ni se borra/);
+    await expect(db.anamnesis.delete({ where: { id: a.id } })).rejects.toThrow(/no se cambia ni se borra/);
+    await expect(db.$executeRawUnsafe(`TRUNCATE "Anamnesis" CASCADE`)).rejects.toThrow(/no se puede vaciar/);
+    expect((await listAnamneses(c.ctx.DOCTOR, c.patient.id))[0].data.alergias).toBe("Látex");
+  });
+
+  it("O4: sin versión de partida no se guarda nunca", async () => {
+    const c = await makeClinic();
+    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "x" }, undefined as unknown as number)).rejects.toThrow(/Otra persona/);
+    await expect(addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "x" }, NaN)).rejects.toThrow(/Otra persona/);
+    expect(await db.anamnesis.count({ where: { patientId: c.patient.id } })).toBe(0);
+  });
+
+  it("m2: una factura TARDOC no acepta descuento (app y base)", async () => {
+    const c = await makeClinic();
+    const inv = await db.invoice.create({ data: { clinicId: c.clinic.id, patientId: c.patient.id, billingType: "TARDOC" } });
+    await expect(addLine(c.ctx.RECEPTION, inv.id, { description: "Consulta", quantity: 1, unitPriceRappen: 9000, vatRateBp: 0, discountBp: 1000 })).rejects.toThrow(/TARDOC no lleva descuentos/);
+    await expect(db.invoiceLine.create({ data: { invoiceId: inv.id, description: "x", quantity: 1, unitPriceRappen: 9000, vatRateBp: 0, discountBp: 1000, lineTotalRappen: 8100 } })).rejects.toThrow(/TARDOC no lleva descuentos/);
+  });
+
+  it("m3: ninguna línea lleva un importe distinto de cantidad × precio («descuento escondido»)", async () => {
+    const c = await makeClinic();
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await expect(db.invoiceLine.create({ data: { invoiceId: inv.id, description: "x", quantity: 2, unitPriceRappen: 10000, vatRateBp: 810, lineTotalRappen: 1000 } })).rejects.toThrow(/incorrecto/);
+    // lineNet (JS) y cs_line_net (base) coinciden en casos con decimales.
+    for (const [q, u, d] of [[1.15, 1999, 0], [0.29, 4950, 0], [2.5, 333, 1250], [99.99, 1, 9999], [3, 333, 1000]] as const) {
+      const [row] = await db.$queryRaw<{ n: bigint }[]>`SELECT public.cs_line_net(${q}::numeric, ${u}::int, ${d}::int) AS n`;
+      expect(Number(row.n)).toBe(lineNet({ quantity: q, unitPriceRappen: u, vatRateBp: 0, discountBp: d }));
+    }
+  });
+
+  it("m4: el autor de una nota no cambia y tiene que ser de la clínica de la paciente", async () => {
+    const { createTreatmentNote } = await import("@/modules/clinical");
+    const c = await makeClinic();
+    const other = await makeClinic();
+    const t = await createTreatmentNote(c.ctx.THERAPIST, c.patient.id, "Peeling");
+    await expect(db.clinicalNote.update({ where: { id: t.id }, data: { authorId: c.users.DOCTOR.id } })).rejects.toThrow(/no se pueden cambiar/);
+    await expect(db.clinicalNote.create({ data: { patientId: c.patient.id, authorId: other.users.THERAPIST.id, body: "x", kind: "TREATMENT" } })).rejects.toThrow(/clínica de la paciente/);
   });
 });
