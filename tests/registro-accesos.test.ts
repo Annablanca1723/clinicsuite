@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { db } from "@/lib/db";
 import { listAudit, AUDIT_PAGE_SIZE } from "@/lib/audit";
 import { AUDIT_LABEL } from "@/lib/audit-labels";
-import { csvCell, toCsv } from "@/lib/csv";
+import { csvCell, toCsv, RECALL_CSV_HEADER } from "@/lib/csv";
 import { zurichDayStart } from "@/lib/format";
 import { recordInjection } from "@/modules/clinical";
 import { lotRecall } from "@/modules/inventory";
@@ -79,6 +79,9 @@ describe("retirada de lote en CSV", () => {
     expect(csvCell("@SUM(A1)")).toBe("'@SUM(A1)");
     expect(csvCell("Meier; Laura")).toBe(`"Meier; Laura"`);
     expect(csvCell(null)).toBe("");
+    // Minimización (art. 6 nLPD, revisión PR 35): para avisar basta el contacto; ni zona ni dosis.
+    expect(RECALL_CSV_HEADER).toEqual(["Fecha de la inyección", "Estado", "Apellidos", "Nombre", "Teléfono", "Email", "Profesional"]);
+    expect(RECALL_CSV_HEADER.join(" ")).not.toMatch(/zona|dosis|cantidad/i);
     const csv = toCsv(["a", "b"], [["1", "2"]]);
     expect(csv.startsWith("﻿a;b\r\n1;2")).toBe(true);
   });

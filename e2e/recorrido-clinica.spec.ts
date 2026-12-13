@@ -244,6 +244,9 @@ test("recorrido completo: médico trata, recepción factura y cobra", async ({ p
   const csvText = await csvRes.text();
   expect(csvText).toContain(apellido);
   expect(csvText).toContain("Anulada: corregida (zona equivocada)");
+  // Sin zona ni dosis (minimización): la cabecera es la fijada y la zona no aparece.
+  expect(csvText.split("\r\n")[0]).toBe("\uFEFFFecha de la inyección;Estado;Apellidos;Nombre;Teléfono;Email;Profesional");
+  expect(csvText).not.toContain("entrecejo");
   await expect(page.locator("td", { hasText: "Distribuidor X" }).first()).toBeVisible();
   // Un lote de la demo con inyección sembrada (C4521A) también se abre.
   await page.goto("/stock");

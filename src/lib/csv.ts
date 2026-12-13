@@ -11,3 +11,6 @@ export function csvCell(v: unknown): string {
 export function toCsv(header: string[], rows: unknown[][]): string {
   return "﻿" + [header, ...rows].map((r) => r.map(csvCell).join(";")).join("\r\n") + "\r\n";
 }
+
+/** Columnas de la retirada de lote en CSV: contacto, fecha, estado y profesional; sin zona ni dosis (revisión PR 35). */
+export const RECALL_CSV_HEADER = ["Fecha de la inyección", "Estado", "Apellidos", "Nombre", "Teléfono", "Email", "Profesional"];
