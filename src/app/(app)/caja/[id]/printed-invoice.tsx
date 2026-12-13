@@ -31,7 +31,7 @@ const T: Record<Lang, Record<string, string>> = {
   // Inglés: textos de la parte de pago según la guía de SIX (Swiss Implementation Guidelines QR-bill).
   en: {
     invoice: "Invoice", date: "Date", due: "Payable by", vat: "VAT No.", provider: "Service provider", item: "Service", qty: "Quantity",
-    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total CHF", exempt: "exempt from VAT", cancelled: "CANCELLED", rounded: "(rounded to 5 cts.)",
+    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total CHF", exempt: "excluded from VAT", cancelled: "CANCELLED", rounded: "(rounded to 5 cts.)",
     receipt: "Receipt", payment: "Payment part", account: "Account / Payable to", reference: "Reference", info: "Additional information",
     payableBy: "Payable by", payableByBlank: "Payable by (name/address)", currency: "Currency", sum: "Amount", acceptance: "Acceptance point",
     cut: "Separate before paying in", treatment: "Date of service",

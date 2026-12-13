@@ -366,6 +366,7 @@ describe("idioma de la factura (S3, ronda de 117 pruebas, 72)", () => {
     await issueInvoice(c.ctx.RECEPTION, b.id);
     expect(((await db.invoice.findUniqueOrThrow({ where: { id: b.id } })).creditorSnapshot as { language: string }).language).toBe("fr");
     await expect(setInvoiceLanguage(c.ctx.RECEPTION, b.id, "it")).rejects.toThrow(/borrador/);
+    await expect(db.invoice.update({ where: { id: b.id }, data: { language: "it" } })).rejects.toThrow(/idioma de una factura emitida/);
 
     const e = await draftWith(c, 9000, 810);
     await setInvoiceLanguage(c.ctx.RECEPTION, e.id, "en");
