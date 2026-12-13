@@ -8,7 +8,7 @@ import { invoiceTotals, lineNet } from "@/lib/money";
 import type { DomainEvents } from "@/lib/events";
 import type { Ctx } from "@/lib/context";
 import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice } from "@/modules/patients";
-import { clinicIssuer, invoiceLanguage } from "@/lib/clinic";
+import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
 import { serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP } from "@/lib/vat";
 import { tardocConnector, validateTardoc } from "./tardoc";
@@ -61,7 +61,8 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
   if (existing) return;
   // El IVA del tratamiento estético depende de quién lo hace (src/lib/vat.ts), no de quién factura.
   const performer = await tx.user.findUnique({ where: { id: e.practitionerId }, select: { role: true, gln: true } });
-  const vatRateBp = serviceVatRateBp(e.service, performer);
+  // Un centro no inscrito en el IVA lo factura todo sin IVA.
+  const vatRateBp = (await clinicVatRegistered(ctx.clinicId, tx)) ? serviceVatRateBp(e.service, performer) : 0;
   const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp }]);
   const inv = await tx.invoice.create({
     data: {
@@ -153,6 +154,8 @@ export async function addLine(
   if (Math.abs(line.quantity * 100 - Math.round(line.quantity * 100)) > 1e-9) throw new BusinessError("La cantidad admite como mucho 2 decimales");
   if (!Number.isInteger(line.unitPriceRappen) || line.unitPriceRappen < 0) throw new BusinessError("Precio no válido");
   if (!(SWISS_VAT_RATES_BP as readonly number[]).includes(line.vatRateBp)) throw new BusinessError("Tipo de IVA no válido en Suiza");
+  // Un centro no inscrito en el IVA no puede cobrar IVA: la línea va sin IVA (la base lo comprueba también).
+  if (!(await clinicVatRegistered(ctx.clinicId))) line = { ...line, vatRateBp: 0 };
   const net = lineNet(line);
   if (line.unitPriceRappen > MAX_LINE_RAPPEN || net > MAX_LINE_RAPPEN) throw new BusinessError("Importe demasiado alto para una línea (máximo 500 000 CHF)");
   await db.$transaction(async (tx) => {
@@ -174,8 +177,12 @@ export async function removeLine(ctx: Ctx, invoiceId: string, lineId: string) {
 /** Profesionales que pueden constar como quien hizo el tratamiento (no recepción). */
 export async function listProviders(ctx: Ctx) {
   assertCan(ctx, "billing.view");
+  // En la clínica médica, dirección sin GLN es gerencia: no trata. En un salón, la dueña sí puede trabajar.
   return db.user.findMany({
-    where: { clinicId: ctx.clinicId, active: true, role: { in: ["OWNER", "DOCTOR", "NURSE", "THERAPIST"] } },
+    where: {
+      clinicId: ctx.clinicId, active: true,
+      OR: [{ role: { in: ["DOCTOR", "NURSE", "THERAPIST"] } }, { role: "OWNER", ...(ctx.edition === "MEDICAL" ? { gln: { not: null } } : {}) }],
+    },
     select: { id: true, name: true, role: true, gln: true },
     orderBy: { name: "asc" },
   });
@@ -232,8 +239,8 @@ export async function issueInvoice(ctx: Ctx, id: string) {
     }
 
     // Factura válida (art. 26 LIVA y QR-factura): quién factura, a quién, IVA, fecha, vencimiento y referencia.
-    if (full.lines.some((l) => l.vatRateBp > 0) && !issuer.vatNumber) {
-      throw new BusinessError("Para cobrar IVA, la factura necesita el nº de IVA de la clínica (Ajustes › Facturación)");
+    if (full.lines.some((l) => l.vatRateBp > 0) && !(issuer.vatRegistered && issuer.vatNumber)) {
+      throw new BusinessError("Este centro no está inscrito en el IVA y la factura tiene líneas con IVA: quítalas y vuelve a añadirlas (irán sin IVA), o pon el nº de IVA en Ajustes › Facturación");
     }
     const totals = invoiceTotals(full.lines.map((l) => ({ ...l, quantity: Number(l.quantity) })));
     if (totals.total <= 0) throw new BusinessError("Una factura de 0 CHF no se emite: quita la factura o añade el importe");

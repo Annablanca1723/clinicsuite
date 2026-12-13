@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { requireCtx } from "@/lib/session";
+import { EDITION_INFO } from "@/lib/edition";
 import { listAppointments } from "@/modules/scheduling";
 import { listStock } from "@/modules/inventory";
 import { listInvoices, dailyCash } from "@/modules/billing";
@@ -29,7 +30,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
       <Flash sp={sp} />
       <div>
         <h1 className="h1">Hoy, {fDate(new Date())}</h1>
-        <p className="text-sm text-stone-500">{mine ? "Tus citas" : "Todas las citas de la clínica"}</p>
+        <p className="text-sm text-stone-500">{mine ? "Tus citas" : `Todas las citas de ${EDITION_INFO[ctx.edition].business}`}</p>
       </div>
       <div className="grid gap-6 lg:grid-cols-3">
         <section className="card lg:col-span-2">

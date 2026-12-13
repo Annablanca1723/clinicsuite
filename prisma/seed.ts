@@ -19,7 +19,7 @@ async function main() {
     return;
   }
   const clinic = await db.clinic.create({ data: {
-    name: "Clínica Lumen", canton: "ZH", vatNumber: "CHE-123.456.788 MWST",
+    name: "Clínica Lumen", canton: "ZH", vatRegistered: true, vatNumber: "CHE-123.456.788 MWST",
     // Datos de ejemplo (IBAN de demostración de la guía de la QR-factura): no es una cuenta real.
     street: "Bahnhofstrasse", houseNumber: "12", postalCode: "8001", town: "Zürich", iban: "CH4431999123000889012", paymentTermDays: 30,
   } });

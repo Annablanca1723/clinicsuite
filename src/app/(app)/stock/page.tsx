@@ -97,7 +97,9 @@ export default async function Stock({ searchParams }: { searchParams: Promise<Re
             <input name="name" placeholder="Nombre" className="input md:col-span-2" required />
             <input name="brand" placeholder="Marca" className="input" />
             <select name="unit" className="input">
-              <option value="UNIT">Unidades (toxina)</option><option value="ML">ml (rellenos)</option><option value="PIECE">Piezas</option>
+              {ctx.edition === "MEDICAL"
+                ? <><option value="UNIT">Unidades (toxina)</option><option value="ML">ml (rellenos)</option><option value="PIECE">Piezas</option></>
+                : <><option value="PIECE">Piezas</option><option value="ML">ml</option><option value="UNIT">Unidades</option></>}
             </select>
             <input name="minStock" placeholder="Stock mínimo" inputMode="decimal" className="input" />
             {ctx.edition === "MEDICAL" && <label className="flex items-center gap-2 text-sm"><input type="checkbox" name="isInjectable" /> Es inyectable (exige lote)</label>}

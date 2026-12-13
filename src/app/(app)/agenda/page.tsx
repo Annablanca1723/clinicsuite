@@ -2,6 +2,7 @@ import "@/modules/wiring";
 import Link from "next/link";
 import type { AppointmentStatus } from "@prisma/client";
 import { requireCtx } from "@/lib/session";
+import { EDITION_INFO } from "@/lib/edition";
 import { completeAppointment, createAppointment, listAppointments, listResources, setAppointmentStatus } from "@/modules/scheduling";
 import { invoiceForAppointment } from "@/modules/billing";
 import { listPatients } from "@/modules/patients";
@@ -116,7 +117,7 @@ export default async function Agenda({ searchParams }: { searchParams: Promise<R
           <h2 className="h2 md:col-span-6">Nueva cita</h2>
           <input type="hidden" name="day" value={day} />
           <div className="md:col-span-2">
-            <label className="label">Paciente</label>
+            <label className="label">{EDITION_INFO[ctx.edition].client}</label>
             <select name="patientId" className="input" required>
               <option value="">Elige…</option>
               {patients.map((p) => <option key={p.id} value={p.id}>{p.lastName}, {p.firstName}</option>)}

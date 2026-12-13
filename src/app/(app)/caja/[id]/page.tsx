@@ -8,6 +8,7 @@ import { chf, parseChf, vatLabel } from "@/lib/money";
 import { fDate, isoDay, METHOD_LABEL, STATUS_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { PrintButton } from "@/components/print-button";
+import { EDITION_INFO } from "@/lib/edition";
 import { PrintedInvoice, type Creditor, type Debtor } from "./printed-invoice";
 
 const back = (id: string) => `/caja/${id}`;
@@ -56,6 +57,9 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
   const sp = await searchParams;
   const inv = await getInvoice(ctx, id);
   const edit = can(ctx, "billing.edit");
+  const medical = ctx.edition === "MEDICAL";
+  const T = EDITION_INFO[ctx.edition];
+  const vatRegistered = inv.clinic.vatRegistered;
   const providers = edit && inv.status === "DRAFT" && !inv.appointmentId ? await listProviders(ctx) : [];
   const paid = inv.payments.reduce((s, p) => s + p.amountRappen, 0);
   const due = inv.totalRappen - paid;
@@ -96,7 +100,7 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
           <div className="text-stone-600">{shownAddress || <span className="text-amber-700">Sin dirección (obligatoria en facturas de más de 400 CHF)</span>}</div>
           {inv.billingType === "TARDOC" && <div className="text-stone-600">Caja: {inv.status === "DRAFT" ? (inv.patient.insurer ?? "falta") : inv.billedInsurer}</div>}
           <div className="text-stone-500" data-testid="service-line">
-            Tratamiento del {inv.serviceDate ? fDate(inv.serviceDate) : <span className="text-amber-700">sin fecha (al emitir se pondrá la de hoy)</span>}
+            {inv.serviceDate ? <>{T.service} del {fDate(inv.serviceDate)}</> : <span className="text-amber-700">{T.service}: sin fecha (al emitir se pondrá la de hoy)</span>}
             {inv.provider ? <> · lo hizo {inv.provider.name}</> : <> · <span className="text-amber-700">sin profesional indicado</span></>}
           </div>
         </div>
@@ -147,9 +151,9 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
         <div className="no-print space-y-4">
           {!inv.appointmentId && (
             <form action={service} className="card grid gap-2 md:grid-cols-6" data-testid="service-form">
-              <h2 className="h2 md:col-span-6">Tratamiento</h2>
+              <h2 className="h2 md:col-span-6">{T.service}</h2>
               <input type="hidden" name="id" value={id} />
-              <label className="text-sm md:col-span-2">Fecha del tratamiento
+              <label className="text-sm md:col-span-2">Fecha del {T.service.toLowerCase()}
                 <input type="date" name="serviceDate" className="input" defaultValue={inv.serviceDate ? inv.serviceDate.toISOString().slice(0, 10) : isoDay(new Date())} max={isoDay(new Date())} required />
               </label>
               <label className="text-sm md:col-span-3">Lo hizo
@@ -159,18 +163,23 @@ export default async function InvoicePage({ params, searchParams }: { params: Pr
                 </select>
               </label>
               <button className="btn self-end">Guardar</button>
-              <p className="text-xs text-stone-500 md:col-span-6">Un tratamiento estético solo va sin IVA si lo hace el médico en persona; si lo hace enfermería o una esteticista lleva el 8,1 %.</p>
+              {medical && vatRegistered && <p className="text-xs text-stone-500 md:col-span-6">Un tratamiento estético solo va sin IVA si lo hace el médico en persona; si lo hace enfermería o una esteticista lleva el 8,1 %.</p>}
             </form>
           )}
           <form action={add} className="card grid gap-2 md:grid-cols-6">
             <h2 className="h2 md:col-span-6">Añadir línea</h2>
             <input type="hidden" name="id" value={id} />
-            <input name="description" placeholder="Concepto (tratamiento, producto…)" className="input md:col-span-3" required />
+            <input name="description" placeholder={`Concepto (${T.service.toLowerCase()}, producto…)`} className="input md:col-span-3" required />
             <input name="quantity" placeholder="Cant." defaultValue="1" className="input" />
             <input name="price" placeholder="Precio CHF" className="input" required />
-            <select name="vat" className="input" defaultValue={inv.billingType === "TARDOC" ? "0" : "810"}>
-              <option value="810">IVA 8,1 %</option><option value="260">IVA 2,6 %</option><option value="0">Sin IVA (tratamiento médico)</option>
-            </select>
+            {vatRegistered ? (
+              <select name="vat" className="input" defaultValue={inv.billingType === "TARDOC" ? "0" : "810"}>
+                <option value="810">IVA 8,1 %</option><option value="260">IVA 2,6 %</option>
+                <option value="0">{medical ? "Sin IVA (tratamiento médico)" : "Sin IVA"}</option>
+              </select>
+            ) : (
+              <><input type="hidden" name="vat" value="0" /><span className="self-center text-xs text-stone-500" data-testid="no-vat">Sin IVA (no sujeto)</span></>
+            )}
             {inv.billingType === "TARDOC" && <input name="tardocCode" placeholder="Código TARDOC" className="input md:col-span-2" />}
             <button className="btn md:col-span-6">Añadir</button>
           </form>

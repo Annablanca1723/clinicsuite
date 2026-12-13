@@ -12,7 +12,7 @@ export async function makeClinic() {
   n++;
   const tag = `${Date.now()}-${n}`;
   const clinic = await db.clinic.create({
-    data: { name: `Clínica test ${tag}`, street: "Bahnhofstrasse", houseNumber: "1", postalCode: "8001", town: "Zürich", iban: "CH9300762011623852957", vatNumber: "CHE-123.456.788 MWST" },
+    data: { name: `Clínica test ${tag}`, street: "Bahnhofstrasse", houseNumber: "1", postalCode: "8001", town: "Zürich", iban: "CH9300762011623852957", vatRegistered: true, vatNumber: "CHE-123.456.788 MWST" },
   });
   const roles: Role[] = ["OWNER", "DOCTOR", "NURSE", "THERAPIST", "RECEPTION"];
   const ctx = {} as Record<Role, Ctx>;
