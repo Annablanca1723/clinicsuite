@@ -365,6 +365,10 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
   it("edición estética: dirección exporta los datos de la clienta (sin nada médico)", async () => {
     useStore();
     const b = await makeBeautyClinic();
+    // Con una factura (borrador): sus campos de seguro y TARDOC tampoco deben salir en el LEEME del salón.
+    const { addLine, createInvoice } = await import("@/modules/billing");
+    const inv = await createInvoice(b.ctx.RECEPTION, b.patient.id);
+    await addLine(b.ctx.RECEPTION, inv.id, { description: "Manicura", quantity: 1, unitPriceRappen: 8000, vatRateBp: 810, discountBp: 1000 });
     await requestExport(b.ctx.OWNER, b.patient.id);
     await runAll();
     const [r] = await listExports(b.ctx.OWNER, b.patient.id);
@@ -377,7 +381,7 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
     // Ronda 3, 247: en el salón el LEEME no habla de seguro, AVS, alertas médicas ni fotos.
     const html = files.get("LEEME-datos.html")!.toString();
     expect(html).toContain(b.patient.lastName);
-    expect(html).not.toMatch(/AVS|Seguro básico|Caja de seguro|Alertas médicas|carpeta «fotos»|Versión/);
+    expect(html).not.toMatch(/AVS|Seguro básico|Caja de seguro|Alertas médicas|carpeta «fotos»|Versión|TARDOC|asegurado/);
   });
 
   it("fotos que fallan la comprobación de integridad: la exportación falla (no entrega algo incompleto sin avisar)", async () => {

@@ -95,15 +95,18 @@ export function untranslatedKeys(v: unknown, out = new Set<string>()): Set<strin
 }
 
 // En el salón (SalonSuite) no hay datos de salud: esos campos van siempre vacíos y solo confunden (ronda 3, 247).
-const MEDICAL_PATIENT_KEYS = ["basicInsurance", "insurer", "insuranceNumber", "ahvNumber", "alerts"];
+const MEDICAL_KEYS = new Set(["basicInsurance", "insurer", "insuranceNumber", "ahvNumber", "alerts", "billedInsurer", "billedInsuranceNumber", "billedAhvNumber", "tardocCode", "curative", "billingType"]);
+const withoutMedical = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(withoutMedical) : isPlain(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !MEDICAL_KEYS.has(k)).map(([k, x]) => [k, withoutMedical(x)])) : v;
 
 export function readableExportHtml(data: Record<string, unknown>, clinicName?: string, edition: "MEDICAL" | "BEAUTY" = "MEDICAL"): string {
   data = { ...data };
   if (isPlain(data.patient)) {
     // «Versión» de la ficha es un contador interno (bloqueo optimista), no un dato de la paciente.
     const patient = Object.fromEntries(Object.entries(data.patient).filter(([k]) => k !== "version"));
-    data.patient = edition === "BEAUTY" ? Object.fromEntries(Object.entries(patient).filter(([k]) => !MEDICAL_PATIENT_KEYS.includes(k))) : patient;
+    data.patient = patient;
   }
+  if (edition === "BEAUTY") data = withoutMedical(data) as Record<string, unknown>;
   if (edition === "BEAUTY" && (data.photoFiles === null || data.photoFiles === undefined)) delete data.photoFiles;
   const hasPhotos = Array.isArray(data.photoFiles) && data.photoFiles.length > 0;
   const p = isPlain(data.patient) ? data.patient : {};
