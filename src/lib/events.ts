@@ -24,8 +24,11 @@ export interface DomainEvents {
       name: string;
       priceRappen: number;
       vatRateBp: number;
-      /** FIXED: vale vatRateBp. AESTHETIC: el IVA depende de si lo hace el médico en persona (src/lib/vat.ts). */
-      vatRule: "FIXED" | "AESTHETIC";
+      /**
+       * FIXED: vale vatRateBp. AESTHETIC: el IVA depende de si lo hace el médico en persona. CURATIVE: sin IVA
+       * si lo hace un profesional sanitario (src/lib/vat.ts).
+       */
+      vatRule: "FIXED" | "AESTHETIC" | "CURATIVE";
       billingType: "PRIVATE" | "TARDOC";
       tardocCode: string | null;
     };

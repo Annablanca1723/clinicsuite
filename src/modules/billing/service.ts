@@ -174,6 +174,7 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
   const performer = await tx.user.findUnique({ where: { id: e.practitionerId }, select: { role: true, gln: true } });
   // Un centro no inscrito en el IVA lo factura todo sin IVA.
   const vatRateBp = (await clinicVatRegistered(ctx.clinicId, tx)) ? serviceVatRateBp(e.service, performer) : 0;
+  const curative = vatRateBp === 0 && e.service.vatRule === "CURATIVE";
   const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp }]);
   const inv = await tx.invoice.create({
     data: {
@@ -192,16 +193,16 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
           quantity: 1,
           unitPriceRappen: e.service.priceRappen,
           vatRateBp,
-          // Un servicio configurado sin IVA fijo es asistencia curativa (src/lib/vat.ts); lo estético del médico
-          // sale al 0 % por la regla AESTHETIC y no necesita la marca.
-          curative: vatRateBp === 0 && e.service.vatRule === "FIXED",
+          // Solo un servicio clasificado expresamente como curativo marca la línea (revisión fiscal PR 26); un
+          // «sin IVA fijo» no basta. Lo estético del médico sale al 0 % por la regla AESTHETIC sin marca.
+          curative,
           tardocCode: e.service.tardocCode,
           lineTotalRappen: e.service.priceRappen,
         },
       },
     },
   });
-  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp, curative: vatRateBp === 0 && e.service.vatRule === "FIXED" }, tx);
+  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp, curative }, tx);
 }
 
 export async function exportBilling(ctx: Ctx, patientId: string) {

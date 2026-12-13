@@ -1,5 +1,7 @@
 // IVA de un servicio según quién hace el tratamiento (revisión fiscal PR 13).
-// - Curativo por profesional autorizado: excluido del IVA (art. 21 al. 2 núm. 3 LIVA). Se configura como FIXED 0.
+// - Curativo por profesional autorizado: excluido del IVA (art. 21 al. 2 núm. 3 LIVA). Se configura como CURATIVE
+//   (clasificación expresa; revisión fiscal PR 26): solo así la línea de la cita sale marcada «curativa».
+//   Un FIXED 0 NO cuenta como curativo: si lo hace enfermería, la factura no se emite sin la marca.
 // - Solo estético: excluido SOLO si lo hace personalmente un médico o dentista autorizado en Suiza
 //   (art. 34 al. 3 letra a OIVA; práctica AFC). Si lo hace enfermería o una esteticista, 8,1 %, también con
 //   supervisión médica mientras la fiduciaria no confirme otra cosa.
@@ -16,6 +18,10 @@ export function serviceVatRateBp(
   performer: { role: Role; gln: string | null } | null,
 ): number {
   if (service.vatRule === "FIXED") return service.vatRateBp;
+  if (service.vatRule === "CURATIVE") {
+    // Asistencia curativa (art. 21 al. 2 núm. 3 LIVA): solo excluida si la presta un profesional sanitario.
+    return performer && (performer.role === "NURSE" || isPhysician({ role: performer.role, physician: !!performer.gln })) ? 0 : STANDARD_VAT_BP;
+  }
   return performer && isPhysician({ role: performer.role, physician: !!performer.gln }) ? 0 : STANDARD_VAT_BP;
 }
 
