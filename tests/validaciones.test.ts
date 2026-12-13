@@ -1,5 +1,8 @@
 // Fichas repetidas, fechas imposibles y citas a deshoras (ronda de 117 pruebas: 17, 18, 19, 55, 56).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+vi.mock("server-only", () => ({}));
+import { randomUUID } from "node:crypto";
+import { runOnce } from "@/lib/actions";
 import { db } from "@/lib/db";
 import { createPatient, DuplicatePatientError, updatePatient } from "@/modules/patients";
 import { checkAppointmentTime, createAppointment } from "@/modules/scheduling";
@@ -14,7 +17,7 @@ describe("fichas repetidas (17)", () => {
       await expect(createPatient(c.ctx.RECEPTION, { firstName, lastName, birthDate: "1980-04-02" })).rejects.toBeInstanceOf(DuplicatePatientError);
     }
     // Sin fecha en la nueva: también puede ser la misma persona.
-    await expect(createPatient(c.ctx.RECEPTION, { firstName: "Jürg", lastName: "Müller" })).rejects.toThrow(/Ya hay una ficha de «Jürg Müller» nacida el 02\.04\.1980/);
+    await expect(createPatient(c.ctx.RECEPTION, { firstName: "Jürg", lastName: "Müller" })).rejects.toThrow(/Ya hay una ficha con el mismo nombre/);
     expect(await db.patient.count({ where: { clinicId: c.clinic.id, lastName: { in: ["Müller", "MULLER", "Müller "] } } })).toBe(1);
   });
 
@@ -24,6 +27,35 @@ describe("fichas repetidas (17)", () => {
     await createPatient(c.ctx.RECEPTION, { firstName: "Anna", lastName: "Meier", birthDate: "1991-01-01" });
     await createPatient(c.ctx.RECEPTION, { firstName: "Anna", lastName: "Meier", birthDate: "1990-01-01" }, { allowDuplicate: true });
     expect(await db.patient.count({ where: { clinicId: c.clinic.id, firstName: "Anna", lastName: "Meier" } })).toBe(3);
+  });
+
+  it("revisión PR 25: el aviso vuelve a la página SIN nombre ni fecha de nacimiento en la dirección", async () => {
+    const c = await makeClinic();
+    await createPatient(c.ctx.RECEPTION, { firstName: "Jürg", lastName: "Müller", birthDate: "1980-04-02" });
+    const form = new FormData();
+    form.set("_once", randomUUID());
+    let url = "";
+    try {
+      await runOnce(form, c.ctx.RECEPTION, "/pacientes", () => createPatient(c.ctx.RECEPTION, { firstName: "Jürg", lastName: "Müller", birthDate: "1980-04-02" }));
+    } catch (e) {
+      url = ((e as { digest?: string }).digest ?? "").split(";")[2] ?? "";
+    }
+    const shown = decodeURIComponent(url.replace(/\+/g, " "));
+    expect(shown).toMatch(/error=Ya hay una ficha con el mismo nombre/);
+    for (const leak of ["Jürg", "Müller", "Jurg", "Muller", "1980", "02.04", "2.4."]) expect(shown).not.toContain(leak);
+  });
+
+  it("revisión PR 25: «Es otra persona» queda en el registro, con la ficha parecida (solo ids)", async () => {
+    const c = await makeClinic();
+    const first = await createPatient(c.ctx.RECEPTION, { firstName: "Nina", lastName: "Graf", birthDate: "1975-03-03" });
+    const second = await createPatient(c.ctx.RECEPTION, { firstName: "Nina", lastName: "Graf", birthDate: "1975-03-03" }, { allowDuplicate: true });
+    const log = await db.auditLog.findFirstOrThrow({ where: { action: "patient.create", entityId: second.id } });
+    expect(log.userId).toBe(c.users.RECEPTION.id);
+    expect(log.detail).toEqual({ allowDuplicate: true, similarTo: first.id });
+    expect(JSON.stringify(log.detail)).not.toMatch(/Nina|Graf|1975/);
+    // Sin ficha parecida, la casilla no deja rastro falso.
+    const third = await createPatient(c.ctx.RECEPTION, { firstName: "Otra", lastName: "Persona" }, { allowDuplicate: true });
+    expect((await db.auditLog.findFirstOrThrow({ where: { action: "patient.create", entityId: third.id } })).detail).toBeNull();
   });
 
   it("solo dentro de la misma clínica", async () => {

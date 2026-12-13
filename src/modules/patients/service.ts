@@ -178,21 +178,20 @@ export async function findDuplicatePatient(ctx: Ctx, d: { firstName: string; las
 }
 
 export class DuplicatePatientError extends BusinessError {
-  constructor(public readonly existingId: string, name: string, birth: Date | null) {
-    super(`Ya hay una ficha de «${name}»${birth ? ` nacida el ${birth.toLocaleDateString("de-CH", { timeZone: "UTC", day: "2-digit", month: "2-digit", year: "numeric" })}` : ""}. Búscala en la lista. Si es otra persona con el mismo nombre, marca «Es otra persona» y vuelve a crearla`);
-    this.name = "DuplicatePatientError";
+  // El mensaje acaba en la dirección de la página (aviso tras el formulario): sin nombre ni fecha de nacimiento.
+  constructor(public readonly existingId: string) {
+    super("Ya hay una ficha con el mismo nombre y la misma fecha de nacimiento (o sin fecha). Búscala en la lista. Si es otra persona con el mismo nombre, marca «Es otra persona» y vuelve a crearla");
   }
 }
 
 export async function createPatient(ctx: Ctx, input: PatientInput, opts: { allowDuplicate?: boolean } = {}) {
   assertCan(ctx, "patient.edit");
   const data = toData(ctx, input);
-  if (!opts.allowDuplicate) {
-    const dup = await findDuplicatePatient(ctx, data);
-    if (dup) throw new DuplicatePatientError(dup.id, `${data.firstName} ${data.lastName}`, dup.birthDate);
-  }
+  const dup = await findDuplicatePatient(ctx, data);
+  if (dup && !opts.allowDuplicate) throw new DuplicatePatientError(dup.id);
   const p = await db.patient.create({ data: { ...data, clinicId: ctx.clinicId } });
-  await audit(ctx, "patient.create", "Patient", p.id);
+  // «Es otra persona» queda en el registro con la ficha parecida (solo ids), para poder revisarlo después.
+  await audit(ctx, "patient.create", "Patient", p.id, dup ? { allowDuplicate: true, similarTo: dup.id } : undefined);
   return p;
 }
 
