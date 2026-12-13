@@ -35,6 +35,7 @@ module "entorno" {
   entorno      = "produccion"
   zona         = var.zona
   dominio      = var.dominio
+  zona_dns     = var.zona_dns
   email_avisos = var.email_avisos
   clave_ssh    = var.clave_ssh
   ips_admin    = var.ips_admin
