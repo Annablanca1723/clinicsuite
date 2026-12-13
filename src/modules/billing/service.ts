@@ -11,20 +11,128 @@ import { assertPatient, billingAddress, billsBasicInsurance, insuranceForInvoice
 import { clinicIssuer, clinicVatRegistered, invoiceLanguage } from "@/lib/clinic";
 import { referenceFor } from "./qrbill";
 import { serviceVatRateBp, swissDay, SWISS_VAT_RATES_BP } from "@/lib/vat";
+import { nextIsoDay, parseIsoDay, zurichDayStart } from "@/lib/format";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
 
-export async function listInvoices(ctx: Ctx, status?: string) {
+/** Facturas por página en Caja: con miles, se pagina y se dice cuántas hay (nunca se corta en silencio). */
+export const INVOICE_PAGE_SIZE = 50;
+const INVOICE_STATUSES = ["DRAFT", "ISSUED", "PAID", "CANCELLED"] as const;
+
+export interface InvoiceFilter {
+  /** DRAFT, ISSUED, PAID, CANCELLED; cualquier otro valor = todas. */
+  status?: string;
+  /** Solo emitidas sin cobrar cuyo último día de pago ya pasó. */
+  overdue?: boolean;
+  /** Días «AAAA-MM-DD» (hora suiza), ambos incluidos; fecha de emisión, o de creación si es un borrador. */
+  from?: string;
+  to?: string;
+  /**
+   * Paginación por posición fija (revisión fiscal PR 23, M1): «después de» o «antes de» una factura concreta, no
+   * «página N». Así, cobrar una factura mientras se recorre «Pendientes» no hace que otra se salte, y los
+   * borradores nuevos no hacen que una salga dos veces. Si vienen los dos, manda `after`.
+   */
+  after?: string;
+  before?: string;
+  pageSize?: number;
+}
+
+/** Primer instante en que una factura ya está vencida: el día siguiente a su vencimiento (hora suiza; M3). */
+export function overdueSince(now = new Date()): Date {
+  return zurichDayStart(now.toLocaleDateString("sv-SE", { timeZone: "Europe/Zurich" }));
+}
+
+/** ¿Vencida? La factura dice «pagadera hasta el día X»: durante todo ese día todavía no lo está. */
+export const isOverdue = (inv: { status: string; dueAt: Date | null }, now = new Date()) =>
+  inv.status === "ISSUED" && !!inv.dueAt && inv.dueAt < overdueSince(now);
+
+type Cursor = { createdAt: Date; id: string };
+const encodeCursor = (r: Cursor) => Buffer.from(`${r.createdAt.toISOString()}|${r.id}`).toString("base64url");
+function decodeCursor(s: string | undefined): Cursor | null {
+  if (!s || s.length > 200) return null;
+  const [iso, id] = Buffer.from(s, "base64url").toString("utf8").split("|");
+  const createdAt = new Date(iso ?? "");
+  return id && /^[A-Za-z0-9_-]{1,80}$/.test(id) && !Number.isNaN(createdAt.getTime()) ? { createdAt, id } : null;
+}
+
+function invoiceWhere(ctx: Ctx, f: InvoiceFilter): Prisma.InvoiceWhereInput {
+  const status = INVOICE_STATUSES.find((s) => s === f.status);
+  const and: Prisma.InvoiceWhereInput[] = [{ clinicId: ctx.clinicId }];
+  if (f.overdue) and.push({ status: "ISSUED", dueAt: { lt: overdueSince() } });
+  else if (status) and.push({ status });
+  const from = parseIsoDay(f.from), to = parseIsoDay(f.to);
+  if (from || to) {
+    const range: Prisma.DateTimeFilter = {};
+    if (from) range.gte = zurichDayStart(from);
+    if (to) range.lt = zurichDayStart(nextIsoDay(to));
+    and.push({ OR: [{ issuedAt: range }, { issuedAt: null, createdAt: range }] });
+  }
+  return { AND: and };
+}
+
+/**
+ * Facturas de Caja, por páginas de posición fija, con el total y las sumas del filtro (todas las que cumplen, no
+ * solo la página): la ronda de 117 pruebas (110) encontró 386 pendientes de las que solo se veían 200, sin aviso.
+ * Todo se lee en una sola instantánea (RepeatableRead): la lista y los totales cuadran entre sí.
+ */
+export async function listInvoices(ctx: Ctx, f: InvoiceFilter = {}) {
   assertCan(ctx, "billing.view");
-  const rows = await db.invoice.findMany({
-    where: { clinicId: ctx.clinicId, ...(status && { status: status as never }) },
-    include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
-    orderBy: { createdAt: "desc" },
-    take: 200,
-  });
-  await audit(ctx, "invoice.list", "Invoice", null, { status: status ?? null, count: rows.length });
-  return rows;
+  const pageSize = Math.min(Math.max(1, Math.floor(Number.isFinite(f.pageSize) ? f.pageSize! : INVOICE_PAGE_SIZE)), 200);
+  const where = invoiceWhere(ctx, f);
+  const after = decodeCursor(f.after);
+  const before = after ? null : decodeCursor(f.before);
+  // Orden: más recientes primero, (createdAt, id) desc. «after» = más antiguas que el cursor; «before» = más nuevas.
+  const keyset: Prisma.InvoiceWhereInput | null = after
+    ? { OR: [{ createdAt: { lt: after.createdAt } }, { createdAt: after.createdAt, id: { lt: after.id } }] }
+    : before
+      ? { OR: [{ createdAt: { gt: before.createdAt } }, { createdAt: before.createdAt, id: { gt: before.id } }] }
+      : null;
+  const dir = before ? "asc" : "desc";
+  const live = { AND: [where, { status: { in: ["ISSUED", "PAID"] as ("ISSUED" | "PAID")[] } }] };
+  const [found, count, billed, issued, paidOfIssued] = await db.$transaction(
+    [
+      db.invoice.findMany({
+        where: keyset ? { AND: [where, keyset] } : where,
+        include: { patient: { select: { firstName: true, lastName: true } }, payments: true },
+        orderBy: [{ createdAt: dir }, { id: dir }],
+        take: pageSize + 1, // una de más: ¿hay otra página en esa dirección?
+      }),
+      db.invoice.count({ where }),
+      // Facturado = emitidas + pagadas; las anuladas y los borradores no cuentan (M2).
+      db.invoice.aggregate({ where: live, _sum: { totalRappen: true } }),
+      // Pendiente de cobro = emitidas del filtro menos lo ya cobrado de ellas (cobros parciales).
+      db.invoice.aggregate({ where: { AND: [where, { status: "ISSUED" }] }, _sum: { totalRappen: true } }),
+      db.payment.aggregate({ where: { invoice: { AND: [where, { status: "ISSUED" }] } }, _sum: { amountRappen: true } }),
+    ],
+    { isolationLevel: "RepeatableRead" },
+  );
+  const more = found.length > pageSize;
+  const page = found.slice(0, pageSize);
+  const rows = before ? page.reverse() : page;
+  const first = rows[0], last = rows[rows.length - 1];
+  // Siguiente (más antiguas): si al ir hacia atrás llegamos aquí desde una posterior, o si sobró una fila.
+  const nextCursor = last && (before ? true : more) ? encodeCursor(last) : null;
+  // Anterior (más nuevas): si veníamos de un cursor «after», o si al ir hacia atrás sobró una fila.
+  const prevCursor = first && (after ? true : before ? more : false) ? encodeCursor(first) : null;
+  await audit(ctx, "invoice.list", "Invoice", null, { status: f.status ?? null, overdue: !!f.overdue, count: rows.length, total: count, cursor: !!(after || before) });
+  return {
+    rows,
+    total: count,
+    pageSize,
+    nextCursor,
+    prevCursor,
+    /** Facturado: suma de las emitidas y pagadas del filtro (sin anuladas ni borradores). */
+    billedRappen: billed._sum.totalRappen ?? 0,
+    /** Pendiente de cobro: emitidas del filtro menos lo ya cobrado de ellas. */
+    openRappen: Math.max(0, (issued._sum.totalRappen ?? 0) - (paidOfIssued._sum.amountRappen ?? 0)),
+  };
+}
+
+/** Cuántas facturas quedan por cerrar (borradores y emitidas sin cobrar), sin límite. */
+export async function openInvoiceCount(ctx: Ctx) {
+  assertCan(ctx, "billing.view");
+  return db.invoice.count({ where: { clinicId: ctx.clinicId, status: { in: ["DRAFT", "ISSUED"] } } });
 }
 
 export async function getInvoice(ctx: Ctx, id: string) {

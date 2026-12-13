@@ -3,7 +3,7 @@ import { requireCtx } from "@/lib/session";
 import { EDITION_INFO } from "@/lib/edition";
 import { listAppointments } from "@/modules/scheduling";
 import { listStock } from "@/modules/inventory";
-import { listInvoices, dailyCash } from "@/modules/billing";
+import { dailyCash, openInvoiceCount } from "@/modules/billing";
 import { can } from "@/lib/rbac";
 import { chf } from "@/lib/money";
 import { fDate, fTime, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
@@ -22,7 +22,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
     load("citas", () => listAppointments(ctx, from, to)),
     load("stock", async () => (can(ctx, "stock.view") ? listStock(ctx) : [])),
     load("caja", async () => (billing
-      ? { cash: await dailyCash(ctx, new Date()), pending: (await listInvoices(ctx)).filter((i) => i.status === "DRAFT" || i.status === "ISSUED") }
+      ? { cash: await dailyCash(ctx, new Date()), pending: await openInvoiceCount(ctx) }
       : null)),
   ]);
   const appts = apptsR.ok ? apptsR.value : [];
@@ -32,7 +32,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
   const low = stock.filter((p) => p.low);
   const expiring = stock.flatMap((p) => p.lots.filter((l) => l.expiringSoon).map((l) => ({ p, l })));
   const cash = cashR.ok ? cashR.value?.cash ?? null : null;
-  const pending = cashR.ok ? cashR.value?.pending ?? [] : [];
+  const pending = cashR.ok ? cashR.value?.pending ?? 0 : 0;
 
   return (
     <div className="space-y-6">
@@ -76,7 +76,7 @@ export default async function Today({ searchParams }: { searchParams: Promise<Re
             <section className="card">
               <h2 className="h2">Caja de hoy</h2>
               <div className="text-2xl font-semibold">{chf(cash.total)}</div>
-              <p className="text-sm text-stone-500">{cash.count} cobros · {pending.length} facturas por cerrar</p>
+              <p className="text-sm text-stone-500">{cash.count} cobros · {pending} facturas por cerrar</p>
             </section>
           )}
           {can(ctx, "stock.view") && (
