@@ -206,8 +206,8 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
   const vatRateBp = vatRegistered ? serviceVatRateBp(e.service, performer) : 0;
   // «Asistencia sanitaria curativa» es un dato de salud: solo en la edición médica y en un centro inscrito en el IVA
   // (mismo criterio que la casilla de caja). En un salón o un centro sin IVA todo va al 0 % y la marca sería falsa
-  // (revisión PR 37, C1).
-  const curative = ctx.edition === "MEDICAL" && vatRegistered && vatRateBp === 0 && e.service.vatRule === "FIXED";
+  // (revisión PR 37, C1). Solo un servicio clasificado expresamente como curativo la marca (revisión fiscal PR 26/27).
+  const curative = ctx.edition === "MEDICAL" && vatRegistered && vatRateBp === 0 && e.service.vatRule === "CURATIVE";
   const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp }]);
   const inv = await tx.invoice.create({
     data: {
@@ -226,8 +226,8 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
           quantity: 1,
           unitPriceRappen: e.service.priceRappen,
           vatRateBp,
-          // Un servicio configurado sin IVA fijo es asistencia curativa (src/lib/vat.ts); lo estético del médico
-          // sale al 0 % por la regla AESTHETIC y no necesita la marca.
+          // Solo un servicio clasificado expresamente como curativo marca la línea (revisión fiscal PR 26); un
+          // «sin IVA fijo» no basta. Lo estético del médico sale al 0 % por la regla AESTHETIC sin marca.
           curative,
           tardocCode: e.service.tardocCode,
           lineTotalRappen: e.service.priceRappen,

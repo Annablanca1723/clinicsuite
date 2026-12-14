@@ -284,6 +284,9 @@ model Service {
 enum ServiceVatRule {
   FIXED
   AESTHETIC
+  /// Asistencia sanitaria curativa, clasificada expresamente por dirección: sin IVA si la hace un médico o
+  /// enfermería (la línea sale marcada «curativa»); hecha por otra persona, 8,1 %.
+  CURATIVE
 }
 
 enum AppointmentStatus {

@@ -103,15 +103,31 @@ describe("R3: enfermería al 0 % solo con la marca «curativa»", () => {
     expect((await issueInvoice(c.ctx.RECEPTION, inv.id)).status).toBe("ISSUED");
   });
 
-  it("cita de enfermería con un servicio configurado sin IVA (curativo): la línea sale marcada y se emite", async () => {
+  it("servicio clasificado como CURATIVO: con enfermería sale al 0 % y marcado; con la esteticista, 8,1 %", async () => {
     const c = await makeClinic();
-    const service = await db.service.create({ data: { clinicId: c.clinic.id, name: "Cura", durationMin: 30, priceRappen: 8000, vatRateBp: 0, vatRule: "FIXED" } });
+    const service = await db.service.create({ data: { clinicId: c.clinic.id, name: "Cura", durationMin: 30, priceRappen: 8000, vatRateBp: 0, vatRule: "CURATIVE" } });
+    const lines = [];
+    for (const [i, who] of [c.users.NURSE.id, c.users.THERAPIST.id].entries()) {
+      const startsAt = new Date(Date.now() + 86400_000); startsAt.setUTCHours(9 + i, 0, 0, 0);
+      const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: who, serviceId: service.id, startsAt });
+      await completeAppointment(c.ctx.RECEPTION, appt.id);
+      const d = await db.invoice.findFirstOrThrow({ where: { appointmentId: appt.id }, include: { lines: true } });
+      lines.push(d.lines[0]);
+      expect((await issueInvoice(c.ctx.RECEPTION, d.id)).status).toBe("ISSUED");
+    }
+    expect(lines[0]).toMatchObject({ vatRateBp: 0, curative: true });
+    expect(lines[1]).toMatchObject({ vatRateBp: 810, curative: false });
+  });
+
+  it("revisión PR 26: un «sin IVA fijo» NO cuenta como curativo; con enfermería no se emite sin la marca", async () => {
+    const c = await makeClinic();
+    const service = await db.service.create({ data: { clinicId: c.clinic.id, name: "Peeling (mal configurado)", durationMin: 30, priceRappen: 15000, vatRateBp: 0, vatRule: "FIXED" } });
     const startsAt = new Date(Date.now() + 86400_000); startsAt.setUTCHours(9, 0, 0, 0);
     const appt = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.users.NURSE.id, serviceId: service.id, startsAt });
     await completeAppointment(c.ctx.RECEPTION, appt.id);
     const d = await db.invoice.findFirstOrThrow({ where: { appointmentId: appt.id }, include: { lines: true } });
-    expect(d.lines[0]).toMatchObject({ vatRateBp: 0, curative: true });
-    expect((await issueInvoice(c.ctx.RECEPTION, d.id)).status).toBe("ISSUED");
+    expect(d.lines[0]).toMatchObject({ vatRateBp: 0, curative: false });
+    await expect(issueInvoice(c.ctx.RECEPTION, d.id)).rejects.toThrow(/curativa \(no estética\)/);
   });
 
   it("cita estética de enfermería: 8,1 % por defecto y sin marca", async () => {

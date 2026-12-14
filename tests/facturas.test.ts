@@ -279,6 +279,13 @@ describe("revisión fiscal PR 13: fecha de la prestación, profesional e IVA seg
     expect(serviceVatRateBp(aesthetic, { role: "THERAPIST", gln: null })).toBe(810);
     expect(serviceVatRateBp(aesthetic, null)).toBe(810);
     expect(serviceVatRateBp({ vatRule: "FIXED", vatRateBp: 260 }, { role: "DOCTOR", gln: "x" })).toBe(260);
+    const curative = { vatRule: "CURATIVE" as const, vatRateBp: 0 };
+    expect(serviceVatRateBp(curative, { role: "NURSE", gln: null })).toBe(0);
+    expect(serviceVatRateBp(curative, { role: "DOCTOR", gln: "7601000000002", glnVerifiedAt: new Date() })).toBe(0);
+    // GLN sin comprobar en MedReg: no es médico (PR 29), lleva IVA.
+    expect(serviceVatRateBp(curative, { role: "DOCTOR", gln: "7601000000002", glnVerifiedAt: null })).toBe(810);
+    expect(serviceVatRateBp(curative, { role: "THERAPIST", gln: null })).toBe(810);
+    expect(serviceVatRateBp(curative, null)).toBe(810);
 
     // De punta a punta: la misma cita estética hecha por enfermería lleva 8,1 %.
     const c = await makeClinic();
