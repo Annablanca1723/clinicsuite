@@ -141,7 +141,7 @@ describe("cita completa: inyectable con lote, nota, consentimiento y factura", (
       recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: old.id, zone: "glabela", quantity: 5, warningsReviewed: true }),
     ).rejects.toThrow(/caducado/);
 
-    const lot = await receiveLot(c.ctx.NURSE, { productId: c.product.id, lotNumber: c.lot.lotNumber, expiresAt: new Date(), quantity: 100 });
+    const lot = await receiveLot(c.ctx.NURSE, { productId: c.product.id, lotNumber: c.lot.lotNumber, expiresAt: c.lot.expiresAt, quantity: 100 });
     expect(lot.quantity.toNumber()).toBe(200);
     await adjustLot(c.ctx.NURSE, c.lot.id, -2, "Vial roto");
     await expect(adjustLot(c.ctx.NURSE, c.lot.id, -1000, "x")).rejects.toThrow(/negativo/);
