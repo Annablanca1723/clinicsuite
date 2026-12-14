@@ -5,6 +5,7 @@ import { decrypt, decryptOpt, encryptOpt } from "@/lib/crypto";
 import { assertCan } from "@/lib/rbac";
 import { BusinessError, NotFoundError } from "@/lib/errors";
 import type { Ctx } from "@/lib/context";
+import { fDate } from "@/lib/format";
 
 type Tx = Prisma.TransactionClient;
 
@@ -75,13 +76,30 @@ export async function createProduct(
   });
 }
 
+/** Máximo razonable de una cantidad de stock (la columna es Decimal(10,2)). */
+const MAX_STOCK_QTY = 1_000_000;
+
+/**
+ * Cantidad de stock tecleada: número finito, como mucho 2 decimales y dentro de un límite razonable.
+ * Sin esto, «abc» (NaN), 1e12 o Infinity llegaban a la base y salía «Error inesperado», y 1,234 se
+ * redondeaba sin avisar (revisión PR 38, C2).
+ */
+function assertStockQuantity(value: number, what: string, opts: { allowNegative?: boolean } = {}): void {
+  const ok = Number.isFinite(value) && Math.abs(value) <= MAX_STOCK_QTY && Math.abs(value * 100 - Math.round(value * 100)) < 1e-6;
+  if (!ok) throw new BusinessError(`${what} no válida: escribe un número con 2 decimales como mucho (por ejemplo 5 o 2,5) y menor de 1 000 000`);
+  if (value === 0 || (!opts.allowNegative && value < 0)) throw new BusinessError(opts.allowNegative ? `${what} no puede ser cero` : `${what} debe ser mayor que cero`);
+}
+
+/** Día «AAAA-MM-DD» de una caducidad tal como se guarda (00:00 UTC de ese día). */
+const expiryDay = (d: Date) => d.toISOString().slice(0, 10);
+
 /** Entrada de mercancía. Si el lote ya existe, suma. */
 export async function receiveLot(
   ctx: Ctx,
   input: { productId: string; lotNumber: string; expiresAt: Date; quantity: number; supplier?: string | null },
 ) {
   assertCan(ctx, "stock.edit");
-  if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
+  assertStockQuantity(input.quantity, "La cantidad");
   const lotNumber = input.lotNumber.trim();
   if (!lotNumber) throw new BusinessError("Falta el número de lote");
   // Ronda 4 (259): un lote que ya ha caducado no entra en el stock (no se puede usar y falsea las existencias).
@@ -92,22 +110,40 @@ export async function receiveLot(
   if (!product) throw new NotFoundError("Producto");
   const qty = new Prisma.Decimal(input.quantity);
 
-  return db.$transaction(async (tx) => {
-    const lot = await tx.lot.upsert({
-      where: { productId_lotNumber: { productId: product.id, lotNumber } },
-      create: { productId: product.id, lotNumber, expiresAt: input.expiresAt, quantity: qty, supplier: input.supplier },
-      update: { quantity: { increment: qty } },
+  try {
+    return await db.$transaction(async (tx) => {
+      // Si el lote ya existe, se mira el guardado, bloqueado, dentro de la transacción (revisión PR 38, C1):
+      // un lote caducado no recibe mercancía, y una caducidad distinta de la guardada es un error de tecleo
+      // (o un lote distinto) que no se puede ignorar en silencio.
+      const existing = await tx.$queryRaw<{ id: string; expiresAt: Date }[]>`
+        SELECT "id", "expiresAt" FROM "Lot" WHERE "productId" = ${product.id} AND "lotNumber" = ${lotNumber} FOR UPDATE`;
+      let lot;
+      if (existing.length) {
+        const saved = existing[0];
+        if (saved.expiresAt.getTime() <= Date.now()) throw new BusinessError(`El lote ${lotNumber} ya está caducado: no se le puede añadir mercancía`);
+        if (expiryDay(saved.expiresAt) !== expiryDay(input.expiresAt)) {
+          throw new BusinessError(`El lote ${lotNumber} ya existe con caducidad ${fDate(saved.expiresAt)}: revisa la fecha (si es otro lote, comprueba el número)`);
+        }
+        lot = await tx.lot.update({ where: { id: saved.id }, data: { quantity: { increment: qty } } });
+      } else {
+        lot = await tx.lot.create({ data: { productId: product.id, lotNumber, expiresAt: input.expiresAt, quantity: qty, supplier: input.supplier } });
+      }
+      await tx.stockMovement.create({ data: { lotId: lot.id, type: "RECEIPT", quantity: qty, userId: ctx.userId, reason: encryptOpt(input.supplier) } });
+      await audit(ctx, "stock.receive", "Lot", lot.id, { product: product.name, lotNumber, quantity: input.quantity }, tx);
+      return lot;
     });
-    await tx.stockMovement.create({ data: { lotId: lot.id, type: "RECEIPT", quantity: qty, userId: ctx.userId, reason: encryptOpt(input.supplier) } });
-    await audit(ctx, "stock.receive", "Lot", lot.id, { product: product.name, lotNumber, quantity: input.quantity }, tx);
-    return lot;
-  });
+  } catch (e) {
+    // Dos entradas del mismo lote nuevo a la vez: la segunda choca con la clave única.
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") throw new BusinessError("Otra persona acaba de registrar este lote: vuelve a intentarlo");
+    throw e;
+  }
 }
 
 /** Ajuste de inventario (rotura, caducado, recuento). delta negativo resta. */
 export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: string) {
   assertCan(ctx, "stock.edit");
   if (!reason.trim()) throw new BusinessError("Indica el motivo del ajuste");
+  assertStockQuantity(delta, "La cantidad del ajuste", { allowNegative: true });
   const lot = await db.lot.findFirst({ where: { id: lotId, product: { clinicId: ctx.clinicId } } });
   if (!lot) throw new NotFoundError("Lote");
   const d = new Prisma.Decimal(delta);
