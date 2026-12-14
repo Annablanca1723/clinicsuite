@@ -47,6 +47,11 @@ export async function createProduct(
   assertCan(ctx, "stock.edit");
   if (!input.name.trim()) throw new BusinessError("Falta el nombre");
   if (input.isInjectable && ctx.edition !== "MEDICAL") throw new BusinessError("Esta edición no gestiona inyectables");
+  // Ronda 4 (265): «abc» llegaba como NaN y la base lo rechazaba con «Error inesperado».
+  const minStock = input.minStock ?? 0;
+  if (!Number.isFinite(minStock) || minStock < 0 || minStock > 1_000_000 || Math.abs(minStock * 100 - Math.round(minStock * 100)) > 1e-9) {
+    throw new BusinessError("Stock mínimo no válido: escribe un número (por ejemplo 5 o 2,5), o déjalo vacío");
+  }
   const name = input.name.trim();
   const brand = input.brand?.trim() || null;
   return db.$transaction(async (tx) => {
@@ -63,7 +68,7 @@ export async function createProduct(
       LIMIT 1`;
     if (dup.length) throw new BusinessError("Ya hay un producto con ese nombre: registra la entrada en el que ya existe (si es otro, indica la marca de los dos)");
     const p = await tx.product.create({
-      data: { ...input, name, brand, minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
+      data: { ...input, name, brand, minStock, clinicId: ctx.clinicId },
     });
     await audit(ctx, "product.create", "Product", p.id, undefined, tx);
     return p;
@@ -79,6 +84,10 @@ export async function receiveLot(
   if (!(input.quantity > 0)) throw new BusinessError("La cantidad debe ser mayor que cero");
   const lotNumber = input.lotNumber.trim();
   if (!lotNumber) throw new BusinessError("Falta el número de lote");
+  // Ronda 4 (259): un lote que ya ha caducado no entra en el stock (no se puede usar y falsea las existencias).
+  if (!(input.expiresAt instanceof Date) || Number.isNaN(input.expiresAt.getTime())) throw new BusinessError("Fecha de caducidad no válida");
+  if (input.expiresAt.getTime() <= Date.now()) throw new BusinessError("Ese lote ya está caducado: no se registra como entrada. Revisa la fecha de caducidad");
+  if (input.expiresAt.getTime() > Date.now() + 20 * 365.25 * 86_400_000) throw new BusinessError("Fecha de caducidad no válida (más de 20 años)");
   const product = await db.product.findFirst({ where: { id: input.productId, clinicId: ctx.clinicId } });
   if (!product) throw new NotFoundError("Producto");
   const qty = new Prisma.Decimal(input.quantity);

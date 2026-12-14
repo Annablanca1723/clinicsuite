@@ -5,7 +5,7 @@ import { requireCtx } from "@/lib/session";
 import { adjustLot, createProduct, listStock, receiveLot } from "@/modules/inventory";
 import { can } from "@/lib/rbac";
 import { runOnce, str, optStr } from "@/lib/actions";
-import { fDate, UNIT_LABEL } from "@/lib/format";
+import { fDate, parseIsoDay, UNIT_LABEL } from "@/lib/format";
 import { Flash } from "@/components/flash";
 
 async function newProduct(form: FormData) {
@@ -14,9 +14,15 @@ async function newProduct(form: FormData) {
   await runOnce(form, ctx, "/stock", () =>
     createProduct(ctx, {
       name: str(form, "name"), brand: optStr(form, "brand"), unit: str(form, "unit") as ProductUnit,
-      isInjectable: form.get("isInjectable") === "on", minStock: Number(str(form, "minStock") || 0),
+      isInjectable: form.get("isInjectable") === "on", minStock: Number(str(form, "minStock").replace(",", ".") || 0),
     }),
   );
+}
+
+/** «AAAA-MM-DD» del formulario, guardado como siempre (00:00 UTC de ese día); una fecha imposible da Invalid Date. */
+function expiryDate(raw: string): Date {
+  const d = parseIsoDay(raw);
+  return d ? new Date(`${d}T00:00:00Z`) : new Date(NaN);
 }
 
 async function receive(form: FormData) {
@@ -24,7 +30,7 @@ async function receive(form: FormData) {
   const { ctx } = await requireCtx("stock.edit");
   await runOnce(form, ctx, "/stock", () =>
     receiveLot(ctx, {
-      productId: str(form, "productId"), lotNumber: str(form, "lotNumber"), expiresAt: new Date(str(form, "expiresAt")),
+      productId: str(form, "productId"), lotNumber: str(form, "lotNumber"), expiresAt: expiryDate(str(form, "expiresAt")),
       quantity: Number(str(form, "quantity").replace(",", ".")), supplier: optStr(form, "supplier"),
     }),
   );

@@ -6,6 +6,7 @@ import { lineNet, parseDiscountPercent } from "@/lib/money";
 import { addAnamnesis, listAnamneses } from "@/modules/patients";
 import { addLine, createInvoice, creditInvoice, dailyCash, exportBilling, getCreditNote, getInvoice, issueInvoice } from "@/modules/billing";
 import { completeAppointment, createAppointment } from "@/modules/scheduling";
+import { createProduct, receiveLot } from "@/modules/inventory";
 import { swissYear } from "@/lib/format";
 import { assertSwissTimeZone } from "@/lib/timezone";
 import { makeBeautyClinic, makeClinic } from "./helpers";
@@ -340,5 +341,26 @@ describe("«hoy», cierre de caja y año de la factura en hora suiza aunque el p
   it("los procesos se niegan a arrancar sin la zona horaria de Zúrich", () => {
     expect(() => assertSwissTimeZone("UTC")).toThrow(/Europe\/Zurich/);
     expect(() => assertSwissTimeZone("Europe/Zurich")).not.toThrow();
+  });
+});
+
+describe("stock (ronda 4, escenarios 259 y 265)", () => {
+  it("una entrada de mercancía con la caducidad ya pasada o imposible se rechaza", async () => {
+    const c = await makeClinic();
+    const base = { productId: c.product.id, quantity: 10 };
+    await expect(receiveLot(c.ctx.NURSE, { ...base, lotNumber: "CAD-1", expiresAt: new Date(Date.now() - 3 * 86400_000) })).rejects.toThrow(/ya está caducado/);
+    await expect(receiveLot(c.ctx.NURSE, { ...base, lotNumber: "CAD-2", expiresAt: new Date(NaN) })).rejects.toThrow(/caducidad no válida/i);
+    await expect(receiveLot(c.ctx.NURSE, { ...base, lotNumber: "CAD-3", expiresAt: new Date("2099-01-01T00:00:00Z") })).rejects.toThrow(/más de 20 años/);
+    expect(await db.lot.count({ where: { lotNumber: { startsWith: "CAD-" }, productId: c.product.id } })).toBe(0);
+    await receiveLot(c.ctx.NURSE, { ...base, lotNumber: "OK-1", expiresAt: new Date(Date.now() + 200 * 86400_000) });
+  });
+
+  it("stock mínimo «abc» (NaN), negativo o con 3 decimales: aviso claro en vez de «Error inesperado»", async () => {
+    const c = await makeClinic();
+    for (const minStock of [NaN, -1, 1.234]) {
+      await expect(createProduct(c.ctx.OWNER, { name: `Sérum ${minStock}`, unit: "UNIT", isInjectable: false, minStock })).rejects.toThrow(/Stock mínimo no válido/);
+    }
+    const p = await createProduct(c.ctx.OWNER, { name: "Sérum bueno", unit: "UNIT", isInjectable: false, minStock: 2.5 });
+    expect(Number(p.minStock)).toBe(2.5);
   });
 });
