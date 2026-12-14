@@ -6,7 +6,7 @@ import { listStock } from "@/modules/inventory";
 import { dailyCash, openInvoiceCount } from "@/modules/billing";
 import { can } from "@/lib/rbac";
 import { chf } from "@/lib/money";
-import { fDate, fTime, STATUS_LABEL, UNIT_LABEL } from "@/lib/format";
+import { fDate, fTime, nextIsoDay, STATUS_LABEL, swissToday, UNIT_LABEL, zurichDayStart } from "@/lib/format";
 import { Flash } from "@/components/flash";
 import { BlockError } from "@/components/block-error";
 import { failed, load } from "@/lib/blocks";
@@ -16,8 +16,10 @@ import { INJECTION_FIX_LABEL, recentInjectionVoids } from "@/modules/clinical";
 export default async function Today({ searchParams }: { searchParams: Promise<Record<string, string>> }) {
   const { ctx, user } = await requireCtx("agenda.view");
   const sp = await searchParams;
-  const from = new Date(); from.setHours(0, 0, 0, 0);
-  const to = new Date(from); to.setDate(to.getDate() + 1);
+  // Hoy en hora de Zúrich, sin depender de la TZ del proceso (revisión PR 37, C2).
+  const today = swissToday();
+  const from = zurichDayStart(today);
+  const to = zurichDayStart(nextIsoDay(today));
   const billing = can(ctx, "billing.view");
   // Agenda, stock y caja se cargan por separado: si una falla, las otras se ven igual.
   const [apptsR, stockR, cashR, grantsR, voidsR] = await Promise.all([

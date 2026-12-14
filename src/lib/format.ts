@@ -3,6 +3,10 @@ export const fDate = (d?: Date | null) => (d ? d.toLocaleDateString("es-CH", { t
 export const fTime = (d: Date) => d.toLocaleTimeString("es-CH", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
 export const fDateTime = (d: Date) => `${fDate(d)} ${fTime(d)}`;
 export const isoDay = (d: Date) => d.toLocaleDateString("sv-SE", { timeZone: TZ });
+/** Año en Zúrich de un instante (Nochevieja después de las 23:00 UTC ya es el año nuevo). */
+export const swissYear = (d: Date) => Number(isoDay(d).slice(0, 4));
+/** Hoy en Zúrich como «AAAA-MM-DD», sin depender de la TZ del proceso. */
+export const swissToday = () => isoDay(new Date());
 
 export const STATUS_LABEL: Record<string, string> = {
   BOOKED: "Reservada", CONFIRMED: "Confirmada", ARRIVED: "En clínica", DONE: "Hecha", CANCELLED: "Anulada", NO_SHOW: "No vino",

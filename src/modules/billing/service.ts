@@ -14,7 +14,7 @@ import {
   isHealthProfessional, isPhysicianOf, NURSE_ZERO_VAT_NEEDS_CURATIVE, PRODUCT_NEVER_ZERO_VAT, serviceVatRateBp, swissDay,
   SWISS_VAT_RATES_BP, ZERO_VAT_NEEDS_HEALTH_PROFESSIONAL,
 } from "@/lib/vat";
-import { nextIsoDay, parseIsoDay, zurichDayStart } from "@/lib/format";
+import { isoDay, nextIsoDay, parseIsoDay, swissYear, zurichDayStart } from "@/lib/format";
 import { tardocConnector, validateTardoc } from "./tardoc";
 
 type Tx = Prisma.TransactionClient;
@@ -202,7 +202,12 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
   // El IVA del tratamiento estético depende de quién lo hace (src/lib/vat.ts), no de quién factura.
   const performer = await tx.user.findUnique({ where: { id: e.practitionerId }, select: { role: true, gln: true, glnVerifiedAt: true } });
   // Un centro no inscrito en el IVA lo factura todo sin IVA.
-  const vatRateBp = (await clinicVatRegistered(ctx.clinicId, tx)) ? serviceVatRateBp(e.service, performer) : 0;
+  const vatRegistered = await clinicVatRegistered(ctx.clinicId, tx);
+  const vatRateBp = vatRegistered ? serviceVatRateBp(e.service, performer) : 0;
+  // «Asistencia sanitaria curativa» es un dato de salud: solo en la edición médica y en un centro inscrito en el IVA
+  // (mismo criterio que la casilla de caja). En un salón o un centro sin IVA todo va al 0 % y la marca sería falsa
+  // (revisión PR 37, C1).
+  const curative = ctx.edition === "MEDICAL" && vatRegistered && vatRateBp === 0 && e.service.vatRule === "FIXED";
   const t = invoiceTotals([{ quantity: 1, unitPriceRappen: e.service.priceRappen, vatRateBp }]);
   const inv = await tx.invoice.create({
     data: {
@@ -223,14 +228,14 @@ export async function onAppointmentCompleted(tx: Tx, ctx: Ctx, e: DomainEvents["
           vatRateBp,
           // Un servicio configurado sin IVA fijo es asistencia curativa (src/lib/vat.ts); lo estético del médico
           // sale al 0 % por la regla AESTHETIC y no necesita la marca.
-          curative: vatRateBp === 0 && e.service.vatRule === "FIXED",
+          curative,
           tardocCode: e.service.tardocCode,
           lineTotalRappen: e.service.priceRappen,
         },
       },
     },
   });
-  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp, curative: vatRateBp === 0 && e.service.vatRule === "FIXED" }, tx);
+  await audit(ctx, "invoice.create", "Invoice", inv.id, { from: "appointment.completed", vatRateBp, curative }, tx);
 }
 
 export async function exportBilling(ctx: Ctx, patientId: string) {
@@ -311,6 +316,7 @@ export async function addLine(
   if (vatRegistered && kind === "PRODUCT" && line.vatRateBp === 0) throw new BusinessError(PRODUCT_NEVER_ZERO_VAT);
   // «Curativa» solo existe en un tratamiento sin IVA; en cualquier otra línea no significa nada.
   if (line.curative && (kind !== "SERVICE" || line.vatRateBp !== 0)) throw new BusinessError("«Asistencia sanitaria curativa» solo se marca en un tratamiento sin IVA");
+  if (line.curative && (ctx.edition !== "MEDICAL" || !vatRegistered)) throw new BusinessError("«Asistencia sanitaria curativa» solo se marca en una clínica inscrita en el IVA");
   const curative = !!line.curative;
   // Descuento (ronda de pruebas 76): por línea, en %, para que el IVA se calcule sobre lo rebajado en cada tipo.
   const discountBp = line.discountBp ?? 0;
@@ -409,7 +415,7 @@ export async function issueInvoice(ctx: Ctx, id: string) {
   assertCan(ctx, "billing.edit");
   await draft(ctx, id);
   const issuer = await clinicIssuer(ctx);
-  const year = new Date().getFullYear();
+  const year = swissYear(new Date());
 
   const issued = await db.$transaction(async (tx) => {
     await lockDraft(tx, ctx, id);
@@ -541,7 +547,7 @@ export async function creditInvoice(ctx: Ctx, invoiceId: string, input: { lines:
   if (reason.length > 500) throw new BusinessError("El motivo es demasiado largo (máximo 500 caracteres)");
   const refundMethod = input.refundMethod ?? null;
   if (refundMethod && !PAYMENT_METHODS.includes(refundMethod)) throw new BusinessError("Forma de devolución no válida");
-  const year = new Date().getFullYear();
+  const year = swissYear(new Date());
 
   return db.$transaction(async (tx) => {
     const rows = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Invoice" WHERE "id" = ${invoiceId} AND "clinicId" = ${ctx.clinicId} FOR UPDATE`;
@@ -666,8 +672,10 @@ export async function getCreditNote(ctx: Ctx, invoiceId: string, creditNoteId: s
 /** Cierre de caja del día: cobros por método, menos lo devuelto con abonos ese día. */
 export async function dailyCash(ctx: Ctx, day: Date) {
   assertCan(ctx, "billing.view");
-  const from = new Date(day); from.setHours(0, 0, 0, 0);
-  const to = new Date(from); to.setDate(to.getDate() + 1);
+  // Día en hora de Zúrich, sin depender de la TZ del proceso (revisión PR 37, C2).
+  const d = isoDay(day);
+  const from = zurichDayStart(d);
+  const to = zurichDayStart(nextIsoDay(d));
   const [payments, refunds] = await Promise.all([
     db.payment.findMany({ where: { receivedAt: { gte: from, lt: to }, invoice: { clinicId: ctx.clinicId } } }),
     db.creditNote.findMany({ where: { clinicId: ctx.clinicId, issuedAt: { gte: from, lt: to }, refundRappen: { gt: 0 } }, select: { refundRappen: true, refundMethod: true } }),
