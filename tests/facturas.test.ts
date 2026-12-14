@@ -3,7 +3,7 @@ import { db } from "@/lib/db";
 import { parseChf } from "@/lib/money";
 import { isQrIban, isValidSwissIban, normalizeVatNumber, isValidPostalCode } from "@/lib/swiss";
 import { updateClinicBilling, getClinicBilling } from "@/lib/clinic";
-import { addLine, cancelInvoice, createInvoice, issueInvoice, mod10Recursive, qrPayload, qrReference, registerPayment, scorReference, setInvoiceService } from "@/modules/billing";
+import { addLine, cancelInvoice, createInvoice, issueInvoice, mod10Recursive, qrPayload, qrReference, registerPayment, scorReference, setInvoiceLanguage, setInvoiceService } from "@/modules/billing";
 import { completeAppointment, createAppointment } from "@/modules/scheduling";
 import { serviceVatRateBp, swissDay } from "@/lib/vat";
 import { updatePatient } from "@/modules/patients";
@@ -358,5 +358,30 @@ describe("2ª ronda de pruebas N1: centros no sujetos a IVA", () => {
     const draft = await db.invoice.findUniqueOrThrow({ where: { appointmentId: appt.id }, include: { lines: true } });
     expect(draft.lines[0].vatRateBp).toBe(0);
     expect((await issueInvoice(c.ctx.RECEPTION, draft.id)).totalRappen).toBe(15000);
+  });
+});
+
+describe("idioma de la factura (S3, ronda de 117 pruebas, 72)", () => {
+  it("por defecto el del cantón; en el borrador se elige otro, se copia al emitir y ya no cambia", async () => {
+    const c = await makeClinic();
+    const a = await draftWith(c, 9000, 810);
+    await issueInvoice(c.ctx.RECEPTION, a.id);
+    expect(((await db.invoice.findUniqueOrThrow({ where: { id: a.id } })).creditorSnapshot as { language: string }).language).toBe("de");
+
+    const b = await draftWith(c, 9000, 810);
+    await setInvoiceLanguage(c.ctx.RECEPTION, b.id, "fr");
+    await issueInvoice(c.ctx.RECEPTION, b.id);
+    expect(((await db.invoice.findUniqueOrThrow({ where: { id: b.id } })).creditorSnapshot as { language: string }).language).toBe("fr");
+    await expect(setInvoiceLanguage(c.ctx.RECEPTION, b.id, "it")).rejects.toThrow(/borrador/);
+    await expect(db.invoice.update({ where: { id: b.id }, data: { language: "it" } })).rejects.toThrow(/idioma de una factura emitida/);
+
+    const e = await draftWith(c, 9000, 810);
+    await setInvoiceLanguage(c.ctx.RECEPTION, e.id, "en");
+    await setInvoiceLanguage(c.ctx.RECEPTION, e.id, null); // vuelve al del cantón
+    expect((await db.invoice.findUniqueOrThrow({ where: { id: e.id } })).language).toBeNull();
+    // Idiomas que la QR-factura no admite: ni por la aplicación ni directamente en la base.
+    await expect(setInvoiceLanguage(c.ctx.RECEPTION, e.id, "es" as never)).rejects.toThrow(/Idioma no válido/);
+    await expect(db.invoice.update({ where: { id: e.id }, data: { language: "es" } })).rejects.toThrow(/Invoice_language_valid/);
+    await expect(setInvoiceLanguage(c.ctx.NURSE, e.id, "fr")).rejects.toThrow();
   });
 });

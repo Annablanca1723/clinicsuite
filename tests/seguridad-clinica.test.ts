@@ -74,7 +74,7 @@ describe("seguridad clínica antes de inyectar (pruebas de usuaria F1-F4)", () =
     await expect(inject(c, { warningsReviewed: false })).rejects.toThrow(/Revisa la anamnesis/);
     // Anticoagulantes y herpes en la anamnesis; las respuestas «no» no se muestran. Se ve la fecha de la última.
     await db.patient.update({ where: { id: c.patient.id }, data: { alerts: null } });
-    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "no", anticoagulantes: "Xarelto 20 mg", herpes: "sí, 2 veces al año" });
+    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "no", anticoagulantes: "Xarelto 20 mg", herpes: "sí, 2 veces al año" }, 0);
     const w = await clinicalWarnings(c.ctx.DOCTOR, c.patient.id);
     expect(w.items.some((i) => /^Última anamnesis: \d\d\.\d\d\.\d{4} \(versión 1\)$/.test(i))).toBe(true);
     expect(w.items).toEqual(expect.arrayContaining(["Anticoagulantes: Xarelto 20 mg", "Herpes labial recurrente: sí, 2 veces al año"]));

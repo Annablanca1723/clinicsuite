@@ -230,14 +230,28 @@ export async function updatePatient(ctx: Ctx, id: string, input: PatientInput, e
 
 // ---------- Anamnesis con versiones ----------
 
-export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>) {
+/**
+ * `baseVersion` = la versión que la persona tenía en pantalla (0 si no había ninguna). Si entretanto otra persona
+ * guardó otra, se rechaza: si no, la segunda versión «borraría» lo que escribió la primera (ronda de pruebas 221:
+ * médico y enfermería a la vez → la alergia al látex desaparecía de la anamnesis vigente y de los avisos).
+ */
+export async function addAnamnesis(ctx: Ctx, patientId: string, answers: Record<string, unknown>, baseVersion: number) {
   assertCan(ctx, "clinical.edit");
   await assertPatient(ctx, patientId);
+  // Una anamnesis en blanco no es «sin antecedentes»: pondría fecha nueva a la anamnesis sin que nadie haya
+  // preguntado nada. Si la paciente no tiene nada que declarar, se escribe («Ninguna», «No»).
+  if (!Object.values(answers).some((v) => typeof v === "string" ? v.trim() !== "" : v !== null && v !== undefined)) {
+    throw new BusinessError("La anamnesis está vacía: rellena al menos una respuesta (si no tiene nada, escribe «Ninguna» o «No»)");
+  }
   return db.$transaction(async (tx) => {
     // Se bloquea la ficha mientras se numera: dos anamnesis a la vez quedan como versiones seguidas,
     // nunca chocan («leer el máximo + 1» sin bloqueo daba «Error inesperado»).
     await tx.$queryRaw`SELECT "id" FROM "Patient" WHERE "id" = ${patientId} FOR UPDATE`;
     const last = await tx.anamnesis.findFirst({ where: { patientId }, orderBy: { version: "desc" } });
+    // Obligatoria en todas las vías (revisión PR 36, O4): sin ella no hay forma de saber si se pisa otra versión.
+    if (!Number.isInteger(baseVersion) || (last?.version ?? 0) !== baseVersion) {
+      throw new BusinessError("Otra persona ha guardado la anamnesis mientras la tenías abierta. No se ha guardado lo tuyo: revisa la versión nueva y vuelve a escribir tus cambios");
+    }
     const a = await tx.anamnesis.create({
       data: { patientId, version: (last?.version ?? 0) + 1, data: encrypt(JSON.stringify(answers)), createdById: ctx.userId },
     });
@@ -326,4 +340,13 @@ export async function billsBasicInsurance(ctx: Ctx, patientId: string) {
 export async function insuranceForInvoice(patientId: string, tx: Prisma.TransactionClient = db) {
   const p = await tx.patient.findUniqueOrThrow({ where: { id: patientId }, select: { insurer: true, insuranceNumber: true, ahvNumber: true } });
   return { insurer: p.insurer, insuranceNumber: decryptOpt(p.insuranceNumber), ahvNumber: decryptOpt(p.ahvNumber) };
+}
+
+/** Nombres de fichas por id, para mostrar el registro de accesos de forma legible (solo de la clínica). */
+export async function patientNames(ctx: Ctx, ids: string[]) {
+  assertCan(ctx, "patient.view");
+  const unique = [...new Set(ids)].slice(0, 500);
+  if (!unique.length) return new Map<string, string>();
+  const rows = await db.patient.findMany({ where: { clinicId: ctx.clinicId, id: { in: unique } }, select: { id: true, firstName: true, lastName: true } });
+  return new Map(rows.map((r) => [r.id, `${r.lastName}, ${r.firstName}`]));
 }

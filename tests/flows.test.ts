@@ -42,8 +42,8 @@ describe("pacientes", () => {
 
   it("la anamnesis se versiona", async () => {
     const c = await makeClinic();
-    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { embarazo: false });
-    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { embarazo: true });
+    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { embarazo: false }, 0);
+    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { embarazo: true }, 1);
     const list = await listAnamneses(c.ctx.DOCTOR, c.patient.id);
     expect(list.map((a) => a.version)).toEqual([2, 1]);
     expect(list[0].data).toEqual({ embarazo: true });

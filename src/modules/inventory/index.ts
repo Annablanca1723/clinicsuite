@@ -8,6 +8,7 @@ export {
   receiveLot,
   adjustLot,
   consumeForInjection,
+  reverseInjectionConsumption,
   lotRecall,
   lotProductId,
 } from "./service";

@@ -26,17 +26,66 @@ export async function getClinicalRecord(ctx: Ctx, patientId: string) {
     }),
     db.injectionRecord.findMany({
       where: { patientId },
-      include: { lot: { include: { product: true } }, practitioner: { select: { name: true } }, supervisingDoctor: { select: { name: true } } },
-      orderBy: { createdAt: "desc" },
+      include: {
+        lot: { include: { product: true } }, practitioner: { select: { name: true } }, supervisingDoctor: { select: { name: true } },
+        // Corrección (F14): el original anulado enlaza al registro bueno, y el bueno al original.
+        void: { include: { voidedBy: { select: { name: true } }, replacement: { select: { id: true, lot: { select: { lotNumber: true } } } } } },
+        movedTo: { select: { id: true } },
+        wrongPatientOf: { select: { id: true } },
+      },
+      orderBy: [{ administeredAt: "desc" }, { createdAt: "desc" }],
     }),
     db.consent.findMany({ where: { patientId }, include: { template: true, informedBy: { select: { name: true } } }, orderBy: { signedAt: "desc" } }),
   ]);
   await audit(ctx, "clinical.view", "Patient", patientId);
   return {
     notes: notes.map((n) => ({ ...n, body: decrypt(n.body) })),
-    injections: injections.map((i) => ({ ...i, zone: decrypt(i.zone) })),
+    injections: injections.map((i) => ({
+      ...i,
+      zone: decrypt(i.zone),
+      void: i.void && { ...i.void, detail: decrypt(i.void.detail) },
+    })),
     consents: consents.map(({ signatureData, ...c }) => ({ ...c, hasSignature: !!signatureData })),
   };
+}
+
+// ---------- Notas de tratamiento de la esteticista (ronda de pruebas 10, F19) ----------
+// La esteticista de una clínica médica apunta lo que hace (producto, parámetros, cómo reaccionó la piel) sin
+// acceder a la historia clínica: solo escribe y lee notas de tipo TREATMENT. Médicos y enfermería las ven
+// dentro de la historia (getClinicalRecord), marcadas como «nota de tratamiento».
+
+export async function listTreatmentNotes(ctx: Ctx, patientId: string) {
+  assertCan(ctx, "treatment.note");
+  await assertPatient(ctx, patientId);
+  const notes = await db.clinicalNote.findMany({
+    where: { patientId, kind: "TREATMENT" },
+    include: { author: { select: { name: true } } },
+    orderBy: { createdAt: "desc" },
+  });
+  await audit(ctx, "treatment_note.view", "Patient", patientId, { count: notes.length });
+  return notes.map((n) => ({ ...n, body: decrypt(n.body) }));
+}
+
+export async function createTreatmentNote(ctx: Ctx, patientId: string, body: string, appointmentId?: string | null) {
+  assertCan(ctx, "treatment.note");
+  await assertPatient(ctx, patientId);
+  if (!body.trim()) throw new BusinessError("La nota está vacía");
+  if (body.length > 10_000) throw new BusinessError("La nota es demasiado larga (máximo 10 000 caracteres)");
+  if (appointmentId) await assertAppointment(ctx, appointmentId, patientId);
+  const n = await db.clinicalNote.create({
+    data: { patientId, appointmentId: appointmentId || null, authorId: ctx.userId, body: encrypt(body), kind: "TREATMENT" },
+  });
+  await audit(ctx, "treatment_note.create", "ClinicalNote", n.id, { patientId });
+  return n;
+}
+
+/** La esteticista bloquea su propia nota de tratamiento (como «Firmar» en las notas clínicas). */
+export async function signTreatmentNote(ctx: Ctx, noteId: string) {
+  assertCan(ctx, "treatment.note");
+  const n = await ownUnsignedNote(ctx, noteId);
+  if (n.kind !== "TREATMENT") throw new NotFoundError("Nota");
+  await db.clinicalNote.update({ where: { id: noteId }, data: { signedAt: new Date() } });
+  await audit(ctx, "treatment_note.sign", "ClinicalNote", noteId);
 }
 
 export async function createNote(ctx: Ctx, patientId: string, body: string, appointmentId?: string | null) {
@@ -253,8 +302,13 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
   await assertPatient(ctx, patientId);
   const [consents, notes, injections, photos] = await Promise.all([
     db.consent.findMany({ where: { patientId }, select: { textSnapshot: true, signedByName: true, signedAt: true, revokedAt: true } }),
-    db.clinicalNote.findMany({ where: { patientId } }),
-    db.injectionRecord.findMany({ where: { patientId }, include: { lot: { include: { product: true } } } }),
+    db.clinicalNote.findMany({ where: { patientId }, include: { author: { select: { name: true } } }, orderBy: { createdAt: "asc" } }),
+    // Una inyección anotada en esta ficha por error, siendo de OTRA paciente (F14, C6), no es dato de esta.
+    db.injectionRecord.findMany({
+      where: { patientId, NOT: { void: { reasons: { has: "PACIENTE_EQUIVOCADA" } } } },
+      include: { lot: { include: { product: true } }, void: true },
+      orderBy: { administeredAt: "asc" },
+    }),
     // Una foto retirada por ser de OTRA paciente no es dato de esta: ni imagen, ni zona, ni fecha, ni huella.
     db.clinicalPhoto.findMany({ where: { patientId, OR: [{ retractReason: null }, { retractReason: { not: "WRONG_PATIENT" } }] } }),
   ]);
@@ -263,9 +317,14 @@ export async function exportClinical(ctx: Ctx, patientId: string) {
     // Las imágenes se entregan aparte (ficheros); aquí va el inventario con su huella de integridad.
     photos: photos.map((p) => ({ id: p.id, takenAt: p.takenAt, kind: p.kind, zone: decryptOpt(p.zone), sha256: p.sha256, retractedAt: p.deletedAt, retractReason: p.retractReason, destroyedAt: p.destroyedAt })),
     consents,
-    notes: notes.map((n) => ({ createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
+    notes: notes.map((n) => ({ kind: n.kind, author: n.author.name, createdAt: n.createdAt, signedAt: n.signedAt, body: decrypt(n.body) })),
     injections: injections.map((i) => ({
-      date: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
+      date: i.administeredAt, recordedAt: i.createdAt, product: i.lot.product.name, lot: i.lot.lotNumber, zone: decrypt(i.zone), quantity: i.quantity.toString(),
+      // Las anulaciones y correcciones también son datos de la paciente (art. 25 nLPD): salen marcadas.
+      ...(i.void && { voided: { at: i.void.createdAt, reasons: i.void.reasons, detail: decrypt(i.void.detail), late: i.void.late } }),
+      ...(i.correctsId && { correctionOf: i.correctsId }),
+      ...(i.expiredAtAdministration && { expiredAtAdministration: true }),
+      id: i.id,
     })),
   };
 }

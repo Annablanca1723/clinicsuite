@@ -3,15 +3,17 @@ import { requireCtx } from "@/lib/session";
 import { orNotFound } from "@/lib/pages";
 import { lotRecall } from "@/modules/inventory";
 import { fDate, fDateTime, UNIT_LABEL } from "@/lib/format";
+import { injectionStatusLabel } from "@/modules/clinical";
 
-const MOVE_LABEL: Record<string, string> = { RECEIPT: "Entrada", INJECTION: "Inyección", SALE: "Venta", ADJUSTMENT: "Ajuste" };
+const MOVE_LABEL: Record<string, string> = { RECEIPT: "Entrada", INJECTION: "Inyección", SALE: "Venta", ADJUSTMENT: "Ajuste", INJECTION_REVERSAL: "Inyección anulada (devuelto)" };
+
 
 export default async function LotPage({ params }: { params: Promise<{ id: string }> }) {
   const { ctx } = await requireCtx("clinical.view");
   const { id } = await params;
   const lot = await orNotFound(lotRecall(ctx, id));
   const u = UNIT_LABEL[lot.product.unit];
-  const patients = new Map(lot.injections.map((i) => [i.patient.id, i.patient]));
+  const patients = new Map(lot.injections.filter((i) => !i.void).map((i) => [i.patient.id, i.patient]));
   return (
     <div className="space-y-6">
       <div>
@@ -20,13 +22,15 @@ export default async function LotPage({ params }: { params: Promise<{ id: string
       </div>
       <section className="card">
         <h2 className="h2">Pacientes tratados con este lote ({patients.size})</h2>
-        <p className="mb-3 text-sm text-stone-500">Lista para una retirada o alerta de Swissmedic o del fabricante.</p>
+        <a className="btn-secondary mb-3 inline-block text-sm" href={`/stock/lote/${lot.id}/csv`} data-testid="recall-csv" download>Descargar la lista (CSV)</a>
+        <p className="mb-3 text-sm text-stone-500">Lista para una retirada o alerta de Swissmedic o del fabricante. Las inyecciones anuladas siguen en la lista, marcadas, para poder comprobarlas.</p>
         <table className="table">
-          <thead><tr><th>Fecha</th><th>Paciente</th><th>Contacto</th><th>Zona</th><th>Dosis</th><th>Profesional</th></tr></thead>
+          <thead><tr><th>Fecha de la inyección</th><th>Estado</th><th>Paciente</th><th>Contacto</th><th>Zona</th><th>Dosis</th><th>Profesional</th></tr></thead>
           <tbody>
             {lot.injections.map((i) => (
-              <tr key={i.id}>
-                <td>{fDateTime(i.createdAt)}</td>
+              <tr key={i.id} data-testid="recall-row" className={i.void ? "text-stone-400" : undefined}>
+                <td>{fDateTime(i.administeredAt)}</td>
+                <td data-testid="recall-status">{injectionStatusLabel(i.void, i.expiredAtAdministration)}</td>
                 <td><Link className="text-brand-700 underline" href={`/pacientes/${i.patient.id}`}>{i.patient.lastName}, {i.patient.firstName}</Link></td>
                 <td className="text-stone-600">{i.patient.phone}<div>{i.patient.email}</div></td>
                 <td>{i.zone}</td><td>{i.quantity.toString()} {u}</td><td>{i.practitioner.name}</td>

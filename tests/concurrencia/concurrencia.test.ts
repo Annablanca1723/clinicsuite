@@ -151,12 +151,15 @@ describe("cambios perdidos: bloqueo optimista con versión", () => {
     expect((await db.patient.findUniqueOrThrow({ where: { id: c.patient.id } })).version).toBe(before.version + 1);
   });
 
-  it(`${N} anamnesis a la vez: versiones seguidas, sin huecos ni errores`, async () => {
+  it(`${N} anamnesis a la vez desde la misma versión: entra una, las demás reciben aviso (nadie pisa a nadie)`, async () => {
     const c = await makeClinic();
-    const { ok } = await race(Array.from({ length: N }, (_, i) => () => addAnamnesis(c.ctx.DOCTOR, c.patient.id, { allergies: `respuesta ${i}` })));
-    expect(ok.length).toBe(N);
+    const { ok, messages } = await race(Array.from({ length: N }, (_, i) => () => addAnamnesis(c.ctx.DOCTOR, c.patient.id, { allergies: `respuesta ${i}` }, 0)));
+    expect(ok.length).toBe(1);
+    expect(messages.every((m) => /Otra persona ha guardado/.test(m))).toBe(true);
+    // Encadenadas (cada una tras ver la anterior): versiones seguidas, sin huecos.
+    for (let v = 1; v < 5; v++) await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { allergies: `v${v + 1}` }, v);
     const versions = (await listAnamneses(c.ctx.DOCTOR, c.patient.id)).map((a) => a.version).sort((a, b) => a - b);
-    expect(versions).toEqual(Array.from({ length: N }, (_, i) => i + 1));
+    expect(versions).toEqual([1, 2, 3, 4, 5]);
   });
 
   it(`${N} personas guardan los datos de facturación a la vez: entra una`, async () => {

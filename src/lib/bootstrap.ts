@@ -2,6 +2,7 @@
 // nadie de dirección que pueda hacerlo desde la aplicación. Solo se usa desde scripts/alta-direccion.ts,
 // con acceso al servidor, y siempre deja constancia en el registro de accesos con el nombre del operador.
 import { z } from "zod";
+import { physicianFlag } from "./rbac";
 import { GLN_INVALID, isValidGln } from "./gs1";
 import { db } from "./db";
 import { hashPassword, newActivation } from "./auth";
@@ -107,6 +108,9 @@ export async function reissueAccess(email: string, operator: string) {
       data: {
         totpSecret: null, totpLastStep: null, passwordHash, mustChangePassword: true, passwordSetAt: new Date(),
         activationCodeHash: act.hash, activationExpiresAt: act.expiresAt,
+        // Revisión PR 29 (recomendación): como en Ajustes › Usuarios, unas credenciales nuevas suspenden el acceso
+        // de médico-director hasta que soporte lo confirme de nuevo con la persona (verificar:gln).
+        glnVerifiedAt: null, glnVerifiedBy: null,
       },
     }),
     db.recoveryCode.deleteMany({ where: { userId: user.id } }),
@@ -114,6 +118,9 @@ export async function reissueAccess(email: string, operator: string) {
     db.auditLog.create({
       data: { clinicId: user.clinicId, userId: null, action: "ops.access_reissued", entity: "User", entityId: user.id, detail: { operator: op } },
     }),
+    ...(physicianFlag(user)
+      ? [db.auditLog.create({ data: { clinicId: user.clinicId, userId: null, action: "user.physician_suspended", entity: "User", entityId: user.id, detail: { via: "ops.access_reissued", operator: op } } })]
+      : []),
   ]);
   return { userId: user.id, initialPassword: password, activationCode: act.code };
 }

@@ -8,8 +8,15 @@ export type Permission =
   | "clinical.view" | "clinical.edit" | "clinical.sign"
   | "injection.create"
   | "consent.collect"
+  /**
+   * Notas de tratamiento de la esteticista en la clínica médica (ronda de pruebas 10, F19): escribe y lee SOLO
+   * las notas de tratamiento (no la historia clínica, ni la anamnesis, ni las inyecciones).
+   */
+  | "treatment.note"
   | "stock.view" | "stock.edit"
   | "billing.view" | "billing.edit"
+  /** Abonos (notas de crédito): reducen el IVA y sacan dinero de caja. Solo dirección (revisión fiscal PR 31, M3). */
+  | "billing.credit"
   | "audit.view"
   | "privacy.export"
   | "settings.edit";
@@ -18,7 +25,7 @@ const MATRIX: Record<Role, Permission[]> = {
   OWNER: [
     "agenda.view", "agenda.edit", "patient.view", "patient.edit",
     "clinical.view", "clinical.edit", "clinical.sign", "injection.create", "consent.collect",
-    "stock.view", "stock.edit", "billing.view", "billing.edit", "audit.view", "settings.edit", "privacy.export",
+    "stock.view", "stock.edit", "billing.view", "billing.edit", "billing.credit", "audit.view", "settings.edit", "privacy.export",
   ],
   DOCTOR: [
     "agenda.view", "agenda.edit", "patient.view", "patient.edit",
@@ -29,7 +36,7 @@ const MATRIX: Record<Role, Permission[]> = {
     "agenda.view", "agenda.edit", "patient.view", "patient.edit",
     "clinical.view", "clinical.edit", "injection.create", "consent.collect", "stock.view", "stock.edit",
   ],
-  THERAPIST: ["agenda.view", "agenda.edit", "patient.view", "consent.collect", "stock.view"],
+  THERAPIST: ["agenda.view", "agenda.edit", "patient.view", "consent.collect", "treatment.note", "stock.view"],
   RECEPTION: [
     "agenda.view", "agenda.edit", "patient.view", "patient.edit", "consent.collect",
     "billing.view", "billing.edit",
@@ -40,7 +47,7 @@ const MATRIX: Record<Role, Permission[]> = {
  * Qué puede hacer cada edición. La estética (institutos y peluquerías) no tiene nada médico: ni historia
  * clínica, ni inyecciones, ni consentimientos médicos. La base de datos lo impide también (triggers).
  */
-const MEDICAL_ONLY: Permission[] = ["clinical.view", "clinical.edit", "clinical.sign", "injection.create", "consent.collect"];
+const MEDICAL_ONLY: Permission[] = ["clinical.view", "clinical.edit", "clinical.sign", "injection.create", "consent.collect", "treatment.note"];
 const ALL = Object.values(MATRIX).flat();
 const EDITION: Record<Edition, Set<Permission>> = {
   MEDICAL: new Set(ALL),

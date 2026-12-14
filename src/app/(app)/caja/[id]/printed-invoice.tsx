@@ -4,29 +4,37 @@ import QRCode from "qrcode";
 import { formatReference, qrPayload, type QrAddress } from "@/modules/billing";
 import { formatIban } from "@/lib/swiss";
 
-type Lang = "de" | "fr" | "it";
+type Lang = "de" | "fr" | "it" | "en";
 
 const T: Record<Lang, Record<string, string>> = {
   de: {
     invoice: "Rechnung", date: "Datum", due: "Zahlbar bis", vat: "MWST-Nr.", provider: "Leistungserbringer", item: "Leistung", qty: "Menge",
-    price: "Preis", vatRate: "MWST", amount: "Betrag", subtotal: "Zwischentotal", total: "Total CHF", exempt: "von der Steuer ausgenommen", cancelled: "STORNIERT", rounded: "(gerundet auf 5 Rp.)",
+    price: "Preis", vatRate: "MWST", amount: "Betrag", subtotal: "Zwischentotal", total: "Total CHF", exempt: "von der Steuer ausgenommen", cancelled: "STORNIERT", discount: "Rabatt", rounded: "(gerundet auf 5 Rp.)",
     receipt: "Empfangsschein", payment: "Zahlteil", account: "Konto / Zahlbar an", reference: "Referenz", info: "Zusätzliche Informationen",
     payableBy: "Zahlbar durch", payableByBlank: "Zahlbar durch (Name/Adresse)", currency: "Währung", sum: "Betrag", acceptance: "Annahmestelle",
     cut: "Vor der Einzahlung abzutrennen", treatment: "Leistungsdatum",
   },
   fr: {
     invoice: "Facture", date: "Date", due: "Payable jusqu'au", vat: "N° TVA", provider: "Fournisseur de prestations", item: "Prestation", qty: "Quantité",
-    price: "Prix", vatRate: "TVA", amount: "Montant", subtotal: "Sous-total", total: "Total CHF", exempt: "exclu du champ de l'impôt", cancelled: "ANNULÉE", rounded: "(arrondi à 5 ct.)",
+    price: "Prix", vatRate: "TVA", amount: "Montant", subtotal: "Sous-total", total: "Total CHF", exempt: "exclu du champ de l'impôt", cancelled: "ANNULÉE", discount: "Rabais", rounded: "(arrondi à 5 ct.)",
     receipt: "Récépissé", payment: "Section paiement", account: "Compte / Payable à", reference: "Référence", info: "Informations supplémentaires",
     payableBy: "Payable par", payableByBlank: "Payable par (nom/adresse)", currency: "Monnaie", sum: "Montant", acceptance: "Point de dépôt",
     cut: "A détacher avant le versement", treatment: "Date de la prestation",
   },
   it: {
     invoice: "Fattura", date: "Data", due: "Pagabile entro", vat: "N. IVA", provider: "Fornitore di prestazioni", item: "Prestazione", qty: "Quantità",
-    price: "Prezzo", vatRate: "IVA", amount: "Importo", subtotal: "Subtotale", total: "Totale CHF", exempt: "escluso dall'imposta", cancelled: "ANNULLATA", rounded: "(arrotondato a 5 cts.)",
+    price: "Prezzo", vatRate: "IVA", amount: "Importo", subtotal: "Subtotale", total: "Totale CHF", exempt: "escluso dall'imposta", cancelled: "ANNULLATA", discount: "Sconto", rounded: "(arrotondato a 5 cts.)",
     receipt: "Ricevuta", payment: "Sezione pagamento", account: "Conto / Pagabile a", reference: "Riferimento", info: "Informazioni supplementari",
     payableBy: "Pagabile da", payableByBlank: "Pagabile da (nome/indirizzo)", currency: "Valuta", sum: "Importo", acceptance: "Punto di accettazione",
     cut: "Da staccare prima del versamento", treatment: "Data della prestazione",
+  },
+  // Inglés: textos de la parte de pago según la guía de SIX (Swiss Implementation Guidelines QR-bill).
+  en: {
+    invoice: "Invoice", date: "Date", due: "Payable by", vat: "VAT No.", provider: "Service provider", item: "Service", qty: "Quantity",
+    price: "Price", vatRate: "VAT", amount: "Amount", subtotal: "Subtotal", total: "Total CHF", exempt: "excluded from VAT", cancelled: "CANCELLED", discount: "Discount", rounded: "(rounded to 5 cts.)",
+    receipt: "Receipt", payment: "Payment part", account: "Account / Payable to", reference: "Reference", info: "Additional information",
+    payableBy: "Payable by", payableByBlank: "Payable by (name/address)", currency: "Currency", sum: "Amount", acceptance: "Acceptance point",
+    cut: "Separate before paying in", treatment: "Date of service",
   },
 };
 
@@ -50,7 +58,7 @@ export interface PrintedInvoiceProps {
   serviceDate: Date;
   /** Factura anulada: se marca en grande y no lleva parte de pago. */
   cancelled?: boolean;
-  lines: { description: string; quantity: string; unitPriceRappen: number; vatRateBp: number; lineTotalRappen: number; tardocCode: string | null }[];
+  lines: { description: string; quantity: string; unitPriceRappen: number; vatRateBp: number; lineTotalRappen: number; tardocCode: string | null; discountBp?: number }[];
   subtotalRappen: number;
   vatBreakdown: { rateBp: number; netRappen: number; vatRappen: number }[];
   totalRappen: number;
@@ -70,7 +78,7 @@ function addressLines(a: { name: string } & Partial<Omit<QrAddress, "name">>) {
 const SWISS_CROSS = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19.8 19.8"><rect width="19.8" height="19.8" fill="#fff"/><rect x="1.4" y="1.4" width="17" height="17" fill="#000"/><rect x="8.3" y="4" width="3.3" height="11" fill="#fff"/><rect x="4.4" y="8.3" width="11" height="3.3" fill="#fff"/></svg>`;
 
 export async function PrintedInvoice(p: PrintedInvoiceProps) {
-  const t = T[p.creditor.language];
+  const t = T[p.creditor.language] ?? T.de;
   const reference = { type: p.reference.startsWith("RF") ? ("SCOR" as const) : ("QRR" as const), value: p.reference };
   const debtorQr = p.debtor.address ? { name: p.debtor.name, ...p.debtor.address } : null;
   // Sin nº de IVA la clínica no cobra IVA: no se imprime la columna (revisión fiscal S1).
@@ -106,7 +114,7 @@ export async function PrintedInvoice(p: PrintedInvoiceProps) {
           <tbody>
             {p.lines.map((l, i) => (
               <tr key={i} style={{ borderBottom: "0.1mm solid #999" }}>
-                <td>{l.description}{l.tardocCode ? ` (TARDOC ${l.tardocCode})` : ""}</td><td>{l.quantity}</td><td>{amt(l.unitPriceRappen)}</td>
+                <td>{l.description}{l.tardocCode ? ` (TARDOC ${l.tardocCode})` : ""}{l.discountBp ? <span data-testid="printed-discount"> ({t.discount} {(l.discountBp / 100).toString()} %)</span> : ""}</td><td>{l.quantity}</td><td>{amt(l.unitPriceRappen)}</td>
                 {showVat && <td>{l.vatRateBp ? pct(l.vatRateBp) : t.exempt}</td>}<td style={{ textAlign: "right" }}>{amt(l.lineTotalRappen)}</td>
               </tr>
             ))}

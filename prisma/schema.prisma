@@ -94,7 +94,9 @@ model User {
   notes                ClinicalNote[]
   injections           InjectionRecord[] @relation("InjectionPractitioner")
   supervisedInjections InjectionRecord[] @relation("InjectionSupervisor")
+  injectionVoids       InjectionVoid[]   @relation("InjectionVoidedBy")
   providedInvoices     Invoice[]         @relation("InvoiceProvider")
+  creditNotes          CreditNote[]      @relation("CreditNoteUser")
   informedConsents     Consent[]         @relation("ConsentInformedBy")
 }
 
@@ -336,35 +338,80 @@ model ClinicalNote {
   authorId      String
   author        User         @relation(fields: [authorId], references: [id])
   body          String // enc
+  /// CLINICAL = historia clínica (médico/enfermería). TREATMENT = nota de tratamiento de la esteticista: ella solo ve estas.
+  kind          NoteKind     @default(CLINICAL)
   signedAt      DateTime?
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
+
+  @@index([patientId, kind])
+}
+
+enum NoteKind {
+  CLINICAL
+  TREATMENT
 }
 
 // Punto de inyección: producto, lote, zona y dosis. Descuenta stock del lote.
 model InjectionRecord {
-  id                  String       @id @default(cuid())
-  patientId           String
-  patient             Patient      @relation(fields: [patientId], references: [id])
-  appointmentId       String?
-  appointment         Appointment? @relation(fields: [appointmentId], references: [id])
-  practitionerId      String
-  practitioner        User         @relation("InjectionPractitioner", fields: [practitionerId], references: [id])
-  lotId               String
-  lot                 Lot          @relation(fields: [lotId], references: [id])
-  zone                String // enc; p. ej. "glabela", "labio superior"
-  quantity            Decimal      @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
+  id                      String           @id @default(cuid())
+  patientId               String
+  patient                 Patient          @relation(fields: [patientId], references: [id])
+  appointmentId           String?
+  appointment             Appointment?     @relation(fields: [appointmentId], references: [id])
+  practitionerId          String
+  practitioner            User             @relation("InjectionPractitioner", fields: [practitionerId], references: [id])
+  lotId                   String
+  lot                     Lot              @relation(fields: [lotId], references: [id])
+  zone                    String // enc; p. ej. "glabela", "labio superior"
+  quantity                Decimal          @db.Decimal(10, 2) // unidades (toxina) o ml (ácido hialurónico)
   /// Consentimiento en el que se basa (obligatorio en las nuevas; lo comprueba un trigger).
-  consentId           String?
-  consent             Consent?     @relation(fields: [consentId], references: [id], onDelete: Restrict)
+  consentId               String?
+  consent                 Consent?         @relation(fields: [consentId], references: [id], onDelete: Restrict)
   /// Médico responsable cuando inyecta alguien que no es médico (enfermería por delegación; lo exige la base).
-  supervisingDoctorId String?
-  supervisingDoctor   User?        @relation("InjectionSupervisor", fields: [supervisingDoctorId], references: [id], onDelete: Restrict)
-  createdAt           DateTime     @default(now())
+  supervisingDoctorId     String?
+  supervisingDoctor       User?            @relation("InjectionSupervisor", fields: [supervisingDoctorId], references: [id], onDelete: Restrict)
+  /// Cuándo se puso la inyección (createdAt = cuándo se anotó). Solo una corrección (F14) lleva una fecha pasada.
+  administeredAt          DateTime         @default(now())
+  /// Registro bueno de una corrección (F14): el original que corrige (anulado con su InjectionVoid).
+  correctsId              String?          @unique
+  corrects                InjectionRecord? @relation("InjectionCorrection", fields: [correctsId], references: [id], onDelete: Restrict)
+  correctedBy             InjectionRecord? @relation("InjectionCorrection")
+  /// Registro en la paciente correcta de una inyección anotada en otra (F14, C6).
+  wrongPatientOfId        String?          @unique
+  wrongPatientOf          InjectionRecord? @relation("InjectionWrongPatient", fields: [wrongPatientOfId], references: [id], onDelete: Restrict)
+  movedTo                 InjectionRecord? @relation("InjectionWrongPatient")
+  /// El lote ya estaba caducado el día de la inyección (solo puede pasar en una corrección hecha por un médico).
+  expiredAtAdministration Boolean          @default(false)
+  createdAt               DateTime         @default(now())
 
   stockMovement StockMovement?
+  reversal      StockMovement? @relation("InjectionReversal")
+  void          InjectionVoid? @relation("VoidedInjection")
+  replacementOf InjectionVoid? @relation("VoidReplacement")
 
   @@index([consentId])
+}
+
+/// Anulación de una inyección mal anotada (F14). Nunca se borra ni se cambia: el original queda tachado.
+model InjectionVoid {
+  id            String           @id @default(cuid())
+  clinicId      String
+  injectionId   String           @unique
+  injection     InjectionRecord  @relation("VoidedInjection", fields: [injectionId], references: [id], onDelete: Restrict)
+  /// Motivos de una lista cerrada (van al registro sin datos de salud).
+  reasons       String[]
+  detail        String // enc; explicación libre (mín. 10 caracteres)
+  voidedById    String
+  voidedBy      User             @relation("InjectionVoidedBy", fields: [voidedById], references: [id], onDelete: Restrict)
+  /// Registro bueno (null = anulada sin reemplazo: no administrada, duplicada o paciente equivocada).
+  replacementId String?          @unique
+  replacement   InjectionRecord? @relation("VoidReplacement", fields: [replacementId], references: [id], onDelete: Restrict)
+  /// Más de 7 días después de la inyección: solo un médico comprobado («corrección tardía»).
+  late          Boolean          @default(false)
+  createdAt     DateTime         @default(now())
+
+  @@index([clinicId, createdAt])
 }
 
 enum PhotoKind {
@@ -443,19 +490,23 @@ enum MovementType {
   INJECTION // consumo en paciente
   SALE // venta en caja
   ADJUSTMENT // inventario, rotura, caducado
+  INJECTION_REVERSAL // devolución al lote de una inyección anulada (F14)
 }
 
 model StockMovement {
-  id          String           @id @default(cuid())
-  lotId       String
-  lot         Lot              @relation(fields: [lotId], references: [id])
-  type        MovementType
-  quantity    Decimal          @db.Decimal(10, 2) // positivo entra, negativo sale
-  reason      String? // enc; texto libre (puede nombrar a una paciente)
-  userId      String
-  injectionId String?          @unique
-  injection   InjectionRecord? @relation(fields: [injectionId], references: [id])
-  createdAt   DateTime         @default(now())
+  id                  String           @id @default(cuid())
+  lotId               String
+  lot                 Lot              @relation(fields: [lotId], references: [id])
+  type                MovementType
+  quantity            Decimal          @db.Decimal(10, 2) // positivo entra, negativo sale
+  reason              String? // enc; texto libre (puede nombrar a una paciente)
+  userId              String
+  injectionId         String?          @unique
+  injection           InjectionRecord? @relation(fields: [injectionId], references: [id])
+  /// Devolución al lote de una inyección anulada (F14): a qué inyección corresponde.
+  reversedInjectionId String?          @unique
+  reversedInjection   InjectionRecord? @relation("InjectionReversal", fields: [reversedInjectionId], references: [id], onDelete: Restrict)
+  createdAt           DateTime         @default(now())
 }
 
 // ---------- Caja y facturas ----------
@@ -465,6 +516,8 @@ enum InvoiceStatus {
   ISSUED
   PAID
   CANCELLED
+  /// Abonada entera: el abono (nota de crédito) cubre todo el total. Cerrada, sin nada pendiente.
+  CREDITED
 }
 
 enum PaymentMethod {
@@ -505,22 +558,25 @@ model Invoice {
   /// Fecha de la prestación (art. 26 al. 2 d LIVA): la de la cita o la que se indica en el borrador. Inmutable al emitir.
   serviceDate           DateTime?     @db.Date
   /// Profesional que hizo el tratamiento (no quien emite). Decide el IVA de los tratamientos estéticos.
+  /// Idioma elegido para la factura impresa (de, fr, it, en). Vacío = el del cantón de la clínica. Se copia al emitir.
+  language              String?
   providerId            String?
   provider              User?         @relation("InvoiceProvider", fields: [providerId], references: [id], onDelete: Restrict)
   createdAt             DateTime      @default(now())
 
-  lines    InvoiceLine[]
-  payments Payment[]
+  lines       InvoiceLine[]
+  payments    Payment[]
+  creditNotes CreditNote[]
 
   @@unique([clinicId, number])
 }
 
 model InvoiceLine {
-  id              String  @id @default(cuid())
+  id              String          @id @default(cuid())
   invoiceId       String
-  invoice         Invoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+  invoice         Invoice         @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   description     String
-  quantity        Decimal @db.Decimal(10, 2)
+  quantity        Decimal         @db.Decimal(10, 2)
   unitPriceRappen Int
   vatRateBp       Int
   tardocCode      String?
@@ -529,6 +585,10 @@ model InvoiceLine {
   kind            InvoiceLineKind @default(SERVICE)
   /// Marcado a mano: asistencia sanitaria curativa (no estética). Obligatorio para el 0 % si trata enfermería.
   curative        Boolean         @default(false)
+  /// Descuento en puntos básicos (1000 = 10 %); lineTotalRappen ya va rebajado. Nunca en TARDOC.
+  discountBp      Int             @default(0)
+
+  creditNoteLines CreditNoteLine[]
 }
 
 enum InvoiceLineKind {
@@ -547,6 +607,57 @@ model Payment {
 }
 
 model InvoiceCounter {
+  clinicId String
+  year     Int
+  last     Int    @default(0)
+
+  @@id([clinicId, year])
+}
+
+/// Abono (nota de crédito, art. 41 LIVA): corrige una factura emitida sin tocarla. Documento propio con su
+/// número, la referencia a la factura y lo que se abona por tipo de IVA. Inmutable (triggers en la base).
+model CreditNote {
+  id             String         @id @default(cuid())
+  clinicId       String
+  invoiceId      String
+  invoice        Invoice        @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  /// Serie propia por año: C-AAAA-00001.
+  number         String
+  issuedAt       DateTime       @default(now())
+  reason         String // enc; motivo (puede contener datos de salud: no se imprime ni va al registro)
+  subtotalRappen Int
+  vatRappen      Int
+  totalRappen    Int
+  /// Dinero devuelto a la paciente con este abono (lo cobrado de más tras abonar). 0 si no se devuelve nada.
+  refundRappen   Int            @default(0)
+  refundMethod   PaymentMethod?
+  userId         String
+  user           User           @relation("CreditNoteUser", fields: [userId], references: [id], onDelete: Restrict)
+
+  lines CreditNoteLine[]
+
+  @@unique([clinicId, number])
+  @@index([invoiceId])
+}
+
+model CreditNoteLine {
+  id              String      @id @default(cuid())
+  creditNoteId    String
+  creditNote      CreditNote  @relation(fields: [creditNoteId], references: [id], onDelete: Restrict)
+  invoiceLineId   String
+  invoiceLine     InvoiceLine @relation(fields: [invoiceLineId], references: [id], onDelete: Restrict)
+  description     String
+  quantity        Decimal     @db.Decimal(10, 2)
+  unitPriceRappen Int
+  vatRateBp       Int
+  discountBp      Int         @default(0)
+  lineTotalRappen Int // sin IVA
+
+  @@index([creditNoteId])
+  @@index([invoiceLineId])
+}
+
+model CreditNoteCounter {
   clinicId String
   year     Int
   last     Int    @default(0)

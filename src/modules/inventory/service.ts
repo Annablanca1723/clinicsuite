@@ -57,9 +57,11 @@ export async function createProduct(
       SELECT "id" FROM "Product"
       WHERE "clinicId" = ${ctx.clinicId}
         AND public.cs_unaccent(lower("name")) = public.cs_unaccent(lower(${name}))
-        AND coalesce(public.cs_unaccent(lower("brand")), '') = coalesce(public.cs_unaccent(lower(${brand}::text)), '')
+        -- Misma marca, o una de las dos sin marca (el «Sérum» sin marca es el mismo que el «Sérum» de Lumen).
+        AND (coalesce(public.cs_unaccent(lower("brand")), '') = coalesce(public.cs_unaccent(lower(${brand}::text)), '')
+             OR "brand" IS NULL OR ${brand}::text IS NULL)
       LIMIT 1`;
-    if (dup.length) throw new BusinessError("Ya hay un producto con ese nombre y esa marca: registra la entrada en el que ya existe");
+    if (dup.length) throw new BusinessError("Ya hay un producto con ese nombre: registra la entrada en el que ya existe (si es otro, indica la marca de los dos)");
     const p = await tx.product.create({
       data: { ...input, name, brand, minStock: input.minStock ?? 0, clinicId: ctx.clinicId },
     });
@@ -120,7 +122,13 @@ export async function adjustLot(ctx: Ctx, lotId: string, delta: number, reason: 
 export async function consumeForInjection(
   tx: Tx,
   ctx: Ctx,
-  input: { lotId: string; quantity: Prisma.Decimal; injectionId: string },
+  input: {
+    lotId: string; quantity: Prisma.Decimal; injectionId: string;
+    /** Corrección (F14): la caducidad se mira en la fecha de la inyección, no hoy. */
+    administeredAt?: Date;
+    /** Corrección hecha por un médico con un lote ya caducado ese día: se documenta lo real (C4). */
+    allowExpired?: boolean;
+  },
 ) {
   const lot = await tx.lot.findFirst({
     where: { id: input.lotId, product: { clinicId: ctx.clinicId } },
@@ -128,13 +136,17 @@ export async function consumeForInjection(
   });
   if (!lot) throw new NotFoundError("Lote");
   if (!lot.product.isInjectable) throw new BusinessError("El producto no está marcado como inyectable");
-  if (lot.expiresAt < new Date()) throw new BusinessError(`El lote ${lot.lotNumber} está caducado`);
+  if (lot.expiresAt < (input.administeredAt ?? new Date()) && !input.allowExpired) throw new BusinessError(`El lote ${lot.lotNumber} está caducado`);
   // Descuento atómico: solo resta si hay existencias suficientes.
   const { count } = await tx.lot.updateMany({
     where: { id: lot.id, quantity: { gte: input.quantity } },
     data: { quantity: { decrement: input.quantity } },
   });
-  if (count === 0) throw new BusinessError(`No queda suficiente en el lote ${lot.lotNumber}`);
+  if (count === 0) {
+    throw new BusinessError(input.administeredAt
+      ? `No queda suficiente en el lote ${lot.lotNumber}: registra antes un ajuste de stock de ese lote con su motivo`
+      : `No queda suficiente en el lote ${lot.lotNumber}`);
+  }
   await tx.stockMovement.create({
     data: { lotId: lot.id, type: "INJECTION", quantity: input.quantity.negated(), userId: ctx.userId, injectionId: input.injectionId },
   });
@@ -142,10 +154,23 @@ export async function consumeForInjection(
 }
 
 /**
+ * Devuelve al lote lo que consumió una inyección anulada (F14). Movimiento propio (INJECTION_REVERSAL) enlazado
+ * a la inyección: no se borra el consumo original, los dos pasos quedan trazados. Solo una vez por inyección.
+ */
+export async function reverseInjectionConsumption(tx: Tx, ctx: Ctx, input: { injectionId: string }) {
+  const consumed = await tx.stockMovement.findFirst({ where: { injectionId: input.injectionId, type: "INJECTION", lot: { product: { clinicId: ctx.clinicId } } } });
+  if (!consumed) return null; // inyecciones antiguas sin movimiento: nada que devolver
+  const quantity = consumed.quantity.negated();
+  await tx.lot.update({ where: { id: consumed.lotId }, data: { quantity: { increment: quantity } } });
+  await tx.stockMovement.create({ data: { lotId: consumed.lotId, type: "INJECTION_REVERSAL", quantity, userId: ctx.userId, reversedInjectionId: input.injectionId } });
+  return { lotId: consumed.lotId, quantity };
+}
+
+/**
  * Retirada de lote: qué pacientes recibieron producto de este lote.
  * Es lo que pide Swissmedic o el fabricante ante una alerta.
  */
-export async function lotRecall(ctx: Ctx, lotId: string) {
+export async function lotRecall(ctx: Ctx, lotId: string, opts: { export?: boolean } = {}) {
   assertCan(ctx, "clinical.view");
   const lot = await db.lot.findFirst({
     where: { id: lotId, product: { clinicId: ctx.clinicId } },
@@ -156,15 +181,17 @@ export async function lotRecall(ctx: Ctx, lotId: string) {
         include: {
           patient: { select: { id: true, firstName: true, lastName: true, phone: true, email: true } },
           practitioner: { select: { name: true } },
+          // Anuladas y corregidas siguen apareciendo, marcadas (F14, C5).
+          void: { select: { reasons: true, createdAt: true, replacement: { select: { lot: { select: { lotNumber: true } } } } } },
         },
-        orderBy: { createdAt: "asc" },
+        orderBy: [{ administeredAt: "asc" }, { createdAt: "asc" }],
       },
     },
   });
   if (!lot) throw new NotFoundError("Lote");
   // Qué pacientes se vieron (ids internos): permite responder a «¿quién ha visto mis datos?».
   const patientIds = [...new Set(lot.injections.map((i) => i.patient.id))];
-  await audit(ctx, "lot.recall_view", "Lot", lotId, { patients: patientIds.length, patientIds: patientIds.slice(0, 500) });
+  await audit(ctx, opts.export ? "lot.recall_export" : "lot.recall_view", "Lot", lotId, { patients: patientIds.length, patientIds: patientIds.slice(0, 500) });
   return {
     ...lot,
     movements: lot.movements.map((m) => ({ ...m, reason: decryptOpt(m.reason) })),

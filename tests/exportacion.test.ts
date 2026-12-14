@@ -182,7 +182,55 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
       expect(p.image).toBeUndefined(); // sin base64 dentro del JSON
     }
     expect(photos.map((p) => p.id).sort()).toEqual(data.photoFiles.map((p: { id: string }) => p.id).sort());
+    // Ronda de pruebas 31: versión legible con doble clic, con los mismos datos y sin HTML de las notas interpretado.
+    const html = files.get("LEEME-datos.html")!.toString();
+    expect(html).toMatch(/^<!DOCTYPE html>/);
+    expect(html).toContain(c.patient.lastName);
+    expect(html).toContain("Datos personales");
+    for (const p of data.photoFiles) expect(html).toContain(p.file);
     expect(await db.auditLog.count({ where: { action: "patient.export_download", entityId: c.patient.id } })).toBe(1);
+  });
+
+  it("revisión PR 36, O1: paciente con factura con descuento, abono, inyección, consentimiento y notas → ZIP completo y legible", async () => {
+    useStore();
+    const { c } = await clinicWithPhotos(1);
+    const { addLine, createInvoice, creditInvoice, issueInvoice, registerPayment, getInvoice } = await import("@/modules/billing");
+    const { createNote, createTreatmentNote, recordInjection } = await import("@/modules/clinical");
+    const { addAnamnesis } = await import("@/modules/patients");
+    const { signTreatmentConsent } = await import("./helpers");
+    const { untranslatedKeys } = await import("@/modules/privacy/readable");
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Peeling <b>químico</b>", quantity: 2.5, unitPriceRappen: 12000, vatRateBp: 810, discountBp: 1000 });
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Crema", quantity: 1, unitPriceRappen: 4500, vatRateBp: 260, kind: "PRODUCT" });
+    await issueInvoice(c.ctx.RECEPTION, inv.id);
+    const issued = await getInvoice(c.ctx.RECEPTION, inv.id);
+    await registerPayment(c.ctx.RECEPTION, inv.id, "TWINT", issued.totalRappen);
+    await creditInvoice(c.ctx.OWNER, inv.id, { lines: [{ invoiceLineId: issued.lines.find((l) => l.description === "Crema")!.id, quantity: 1 }], reason: "Devuelta", refundMethod: "CASH" });
+    await addAnamnesis(c.ctx.DOCTOR, c.patient.id, { alergias: "Látex", embarazo: false }, 0);
+    await createNote(c.ctx.DOCTOR, c.patient.id, "Rosácea leve");
+    await createTreatmentNote(c.ctx.THERAPIST, c.patient.id, "HydraFacial sin incidencias");
+    await signTreatmentConsent(c);
+    await recordInjection(c.ctx.DOCTOR, { patientId: c.patient.id, lotId: c.lot.id, zone: "Glabela", quantity: 20, warningsReviewed: true });
+
+    const req = await requestExport(md(c), c.patient.id);
+    await runAll();
+    const [r] = await listExports(md(c), c.patient.id);
+    expect(r.status).toBe("READY");
+    const files = await readZip(await collectStream((await openExport(md(c), req.id)).stream));
+    const data = JSON.parse(files.get("datos.json")!.toString());
+    const html = files.get("LEEME-datos.html")!.toString();
+    expect(data.invoices).toHaveLength(1);
+    expect(html).toContain(c.clinic.name);
+    expect(html).toContain("Peeling &lt;b&gt;químico&lt;/b&gt;");
+    expect(html).toContain("Látex");
+    expect(html).toContain("Nota de tratamiento (esteticista)");
+    expect(html).toContain("HydraFacial sin incidencias");
+    expect(html).toContain("Abonos");
+    expect(html).toContain("Glabela");
+    expect(html).not.toMatch(/\b(PRIVATE|ISSUED|PAID|SERVICE|PRODUCT)\b/);
+    expect(html).not.toMatch(/\d{2}\/\d{2}\/\d{2}(?!\d)/); // años con 4 cifras
+    // Ninguna clave técnica sin traducir en una exportación completa (m1).
+    expect([...untranslatedKeys(data)]).toEqual([]);
   });
 
   it("solo quien puede exportar: enfermería y recepción no, y queda registrado", async () => {
@@ -317,6 +365,10 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
   it("edición estética: dirección exporta los datos de la clienta (sin nada médico)", async () => {
     useStore();
     const b = await makeBeautyClinic();
+    // Con una factura (borrador): sus campos de seguro y TARDOC tampoco deben salir en el LEEME del salón.
+    const { addLine, createInvoice } = await import("@/modules/billing");
+    const inv = await createInvoice(b.ctx.RECEPTION, b.patient.id);
+    await addLine(b.ctx.RECEPTION, inv.id, { description: "Manicura", quantity: 1, unitPriceRappen: 8000, vatRateBp: 810, discountBp: 1000 });
     await requestExport(b.ctx.OWNER, b.patient.id);
     await runAll();
     const [r] = await listExports(b.ctx.OWNER, b.patient.id);
@@ -325,7 +377,11 @@ describe("exportación en segundo plano (nLPD art. 25)", () => {
     const data = JSON.parse(files.get("datos.json")!.toString());
     expect(data.anamneses).toBeUndefined();
     expect(data.photoFiles).toBeNull();
-    expect([...files.keys()]).toEqual(["datos.json"]);
+    expect([...files.keys()]).toEqual(["datos.json", "LEEME-datos.html"]);
+    // Ronda 3, 247: en el salón el LEEME no habla de seguro, AVS, alertas médicas ni fotos.
+    const html = files.get("LEEME-datos.html")!.toString();
+    expect(html).toContain(b.patient.lastName);
+    expect(html).not.toMatch(/AVS|Seguro básico|Caja de seguro|Alertas médicas|carpeta «fotos»|Versión|TARDOC|asegurado/);
   });
 
   it("fotos que fallan la comprobación de integridad: la exportación falla (no entrega algo incompleto sin avisar)", async () => {
