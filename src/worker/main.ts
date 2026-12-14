@@ -9,6 +9,7 @@ import path from "node:path";
 import "@/modules/wiring";
 import { db } from "@/lib/db";
 import { assertFaultSwitchSafe } from "@/lib/fault-switch";
+import { assertSwissTimeZone } from "@/lib/timezone";
 import { Worker, queueStats } from "@/lib/jobs";
 import { safeErrorSummary } from "@/lib/safe-error";
 import { exportGaveUp, exportMaintenance, exportQueue, runExport } from "@/modules/privacy";
@@ -88,6 +89,7 @@ export async function maintenance(log: (m: string) => void = console.log) {
 }
 
 async function main() {
+  assertSwissTimeZone(); // sin TZ=Europe/Zurich no arranco (revisión PR 37, C2)
   assertFaultSwitchSafe(process.env); // interruptor de fallos encendido en un servidor → no arranco (PR 21, B2)
   const worker = buildWorker();
   let stopping = false;

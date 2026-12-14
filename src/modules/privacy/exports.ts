@@ -131,7 +131,7 @@ export async function runExport(requestId: string, signal: AbortSignal, attemptT
     zip.addBuffer(Buffer.from(jsonText), "datos.json");
     // Lo mismo, legible con doble clic (ronda de pruebas 31). Se genera de la MISMA cadena que datos.json (revisión
     // PR 36, O1): solo datos planos (sin Decimal, Date ni prototipos), y los dos ficheros dicen exactamente lo mismo.
-    zip.addBuffer(Buffer.from(readableExportHtml(JSON.parse(jsonText) as Record<string, unknown>, await clinicDisplayName(r.clinicId))), "LEEME-datos.html");
+    zip.addBuffer(Buffer.from(readableExportHtml(JSON.parse(jsonText) as Record<string, unknown>, await clinicDisplayName(r.clinicId), ctx.edition)), "LEEME-datos.html");
     for (const p of photos) {
       // La foto se lee del almacén solo cuando el ZIP llega a ella: una a una, memoria constante.
       const source = Readable.from((async function* () {

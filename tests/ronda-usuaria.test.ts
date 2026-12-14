@@ -1,11 +1,14 @@
 // Fallos encontrados en las rondas de pruebas como usuaria real (hilo «Buscar fallos hasta 10 rondas limpias»).
 // Cada prueba reproduce el fallo tal como lo vio la usuaria y comprueba el arreglo en la aplicación y en la base.
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { db } from "@/lib/db";
 import { lineNet, parseDiscountPercent } from "@/lib/money";
 import { addAnamnesis, listAnamneses } from "@/modules/patients";
-import { addLine, createInvoice, creditInvoice, getCreditNote, getInvoice, issueInvoice } from "@/modules/billing";
-import { makeClinic } from "./helpers";
+import { addLine, createInvoice, creditInvoice, dailyCash, exportBilling, getCreditNote, getInvoice, issueInvoice } from "@/modules/billing";
+import { completeAppointment, createAppointment } from "@/modules/scheduling";
+import { swissYear } from "@/lib/format";
+import { assertSwissTimeZone } from "@/lib/timezone";
+import { makeBeautyClinic, makeClinic } from "./helpers";
 
 describe("anamnesis vacía (ronda, escenario 47)", () => {
   it("guardar el formulario en blanco no crea una versión nueva", async () => {
@@ -254,5 +257,88 @@ describe("revisión de la PR 36", () => {
     const t = await createTreatmentNote(c.ctx.THERAPIST, c.patient.id, "Peeling");
     await expect(db.clinicalNote.update({ where: { id: t.id }, data: { authorId: c.users.DOCTOR.id } })).rejects.toThrow(/no se pueden cambiar/);
     await expect(db.clinicalNote.create({ data: { patientId: c.patient.id, authorId: other.users.THERAPIST.id, body: "x", kind: "TREATMENT" } })).rejects.toThrow(/clínica de la paciente/);
+  });
+});
+
+describe("hora suiza en todos los procesos (ronda 2, escenarios 104 y 105)", () => {
+  it("todo script que ejecuta código de la app fija TZ=Europe/Zurich", async () => {
+    // Sin TZ, la demo se sembraba con el día y las horas UTC: entre las 00:00 y la 01:00 de Zúrich las citas de
+    // «hoy» salían en el día anterior (y el worker o la conservación calcularían días en UTC).
+    const { readFileSync } = await import("node:fs");
+    const scripts = JSON.parse(readFileSync("package.json", "utf8")).scripts as Record<string, string>;
+    const runs = Object.entries(scripts).filter(([, cmd]) => /\b(tsx |next (dev|start)|vitest)/.test(cmd));
+    expect(runs.length).toBeGreaterThan(5);
+    expect(runs.filter(([, cmd]) => !/TZ=Europe\/Zurich /.test(cmd)).map(([k]) => k)).toEqual([]);
+  });
+});
+
+describe("marca «curativa» solo donde existe (revisión PR 37, C1)", () => {
+  const tomorrow9 = () => new Date(new Date(Date.now() + 86400_000).setUTCHours(9, 0, 0, 0));
+
+  it("salón sin IVA: la factura de una limpieza facial completada NO lleva «asistencia sanitaria curativa»", async () => {
+    const b = await makeBeautyClinic(); // edición BEAUTY, no inscrita en el IVA: todo va al 0 %
+    const a = await createAppointment(b.ctx.RECEPTION, { patientId: b.patient.id, practitionerId: b.ctx.THERAPIST.userId, serviceId: b.services.facial.id, roomId: b.room.id, startsAt: tomorrow9() });
+    await completeAppointment(b.ctx.THERAPIST, a.id);
+    const lines = await db.invoiceLine.findMany({ where: { invoice: { appointmentId: a.id } } });
+    expect(lines).toHaveLength(1);
+    expect(lines[0].vatRateBp).toBe(0);
+    expect(lines[0].curative).toBe(false);
+    // Lo que sale en la exportación (datos.json) tampoco lo dice.
+    const exported = await exportBilling(b.ctx.OWNER, b.patient.id);
+    expect(JSON.stringify(exported)).not.toMatch(/"curative":true/);
+    // Y a mano tampoco se puede marcar en un salón.
+    const inv = await createInvoice(b.ctx.RECEPTION, b.patient.id);
+    await expect(addLine(b.ctx.RECEPTION, inv.id, { description: "Masaje", quantity: 1, unitPriceRappen: 8000, vatRateBp: 0, curative: true })).rejects.toThrow(/inscrita en el IVA/);
+    // Ni por la base (defensa en profundidad).
+    await expect(db.invoiceLine.create({ data: { invoiceId: inv.id, description: "Masaje", quantity: 1, unitPriceRappen: 8000, vatRateBp: 0, curative: true, lineTotalRappen: 8000 } })).rejects.toThrow(/edición estética/);
+  });
+
+  it("clínica no inscrita en el IVA: tampoco marca «curativa» (todo va al 0 % por no estar inscrita, no por ser curativo)", async () => {
+    const c = await makeClinic();
+    await db.clinic.update({ where: { id: c.clinic.id }, data: { vatRegistered: false, vatNumber: null } });
+    const svc = await db.service.create({ data: { clinicId: c.clinic.id, name: "Peeling", durationMin: 30, priceRappen: 9000, vatRateBp: 0 } });
+    const a = await createAppointment(c.ctx.RECEPTION, { patientId: c.patient.id, practitionerId: c.ctx.NURSE.userId, serviceId: svc.id, roomId: c.room.id, startsAt: tomorrow9() });
+    await completeAppointment(c.ctx.RECEPTION, a.id);
+    const line = await db.invoiceLine.findFirstOrThrow({ where: { invoice: { appointmentId: a.id } } });
+    expect(line.curative).toBe(false);
+  });
+});
+
+describe("«hoy», cierre de caja y año de la factura en hora suiza aunque el proceso no tenga TZ (revisión PR 37, C2)", () => {
+  const savedTz = process.env.TZ;
+  afterEach(() => { process.env.TZ = savedTz; vi.useRealTimers(); });
+
+  it("con TZ=UTC a las 00:30 de Zúrich, el cierre de caja cuenta el cobro de las 00:15 y no el de las 23:45 de ayer", async () => {
+    const c = await makeClinic();
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Limpieza facial", quantity: 1, unitPriceRappen: 10000, vatRateBp: 810 });
+    await issueInvoice(c.ctx.RECEPTION, inv.id);
+    // 15/12/2026 00:15 en Zúrich = 14/12 23:15 UTC; 14/12 23:45 en Zúrich = 14/12 22:45 UTC.
+    await db.payment.create({ data: { invoiceId: inv.id, amountRappen: 1500, method: "CASH", userId: c.ctx.RECEPTION.userId, receivedAt: new Date("2026-12-14T23:15:00Z") } });
+    await db.payment.create({ data: { invoiceId: inv.id, amountRappen: 700, method: "CARD", userId: c.ctx.RECEPTION.userId, receivedAt: new Date("2026-12-14T22:45:00Z") } });
+    process.env.TZ = "UTC";
+    expect(new Date("2026-12-14T23:30:00Z").getHours()).toBe(23); // el proceso de verdad está en UTC
+    const cash = await dailyCash(c.ctx.RECEPTION, new Date("2026-12-14T23:30:00Z"));
+    expect(cash.byMethod).toEqual({ CASH: 1500 });
+    const yesterday = await dailyCash(c.ctx.RECEPTION, new Date("2026-12-14T12:00:00Z"));
+    expect(yesterday.byMethod).toEqual({ CARD: 700 });
+  });
+
+  it("con TZ=UTC en Nochevieja a las 00:30 de Zúrich, la factura y el abono ya llevan el año nuevo", async () => {
+    const c = await makeClinic();
+    const inv = await createInvoice(c.ctx.RECEPTION, c.patient.id);
+    await addLine(c.ctx.RECEPTION, inv.id, { description: "Limpieza facial", quantity: 1, unitPriceRappen: 10000, vatRateBp: 810 });
+    process.env.TZ = "UTC";
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-31T23:30:00Z") }); // 01/01/2027 00:30 en Zúrich
+    expect(swissYear(new Date())).toBe(2027);
+    const issued = await issueInvoice(c.ctx.RECEPTION, inv.id);
+    expect(issued.number).toMatch(/2027/);
+    const note = await creditInvoice(c.ctx.OWNER, inv.id, { lines: "ALL", reason: "Error" });
+    expect(note.number).toMatch(/2027/);
+  });
+
+  it("los procesos se niegan a arrancar sin la zona horaria de Zúrich", () => {
+    expect(() => assertSwissTimeZone("UTC")).toThrow(/Europe\/Zurich/);
+    expect(() => assertSwissTimeZone("Europe/Zurich")).not.toThrow();
   });
 });

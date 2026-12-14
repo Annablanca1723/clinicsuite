@@ -94,7 +94,21 @@ export function untranslatedKeys(v: unknown, out = new Set<string>()): Set<strin
   return out;
 }
 
-export function readableExportHtml(data: Record<string, unknown>, clinicName?: string): string {
+// En el salón (SalonSuite) no hay datos de salud: esos campos van siempre vacíos y solo confunden (ronda 3, 247).
+const MEDICAL_KEYS = new Set(["basicInsurance", "insurer", "insuranceNumber", "ahvNumber", "alerts", "billedInsurer", "billedInsuranceNumber", "billedAhvNumber", "tardocCode", "curative", "billingType"]);
+const withoutMedical = (v: unknown): unknown =>
+  Array.isArray(v) ? v.map(withoutMedical) : isPlain(v) ? Object.fromEntries(Object.entries(v).filter(([k]) => !MEDICAL_KEYS.has(k)).map(([k, x]) => [k, withoutMedical(x)])) : v;
+
+export function readableExportHtml(data: Record<string, unknown>, clinicName?: string, edition: "MEDICAL" | "BEAUTY" = "MEDICAL"): string {
+  data = { ...data };
+  if (isPlain(data.patient)) {
+    // «Versión» de la ficha es un contador interno (bloqueo optimista), no un dato de la paciente.
+    const patient = Object.fromEntries(Object.entries(data.patient).filter(([k]) => k !== "version"));
+    data.patient = patient;
+  }
+  if (edition === "BEAUTY") data = withoutMedical(data) as Record<string, unknown>;
+  if (edition === "BEAUTY" && (data.photoFiles === null || data.photoFiles === undefined)) delete data.photoFiles;
+  const hasPhotos = Array.isArray(data.photoFiles) && data.photoFiles.length > 0;
   const p = isPlain(data.patient) ? data.patient : {};
   const who = [p.firstName, p.lastName].filter((x) => typeof x === "string").join(" ");
   const sections = visible(data).filter(([k]) => k !== "exportedAt").map(([k, v]) => `<section><h2>${esc(label(k))}</h2>${render(k, v)}</section>`);
@@ -110,7 +124,7 @@ td{padding:.2rem 0;overflow-wrap:anywhere}.item{border-left:3px solid #e7e5e4;pa
 </style></head><body>
 <h1>Datos de ${esc(who)}</h1>
 <p class=nota>Copia de todos los datos que ${clinicName ? esc(clinicName) : "la clínica"} guarda sobre usted (derecho de acceso, art. 25 nLPD),
-preparada el ${scalar("exportedAt", data.exportedAt)}. Las fotos están en la carpeta «fotos» de este mismo fichero ZIP.
+preparada el ${scalar("exportedAt", data.exportedAt)}.${hasPhotos ? " Las fotos están en la carpeta «fotos» de este mismo fichero ZIP." : ""}
 El fichero «datos.json» contiene lo mismo en un formato para llevarlo a otro programa.</p>
 ${sections.join("\n")}
 </body></html>
